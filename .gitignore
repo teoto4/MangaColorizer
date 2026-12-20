@@ -1,0 +1,14 @@
+*
+!/.gitignore
+!/Start.cmd
+!/engine/
+!/engine/*.py
+!/engine/*.cmd
+!/Config/
+!/Config/*.json
+!/tools/
+!/tools/*.py
+!/*.md
+!/*.ps1
+!/*.txt
+!/*.json
