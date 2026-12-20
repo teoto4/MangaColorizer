@@ -1,5 +1,8 @@
 from pathlib import Path
 import sys, os, time, subprocess, tempfile, traceback, re
+import json, hashlib, shutil
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from layout import layout
 import numpy as np
 from PIL import Image, ImageOps
 import cv2, onnxruntime as rt
@@ -27,14 +30,15 @@ def quick(g):
     if not np.isfinite(a).all(): raise ValueError('ONNX returned invalid values')
     return np.round(a[0].transpose(1,2,0)*255).clip(0,255).astype('uint8')
 
-def flux(g,tmp):
-    w,h=size(g,1152)
+def flux(g,tmp,palette="",side=1152,seed=42):
+    w,h=size(g,side)
     src=tmp/'source.png'
     dst=tmp/'paint.png'
     Image.fromarray(g).resize((w,h),Image.Resampling.LANCZOS).convert('RGB').save(src)
     prompt=('Colorize this exact monochrome manga page in full color. Professional Japanese digital manga coloring, beautiful rich harmonious anime colors, warm natural skin, distinct hair and eye colors, soft cel shading and atmospheric backgrounds. Keep identical colors for recurring characters and clothing across all panels. Preserve all original black ink strokes, panel layout, faces, poses, objects, text and white speech bubbles exactly. Only add color.')
-    cmd=[str(ROOT/'engine/flux/sd-cli.exe'),'--diffusion-model',str(MODEL/'flux-2-klein-4b-Q8_0.gguf'),'--llm',str(MODEL/'Qwen3-4B-Q8_0.gguf'),'--vae',str(MODEL/'flux2-vae.safetensors'),'-r',str(src),'-W',str(w),'-H',str(h),'-p',prompt,'--cfg-scale','1','--steps','4','--sampling-method','euler','-s','42','-o',str(dst)]
-    with (ROOT/'engine/flux.log').open('ab') as log:
+    if palette: prompt+=" Palette: "+palette
+    cmd=[str(ROOT/'engine/flux/sd-cli.exe'),'--diffusion-model',str(MODEL/'flux-2-klein-4b-Q8_0.gguf'),'--llm',str(MODEL/'Qwen3-4B-Q8_0.gguf'),'--vae',str(MODEL/'flux2-vae.safetensors'),'-r',str(src),'-W',str(w),'-H',str(h),'-p',prompt,'--cfg-scale','1','--steps','4','--sampling-method','euler','-s',str(seed),'-o',str(dst)]
+    with (ROOT/'Logs/flux.log').open('ab') as log:
         subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=420)
     with Image.open(dst) as im: return np.array(im.convert('RGB'))
 
@@ -73,21 +77,96 @@ def read(path):
             im.paste(rgba,mask=rgba.getchannel('A'))
         return np.array(im.convert('L'))
 
+def plan(g,tmp):
+    image=tmp/'vision.png'
+    im=Image.fromarray(g)
+    im.thumbnail((1400,1400))
+    im.save(image)
+    cmd=[str(ROOT/'engine/vision/llama-mtmd-cli.exe'),'--offline','-m',str(MODEL/'Qwen3-VL-4B-Instruct-Q5_K_M.gguf'),
+         '--mmproj',str(MODEL/'mmproj-F16.gguf'),'--image',str(image),'-p',"You are the art director designing a vibrant full-color anime adaptation. Invent a distinctive colorful palette, never describe the grayscale source. Describe each recurring person by visible features and assign specific saturated colors to hair, eyes, clothing and accessories, warm peach skin. Distinguish animal fur from skin. Include setting colors and lighting. No gray or monochrome palettes. Return only English color assignments, up to 85 words.",
+         '-n','180','-c','4096','-ngl','99','--temp','0']
+    with (tmp/'vision.log').open('wb') as log:
+        val=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=log,check=True,timeout=240).stdout.decode('utf8').strip()
+    return ' '.join(val.split())[:750]
+
+def protect(g,boxes):
+    panels,text=boxes
+    mask=g<=32
+    # Keep bright paper connected to the outside of the page, excluding large open scenes.
+    n,lab,stats,_=cv2.connectedComponentsWithStats((g>=246).astype('uint8'),8)
+    if len(panels)>=2:
+        ids=np.unique(np.r_[lab[0],lab[-1],lab[:,0],lab[:,-1]])
+        ids=ids[(ids>0)&(stats[ids,4]<g.size*.38)]
+        mask|=np.isin(lab,ids)
+    for l,t,r,b in text:
+        if (b-t)*(r-l)>.12*g.size: continue
+        mask[t:b,l:r]=True
+        values,counts=np.unique(lab[t:b,l:r],return_counts=True)
+        for k,count in zip(values,counts):
+            if k and count>.2*(r-l)*(b-t) and stats[k,4]<min(g.size*.12,9*(r-l)*(b-t)):
+                x,y,w,h,_=stats[k]
+                mask[y:y+h,x:x+w]|=lab[y:y+h,x:x+w]==k
+    return mask
+
+def finish(g,rgb,boxes,fast=False):
+    a=merge(g,rgb,fast)
+    mask=protect(g,boxes)
+    a[mask]=g[mask,None]
+    if a.shape!=(*g.shape,3) or np.any(a[mask]!=g[mask,None]):
+        raise ValueError('Protected pixels changed')
+    y=cv2.cvtColor(a,cv2.COLOR_RGB2GRAY)
+    err=cv2.absdiff(y,g)
+    return a,mask,dict(protected=int(mask.sum()),mean_luma_error=float(err.mean()),
+        changed_over_24=int((err>24).sum()),ink_errors=int(np.any(a[g<=32]!=g[g<=32,None],axis=1).sum()))
+
 def run(folder,result,fast=False,jpg=False):
+    cfg=json.loads((ROOT/'Config/settings.json').read_text(encoding='utf-8-sig'))
+    fast=fast or cfg['mode']=='fast'
+    jpg=jpg or cfg['format'].lower() in ('jpg','jpeg')
+    side=int(cfg['long_side'])
+    if side not in (1024,1152,1280,1536): raise ValueError('long_side: 1024,1152,1280,1536')
+    if cfg['mode'] not in ('quality','fast','palette','panels'): raise ValueError('Unknown mode')
+    log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
+    log.mkdir(parents=True,exist_ok=True)
     pages=sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png')),key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower()))
     if not pages:
         print('Добавьте PNG или JPG в папку input и запустите Start.')
         return 0
     failed=0
     for i,p in enumerate(pages,1):
+        record=log/str(i)
+        record.mkdir()
         try:
             print(f'[{i}/{len(pages)}] {p.name}',flush=True)
             t=time.perf_counter()
             g=read(p)
             with tempfile.TemporaryDirectory(dir=ROOT/'engine') as temp:
                 tmp=Path(temp)
-                rgb=quick(g) if fast else flux(g,tmp)
-                image=Image.fromarray(merge(g,rgb,fast))
+                boxes=layout(g)
+                seed=int(cfg['seed'])
+                info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.1',
+                    artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
+                palette=''
+                if not fast and cfg['mode']=='palette':
+                    palette=plan(g,tmp)
+                info['palette']=palette
+                rgb=quick(g) if fast else flux(g,tmp,palette,side,seed)
+                if not fast and cfg['mode']=='panels':
+                    rgb=cv2.resize(rgb,g.shape[::-1],interpolation=cv2.INTER_CUBIC)
+                    for j,(l,t,r,b) in enumerate(boxes[0]):
+                        if min(r-l,b-t)<64: continue
+                        sub=tmp/str(j)
+                        sub.mkdir()
+                        crop=flux(g[t:b,l:r],sub,palette,1152,seed)
+                        rgb[t:b,l:r]=cv2.resize(crop,(r-l,b-t))
+                a,mask,metrics=finish(g,rgb,boxes,fast)
+                info.update(metrics)
+                image=Image.fromarray(a)
+                if cfg['save_intermediates']:
+                    shutil.copytree(tmp,record/'stages')
+                    Image.fromarray(rgb).save(record/'color.png')
+                    Image.fromarray(mask).save(record/'protected.png')
                 ext='.jpg' if jpg else '.png'
                 file=tmp/('finished'+ext)
                 image.save(file,quality=97,subsampling=0)
@@ -100,8 +179,11 @@ def run(folder,result,fast=False,jpg=False):
                         break
                     except FileExistsError: continue
                 else: raise FileExistsError(p.name)
+            info.update(output=str(dest/name),seconds=time.perf_counter()-t)
+            (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
             print(f'Готово за {time.perf_counter()-t:.1f} с — {name}',flush=True)
         except Exception:
+            (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')
             failed+=1
             traceback.print_exc()
     print(f'Сохранено в Result — {len(pages)-failed} из {len(pages)}')
@@ -109,4 +191,7 @@ def run(folder,result,fast=False,jpg=False):
 
 if __name__=='__main__':
     sys.exit(run(ROOT/'input',ROOT/'Result','--fast' in sys.argv,'--jpg' in sys.argv))
+
+
+
 
