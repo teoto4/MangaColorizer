@@ -1,0 +1,3 @@
+#!/bin/sh
+# Publish each completed local commit to the private GitHub backup.
+git push origin HEAD --tags
