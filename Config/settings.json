@@ -1,7 +1,8 @@
 {
-  "mode": "quality",
+  "mode": "semantic",
   "long_side": 1536,
   "seed": 42,
   "format": "PNG",
-  "save_intermediates": true
+  "save_intermediates": true,
+  "scene_check": true
 }

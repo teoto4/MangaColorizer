@@ -136,5 +136,29 @@
     "url": "https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF/resolve/00c00da0690c4b14b5539b02c4ea5d7c9102b35e/Qwen3-VL-4B-Instruct-Q5_K_M.gguf",
     "kind": "model",
     "sha256": "29b491c682da5db4268e30662337ccac18846c8e491ea4ffe466b18f46b8c162"
+  },
+  {
+    "kind": "model",
+    "name": "identity.onnx",
+    "url": "https://huggingface.co/deepghs/ccip_onnx/resolve/eb2acdd29af1703388d3d0c04221add322bc9110/ccip-caformer-24-randaug-pruned/model_feat.onnx",
+    "sha256": "4ea118d16496274f4f6e08d3afc768cc592389e8f7f32f8732ce2215c228ac5f"
+  },
+  {
+    "url": "https://huggingface.co/deepghs/ccip_onnx/resolve/eb2acdd29af1703388d3d0c04221add322bc9110/ccip-caformer-24-randaug-pruned/model_metrics.onnx",
+    "kind": "model",
+    "sha256": "7e4646fdfbe369ad485b227ec47ac4092c98b8deef3af44e19fdbd8ba7bc25c1",
+    "name": "distance.onnx"
+  },
+  {
+    "kind": "model",
+    "name": "skin.onnx",
+    "url": "https://huggingface.co/VioletXF/manga-character-parts-coreml/resolve/455a6c49d8da28ccdaaa503b292550dea64af747/body-skin.onnx",
+    "sha256": "069458f6b84ef7a55a11105d39309594059b4013c93efd44ead9719e451b6c5e"
+  },
+  {
+    "name": "manga.onnx",
+    "url": "https://huggingface.co/deepghs/manga109_yolo/resolve/6b5730a9f1f34581b87468f2c609e3269a9faccf/v2023.12.07_s_yv11/model.onnx",
+    "sha256": "e8665cb3468aa8651c3bf3c42f5727def68df1bd6b708f5e9e19ccd6357594f8",
+    "kind": "model"
   }
 ]
