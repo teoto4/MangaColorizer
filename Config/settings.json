@@ -2,6 +2,7 @@
   "mode": "chapter",
   "detail_panels": 3,
   "detail_guard": true,
+  "chapter_review": true,
   "panel_context": true,
   "repeat_art": true,
   "spot_check": true,

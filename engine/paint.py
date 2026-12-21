@@ -129,6 +129,7 @@ def run(folder,result,fast=False,jpg=False):
     stories={}
     previous={}
     recent=[]
+    reviews={}
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
     log.mkdir(parents=True,exist_ok=True)
     pages=sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png')),key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower()))
@@ -148,7 +149,7 @@ def run(folder,result,fast=False,jpg=False):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.6',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.7',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
@@ -278,6 +279,10 @@ def run(folder,result,fast=False,jpg=False):
                 file=tmp/('finished'+ext)
                 image.save(file,quality=97,subsampling=0)
                 dest=result/p.relative_to(folder).parent
+                final=story and not jpg and cfg.get('chapter_review',False)
+                if final:
+                    publish_to=dest
+                    dest=record/'draft'
                 dest.mkdir(parents=True,exist_ok=True)
                 for n in range(1,100000):
                     name=p.stem+('' if n==1 else f' ({n})')+ext
@@ -288,7 +293,12 @@ def run(folder,result,fast=False,jpg=False):
                 else: raise FileExistsError(p.name)
             info.update(output=str((dest/name).resolve()),seconds=time.perf_counter()-t,
                         output_hash=hashlib.sha256((dest/name).read_bytes()).hexdigest())
-            (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
+            if final:
+                info.update(draft=info.pop('output'),draft_hash=info.pop('output_hash'))
+                (record/'draft.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
+                reviews.setdefault(p.parent,[]).append((record,info,publish_to))
+            else:
+                (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
             if story:
                 stories[p.parent]=bank
                 previous[p.parent]=context
@@ -303,6 +313,11 @@ def run(folder,result,fast=False,jpg=False):
             (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')
             failed+=1
             traceback.print_exc()
+    if reviews:
+        import review
+        print('Сверяю цвета по всей главе. Сохраняю проверенные PNG...',flush=True)
+        for entries in reviews.values():
+            failed+=review.publish(entries,ROOT,read)
     print(f'Сохранено в Result — {len(pages)-failed} из {len(pages)}')
     return int(bool(failed))
 
