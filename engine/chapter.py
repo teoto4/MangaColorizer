@@ -46,7 +46,27 @@ def describe_palette(cards):
         lines.append(line)
     return ' '.join(lines)+' Natural skin tones even in shadows. Preserve scene lighting, coherent colors across panels.'
 
-def prepare(g,boxes,bank):
+def confirm_views(anchors,rects,panels,bank,matrix,hits,taken):
+    """A second view must independently agree with both the bank and a direct match."""
+    m=len(anchors)
+    if m<2:return
+    direct={row:hits[i]['track'] for row,i in enumerate(anchors) if i in hits}
+    for row,i in enumerate(anchors):
+        if i in hits:continue
+        scores=matrix[row,m:]
+        j=int(scores.argmin())
+        frame=s.panel_for(rects[i],panels)
+        if frame<0 or (frame,j) in taken or scores[j]>=.11:continue
+        if len(bank)>1 and np.partition(scores,1)[1]-scores[j]<=.02:continue
+        peers=[r for r in direct if matrix[row,r]<.055 and
+               s.panel_for(rects[anchors[r]],panels) not in (-1,frame)]
+        if not peers or {direct[r] for r in peers}!={bank[j]['id']}:continue
+        other=min(peers,key=lambda r:matrix[row,r])
+        hits[i]=dict(track=bank[j]['id'],card=bank[j]['card'],distance=round(float(scores[j]),5),
+                     confirmed_by=anchors[other],peer_distance=round(float(matrix[row,other]),5))
+        taken.add((frame,j))
+
+def prepare(g,boxes,bank,guard=True):
     rects,faces=s.rects_for(g,list(boxes[0]))
     def portrait(r):
         l,t,x,y=r
@@ -77,6 +97,7 @@ def prepare(g,boxes,bank):
                 hits[i]=dict(track=bank[j]['id'],distance=round(float(scores[j]),5),card=bank[j]['card'])
                 best.setdefault(j,float(scores[j]))
                 taken.add((frame,j))
+        if guard:confirm_views(anchors,rects,boxes[0],bank,matrix,hits,taken)
     cues={}
     for hit in hits.values():cues[hit['track']]=hit['card']
     # Unlabelled prompts for two similar characters risk swapping them.
@@ -125,10 +146,11 @@ def blend(a,b,mask,pad=6):
     alpha=np.minimum(1,edge/pad)[:,:,None]
     return np.round(a+(b.astype('f')-a)*alpha).clip(0,255).astype('uint8')
 
-def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit):
+def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard=True):
     result=a.copy()
     state['details']=[]
     occupied=np.zeros_like(g,bool)
+    net=None
     candidates=detail_frames(g,boxes,state['rects'])
     tasks=[(i,r,bodies,False) for i,r,bodies in candidates[:limit]]
     for j,b in enumerate(state['rects']):
@@ -149,6 +171,7 @@ def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit):
         gray=s.crop(g,r)
         cards=[v['card'] for j,v in state['hits'].items() if j in bodies]
         local_cast={v['track']:v['card'] for v in state['hits'].values()}
+        known=cards
         if not cards and bodies and len(local_cast)==1:cards=list(local_cast.values())
         prompt=describe_palette(cards) or 'Natural skin tones even in shadows. Keep the existing lighting and consistent colors.'
         if i in state.get('frames',{}):
@@ -165,23 +188,37 @@ def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit):
             local=merge(gray,chosen,False)
             local_mask=reg.protect_text(gray,([],[(max(0,l-r[0]),max(0,t-r[1]),min(gray.shape[1],x-r[0]),min(gray.shape[0],y-r[1])) for l,t,x,y in boxes[1] if s.intersection(r,[l,t,x,y])]))
             base=s.crop(a,r)
+            if guard and bodies and not tiny:
+                try:
+                    import continuity
+                    if net is None:net=s.session('skin',True)
+                    prior=known[0] if len(known)==len(bodies)==1 else {}
+                    vote=continuity.check_detail(net,gray,base,local,prior,local_mask|s.crop(mask,r))
+                    note['consistency']=vote
+                    if vote['reject']:continue
+                except Exception as exc:
+                    note['check_error']=str(exc)
+                    continue
             # Do not let an independent close-up repaint a neighbour or its gutter.
             active=~(s.crop(mask,r)|s.crop(occupied,r)|local_mask)
+            border=~s.crop(occupied,r)
             for k,other in enumerate(boxes[0]):
                 if k==i or not s.intersection(r,other):continue
                 l,t,x,y=other
-                active[max(0,t-r[1]):y-r[1],max(0,l-r[0]):x-r[0]]=False
+                cut=np.s_[max(0,t-r[1]):y-r[1],max(0,l-r[0]):x-r[0]]
+                active[cut]=False
+                if guard:border[cut]=False
             if not active.any():continue
             # Keep some of the scene's illumination while accepting local texture.
             weight=.87 if bodies else .54
             combined=cv2.addWeighted(local,weight,base,1-weight,0)
-            border=~s.crop(occupied,r)
             pad=max(8,min(gray.shape)//24)
             if tiny:
                 l,t,x,y=state['rects'][bodies[0]]
                 region=np.zeros_like(border)
                 region[max(0,t-r[1]-10):y-r[1]+10,max(0,l-r[0]-10):x-r[0]+10]=True
                 border&=region
+                if guard:active&=region
             color=blend(base,combined,border,pad)
             color[~active]=base[~active]
             s.crop(result,r)[:]=color

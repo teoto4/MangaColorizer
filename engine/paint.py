@@ -148,7 +148,7 @@ def run(folder,result,fast=False,jpg=False):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.5',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.6',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
@@ -163,7 +163,8 @@ def run(folder,result,fast=False,jpg=False):
                     bank=list(stories.get(p.parent,[]))
                     print('Сопоставляю героев с предыдущими страницами...',flush=True)
                     try:
-                        state=chapter.prepare(g,boxes,bank)
+                        guard=cfg.get('detail_guard',True)
+                        state=chapter.prepare(g,boxes,bank,guard)
                         info['chapter']=state
                         palette=state['prompt']
                         pin=ROOT/'Logs'/'anchors'/(info['source_hash']+'.png')
@@ -227,7 +228,7 @@ def run(folder,result,fast=False,jpg=False):
                                         state['context_error']=str(exc)
                                 print('Уточняю небольшие кадры...',flush=True)
                                 limit=max(0,min(12,int(cfg.get('detail_panels',3))))
-                                a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit)
+                                a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard)
                                 if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'details.png')
                             if cfg.get('repeat_art',True):
                                 try:

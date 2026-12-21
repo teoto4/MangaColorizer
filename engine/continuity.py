@@ -141,6 +141,38 @@ def chroma(a,ab,alpha):
     result[active]=cv2.cvtColor(lab,cv2.COLOR_LAB2RGB)[active]
     return result
 
+def check_detail(net,gray,base,local,card,protected):
+    """Veto a locally plausible crop when it breaks a reliable global reading."""
+    first=s.segment(net,base)
+    second=s.segment(net,local)
+    usable=(gray>48)&~protected
+    before,after=[cv2.cvtColor(a,cv2.COLOR_RGB2LAB)[:,:,1:].astype('f')-128 for a in (base,local)]
+    def warm(lab):
+        return (lab[:,:,0]>-1)&(lab[:,:,1]>8)
+    skin=(first==1)&warm(before)&usable
+    conflict=skin&(second==10)&~warm(after)&(np.linalg.norm(before-after,axis=2)>13)
+    n=int(conflict.sum())
+    vote=dict(reject='',skin_to_cloth=n)
+    if n>=max(180,.012*gray.size,.18*skin.sum()):
+        # A third reading on the unpainted drawing avoids trusting either
+        # generated color by itself. Ignore unclassified and tiny fragments.
+        original=s.segment(net,gray)
+        support=int((conflict&(original==1)).sum())
+        contrary=int((conflict&(original==10)).sum())
+        vote.update(skin_support=support,cloth_support=contrary)
+        if support>max(80,.10*n,2*contrary):
+            vote['reject']='material'
+    if card.get('hair_rgb'):
+        hair=(first==3)&(second==3)&usable
+        if hair.sum()>=max(200,.005*gray.size):
+            rgb=np.uint8([[card['hair_rgb']]])
+            target=cv2.cvtColor(rgb,cv2.COLOR_RGB2LAB)[0,0,1:].astype('f')-128
+            distances=[float(np.linalg.norm(np.median(v[hair],axis=0)-target)) for v in (before,after)]
+            vote['hair_error']=[round(x,3) for x in distances]
+            if distances[0]<16 and distances[1]>distances[0]+15:
+                vote['reject']='hair'
+    return vote
+
 def suspects(a,parts,protected):
     # The parser may label a discoloured patch as an accessory. Require
     # evidence from a surrounding ring as well as a second independent view.

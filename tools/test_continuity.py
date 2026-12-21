@@ -7,6 +7,37 @@ import cv2
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'engine'))
 import continuity as c
+import chapter
+
+def test_confirm_views():
+    panels=[[x,0,x+60,80] for x in range(0,240,60)]
+    rects=panels+[panels[0]]
+    bank=[dict(id=i,card={}) for i in [3,9]]
+    anchors=list(range(5))
+    matrix=np.full((7,7),.3)
+    matrix[1,0]=matrix[2,1]=matrix[3,0]=matrix[4,0]=.04
+    matrix[:5,5]=[.06,.098,.101,.097,.097]
+    matrix[3,6]=.103
+    hits={0:dict(track=3)}
+    chapter.confirm_views(anchors,rects,panels,bank,matrix,hits,{(0,0)})
+    # Accept only direct evidence, never chains, close competitors or twins in the same frame.
+    assert set(hits)=={0,1} and hits[1]['confirmed_by']==0 and hits[1]['track']==3
+
+def test_material_and_hair():
+    g=np.full((160,160),195,np.uint8)
+    a=np.full((*g.shape,3),[246,170,130],np.uint8)
+    b=np.full_like(a,[144,164,201])
+    mask=g<40
+    skin=np.ones_like(g)
+    with patch.object(c.s,'segment',side_effect=[skin,skin*10,skin]):
+        assert c.check_detail(None,g,a,b,{},mask)['reject']=='material'
+    with patch.object(c.s,'segment',side_effect=[skin,skin*10,skin*10]):
+        assert not c.check_detail(None,g,a,b,{},mask)['reject']
+    with patch.object(c.s,'segment',return_value=skin*3):
+        card={'hair_rgb':a[0,0].tolist()}
+        assert c.check_detail(None,g,a,b,card,mask)['reject']=='hair'
+        assert not c.check_detail(None,g,b,a,card,mask)['reject']
+        assert not c.check_detail(None,g,a,b,card,~mask)['reject']
 
 def test_light():
     panels=[[0,0,100,100],[100,0,200,100],[0,100,200,200]]
@@ -72,6 +103,8 @@ def test_reprint():
     assert c.match(c.fingerprint(255-g),[ref]) is None
 
 if __name__=='__main__':
+    test_confirm_views()
+    test_material_and_hair()
     test_light()
     test_spots()
     test_white()
