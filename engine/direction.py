@@ -1,0 +1,290 @@
+"""Compile optional human guidance. Generated captions never become commands."""
+import re
+import cv2
+import numpy as np
+import semantic as s
+import storyboard
+from materials import bounded
+from review import lab,unit
+
+# Colour names are optional. A free-form description still travels to FLUX.
+SWATCHES={
+    'чёрные':('black','282329'),'тёмно-каштановые':('dark ash brown','564447'),
+    'каштановые':('chestnut brown','754632'),'рыжие':('copper','b85924'),
+    'русые':('dark blonde','917354'),'светлые':('blonde','d7b275'),
+    'седые':('silver','b4b1b8'),'белые':('white','dad7d9'),
+    'карие':('brown','6d4631'),'голубые':('light blue','559fc5'),
+    'зелёные':('green','49875a'),'серые':('grey','788492'),'синие':('blue','315dac'),
+    'фиолетовые':('purple','88549a'),'розовые':('pink','d06786'),
+    'светлая':('fair','fac9af'),'тёплая светлая':('light warm peach','f7bd98'),
+    'смуглая':('tan','c78663'),'тёмная':('dark brown','784535'),
+    'яркие тёмно-каштановые':('rich dark chestnut brown','72372b'),
+    'слабо-фиолетовые':('muted soft violet','9283a9'),
+    'кремовая':('natural light warm ivory','ffd8ba')}
+FIELDS=('name','hair','eyes','skin','clothes','extra')
+ROLES={'мама':'mother','мать':'mother','сын':'son','сестра':'sister','бабушка':'grandmother',
+       'отец':'father','дочь':'daughter','брат':'brother'}
+def clean(x,limit=110):
+    if not isinstance(x,str):raise ValueError('Ожидается текст')
+    return ' '.join(x.split())[:limit]
+
+def swatch(value):
+    name=value.lower().replace('ё','е')
+    for key,pair in SWATCHES.items():
+        if name in (key.replace('ё','е'),pair[0]):return pair
+    if re.fullmatch('#[0-9a-f]{6}',name):return name,name[1:]
+    return value,None
+
+def describe_clothes(text):
+    vocabulary=[(r'т[её]мно[- ]син\w*','dark navy'),(r'красн\w*','red'),(r'бел\w*','white'),
+                (r'ч[её]рн\w*','black'),(r'зелен\w*','green'),(r'син\w*','blue'),
+                (r'свитер\w*','sweater'),(r'рубашк\w*','shirt'),(r'плать\w*','dress'),
+                (r'костюм\w*','suit'),(r'футболк\w*','T-shirt'),(r'в полоску','with pinstripes')]
+    for word,color in vocabulary:
+        text=re.sub(r'\b'+word+r'\b',color,text,flags=re.I)
+    return text
+
+def compile_plan(data,answers):
+    """Check all coordinates against the scan. Use the original names and hashes."""
+    chars={}
+    for c in answers['chars']:
+        key=c['key']
+        if not re.fullmatch(r'C\d{1,5}',key) or key in chars:raise ValueError('Некорректная карточка')
+        person=c.get('person','unknown')
+        if person not in ('man','woman','unknown'):raise ValueError('Некорректная роль')
+        chars[key]=dict(key=key,person=person,**{k:clean(c.get(k,'')) for k in FIELDS})
+    if len(answers['links'])!=len(data['faces']) or len(answers['scenes'])!=len(data['pages']):
+        raise ValueError('Состав главы изменился')
+    plan={}
+    pages=data['pages']
+    for k,page in enumerate(pages):
+        form=answers['scenes'][k]
+        place=form.get('place','')
+        light=form.get('light','')
+        if place not in ('',*storyboard.PLACES) or light not in ('',*storyboard.LIGHT):
+            raise ValueError('Неизвестный тип освещения')
+        scene=dict(place=place,light=light,note=clean(form.get('note',''),240),crowd=bool(form.get('crowd')),
+                   cut=bool(form.get('cut')),warm=bool(form.get('warm')))
+        if form.get('reuse') and 'repeat' in page:
+            scene['reuse']=pages[page['repeat']]['sha']
+        plan[page['name']]=dict(sha=page['sha'],scene=scene,cast=[],frames={},areas=[],single=len(page['panels'])==1)
+        for area in form.get('areas',[]):
+            kind=area['kind']
+            if kind not in ('skin','keep'):raise ValueError('Неизвестный материал')
+            w,h=page['size']
+            x,y,u,v=map(int,area['rect'])
+            if not (0<=x<u<=w and 0<=y<v<=h and min(u-x,v-y)>=12):
+                raise ValueError('Неверные границы материала')
+            plan[page['name']]['areas'].append(dict(kind=kind,rect=[x,y,u,v]))
+        for f,note in form.get('frames',{}).items():
+            if not f.isdecimal() or int(f)>=len(page['panels']):raise ValueError('Неизвестный кадр')
+            if clean(note):plan[page['name']]['frames'][int(f)]=clean(note)
+    def attach(item,key,clothes):
+        if not key:return
+        if key not in chars:raise ValueError('Нет такой карточки')
+        target=plan[pages[item['page']]['name']]
+        card=chars[key].copy()
+        if clothes:card['clothes']='' if clothes=='-' else clean(clothes)
+        target['cast'].append(dict(card=card,panel=item['panel'],view=item['view'],face=item['face'],rect=item['rect']))
+    for i,(face,key) in enumerate(zip(data['faces'],answers['links'])):
+        attach(face,key,answers.get('outfits',{}).get(str(i),''))
+    for entry in answers.get('extra',[]):
+        k=entry['page']
+        if type(k)!=int or not 0<=k<len(pages):raise ValueError('Нет такой страницы')
+        w,h=pages[k]['size']
+        l,t,r,b=map(int,entry['face'])
+        if not (0<=l<r<=w and 0<=t<b<=h and min(r-l,b-t)>=12):raise ValueError('Выделите лицо крупнее')
+        face=[l,t,r,b]
+        v=storyboard.expand(face,w,h)
+        attach(dict(page=k,face=face,view=v,rect=v,panel=s.panel_for(face,pages[k]['panels'])),
+               entry['key'],entry.get('clothes',''))
+    return plan
+
+def describe(card):
+    fields=[]
+    for field in ('hair','eyes','skin'):
+        if not card.get(field):continue
+        value,color=swatch(card[field])
+        # A rare iris colour in a global prompt leaks into objects, clothes
+        # and other faces. Restrict known colours to the matched eyes below.
+        if field=='eyes' and color:continue
+        fields.append(value+' '+field)
+    if card.get('clothes'):fields.append('only on the existing garment: '+describe_clothes(card['clothes']))
+    if card.get('extra'):fields.append(card['extra'])
+    if not fields:return ''
+    role=ROLES.get(card['name'].lower(),card['person'] if card['person']!='unknown' else 'person')
+    return role.capitalize()+' with '+', '.join(fields)+'.'
+
+def prompt(page,panel=None):
+    if not page:return ''
+    hints=[]
+    group=[f for f in page['cast'] if panel is None or f['panel']==panel]
+    seen=set()
+    for item in group:
+        card=item['card']
+        cue=describe(card)
+        if not cue or cue in seen:continue
+        seen.add(cue)
+        others=[f for f in group if f['card']['key']!=card['key'] and f['card']['person']==card['person']]
+        if others:
+            # Give a left/right anchor only where two people really share a panel.
+            peers=[f for f in others if f['panel']==item['panel']]
+            if len(peers)>1:continue
+            if peers:cue=('Left: ' if item['face'][0]<peers[0]['face'][0] else 'Right: ')+cue
+            elif not card.get('clothes') and not card.get('extra'):continue
+        hints.append(cue)
+    scene=page['scene']
+    if scene['place'] in ('indoor','outdoor'):hints.append(scene['place'].capitalize()+' scene.')
+    tone={'daylight':'natural daylight','artificial':'soft artificial lighting','night':'night light','sunset':'sunset lighting'}.get(scene['light'])
+    if tone:hints.append(tone.capitalize()+'.')
+    if scene['warm']:hints.append('Warm memories, soft amber background light. Keep object colors.')
+    if scene['crowd']:hints.append('Background people are distinct extras with independent clothing colors.')
+    if scene['note']:hints.append(scene['note'])
+    if panel is None and set(page.get('frames',{}))=={0} and page.get('single'):
+        hints.insert(0,page['frames'][0])
+    if panel is not None and panel in page['frames']:hints.insert(0,page['frames'][panel])
+    return ' '.join(hints)[:780]
+
+def frame_overrides(state,panels):
+    page=state.get('guide')
+    if not page:return
+    frames=state.setdefault('frames',{})
+    scene=page['scene']
+    for idx in range(len(panels)):
+        row=frames.setdefault(idx,dict(tracks=[],place='unknown',light='unknown',site='other'))
+        for key in ('place','light'):
+            if scene[key] and scene[key]!='unknown':
+                row[key]=scene[key]
+                row['guided']=True
+
+def face_key(state,rect):
+    links={x['card']['key'] for x in state.get('guide',{}).get('cast',[])
+           if s.intersection(rect,x['face'])>.62*s.area(x['face'])}
+    return next(iter(links)) if len(links)==1 else None
+
+def outfit(g,a,mask,item,net):
+    """Restrict a named garment tone to the existing textile, excluding adjacent skin."""
+    garment=item['card']['clothes'].lower()
+    if re.search(r'\b(red|красн\w*)\b',garment):target=np.array([57,32],'f')
+    elif re.search(r'\b(navy|т[её]мно[- ]син\w*)\b',garment):target=np.array([4,-18],'f')
+    elif re.search(r'\b(white|бел\w*)\b',garment):target=np.array([0,-3],'f')
+    else:return 0
+    r=item['rect']
+    raw=s.crop(g,r)
+    view=s.crop(a,r)
+    original=s.segment(net,raw)
+    labels=s.segment(net,view)
+    old=lab(view)
+    valid=(raw>48)&~s.crop(mask,r)
+    tops=(labels==10)&valid
+    shared=tops&(original==10)
+    if shared.sum()<max(160,.05*raw.size):return 0
+    base=np.median(old[shared],axis=0)
+    if unit(base-target)<4:return 0
+    # Do not let a small reference tint an entire multicoloured costume.
+    if target[0]>35 and base[0]<16:return 0
+    if target[1]<-10 and np.median(raw[shared])>188:return 0
+    if unit(target)<5 and np.median(raw[shared])<176:return 0
+    nearby=unit(old-base)<24
+    anchors=tops&nearby
+    region=cv2.dilate(anchors.astype('uint8'),np.ones((13,13),np.uint8))>0
+    use=(anchors|(region&nearby&(original==10)))&valid
+    edge=cv2.distanceTransform(np.pad(use.astype('uint8'),1),cv2.DIST_L2,3)[1:-1,1:-1]
+    alpha=np.minimum(edge/5.,1.)*.90
+    new=bounded(view,~use,alpha,target+.52*(old-base))
+    count=int(np.any(new!=view,axis=2).sum())
+    view[:]=new
+    return count
+
+def eye_region(raw,view,box,mono,color,net):
+    """Look for eyes in both colour and line art, at portrait and head scale."""
+    x,y,u,v=box
+    dx,dy=u-x,v-y
+    both=lambda left,right:np.isin(left,(4,5))&np.isin(right,(4,5))
+    joint=both(mono,color)
+    if min(dx,dy)>=60:
+        rect=[max(0,x-int(dx*.42)),max(0,y-int(dy*.42)),
+              min(raw.shape[1],u+int(dx*.42)),min(raw.shape[0],v+int(dy*.42))]
+        roi=s.crop(joint,rect)
+        roi|=both(s.segment(net,s.crop(raw,rect)),s.segment(net,s.crop(view,rect)))
+    # The parser can also flag an open mouth. Restrict changes to eye height.
+    # White paper can represent a brightly coloured iris in a monochrome page.
+    # Keep neutral catchlights white, and require nearby line work.
+    yy,xx=np.ogrid[:raw.shape[0],:raw.shape[1]]
+    joint&=(yy>=y)&(yy<y+.64*dy)&(xx>=x)&(xx<u)
+    distance=cv2.distanceTransform((raw>=180).astype('uint8'),cv2.DIST_L2,3)
+    bright=(unit(lab(view))>16)&(distance<max(3.,.055*min(dx,dy)))
+    return joint&(raw>43)&((raw<211)|bright)
+
+def correct(g,a,mask,page,state,net=None):
+    """Apply a requested hair hue only on a stable portrait mask. No shape/ink transfer."""
+    seen=np.zeros_like(mask)
+    out=a.copy()
+    notes=state['guided_hair']=[]
+    chosen_eyes={swatch(f['card'].get('eyes',''))[1] for f in page['cast']}- {None}
+    for item in page['cast']:
+        c=item['card']
+        _,code=swatch(c.get('hair',''))
+        _,eyes=swatch(c.get('eyes',''))
+        if not (code or eyes or c.get('clothes') or chosen_eyes):continue
+        x,y,u,v=item['face']
+        dx,dy=u-x,v-y
+        r=[max(0,x-int(dx*1.2)),max(0,y-int(dy*1.35)),min(g.shape[1],u+int(dx*1.2)),min(g.shape[0],v+int(dy*1.75))]
+        if net is None:net=s.session('skin',True)
+        view=s.crop(out,r)
+        raw=s.crop(g,r)
+        grid_y,grid_x=np.ogrid[r[1]:r[3],r[0]:r[2]]
+        local_face=(x-r[0],y-r[1],u-r[0],v-r[1])
+        d0=((grid_x-(x+u)/2)/dx)**2+((grid_y-(y+v)/2)/dy)**2
+        avoid=s.crop(mask|seen,r).copy()
+        for other in page['cast']:
+            if other['card']['key']==c['key'] or not s.intersection(r,other['face']):continue
+            x,y,u,v=other['face']
+            d1=((grid_x-(x+u)/2)/(u-x))**2+((grid_y-(y+v)/2)/(v-y))**2
+            avoid|=d1<=d0
+        mono=s.segment(net,raw)
+        color=s.segment(net,view)
+        hair=(mono==3)&(color==3)&~avoid&(raw>43)
+        note=dict(key=c['key'],rect=r,pixels=int(hair.sum()),changed=0)
+        notes.append(note)
+        if c.get('clothes') and face_key(state,item['rect'])==c['key']:
+            note['garment']=outfit(g,out,mask,item,net)
+        if eyes or chosen_eyes:
+            target=lab(np.array([list(bytes.fromhex(eyes))],np.uint8)[None])[0,0] if eyes else np.zeros(2,'f')
+            use=eye_region(raw,view,local_face,mono,color,net)&~avoid
+            # Only the specified face can receive an iris colour. If another
+            # face copied that same colour, retain a neutral low-saturation iris.
+            if not eyes:
+                colors=lab(view)
+                ok=np.zeros_like(use)
+                for chosen in chosen_eyes:
+                    shade=lab(np.array([list(bytes.fromhex(chosen))],np.uint8)[None])[0,0]
+                    same=(colors*shade).sum(2)>.72*unit(colors)*unit(shade)
+                    ok|=same&(unit(colors)>7)&(unit(shade)>7)
+                use&=ok
+            if use.sum()>=12:
+                alpha=cv2.GaussianBlur(use.astype('f'),(3,3),.65)*use
+                revised=bounded(view,avoid,alpha*.97,target+.06*lab(view))
+                changed=np.any(view!=revised,axis=2)
+                note['eyes']=int(changed.sum())
+                s.crop(seen,r)[changed]=True
+                view[:]=revised
+        if not code or hair.sum()<max(70,.02*hair.size):continue
+        before=lab(view)
+        median=np.median(before[hair],axis=0)
+        target=lab(np.array([list(bytes.fromhex(code))],np.uint8)[None])[0,0]
+        if unit(median-target)<5:continue
+        # A soft edge on the agreed mask retains strands and specular highlights.
+        support=cv2.dilate(hair.astype('uint8'),np.ones((9,9),np.uint8))>0
+        near=support&((mono==3)|(color==3))&(unit(before-median)<32)
+        use=(hair|near)&~avoid
+        edge=cv2.distanceTransform(np.pad(use.astype('uint8'),1),cv2.DIST_L2,3)[1:-1,1:-1]
+        boundary=cv2.distanceTransform(np.pad(np.ones_like(raw),1),cv2.DIST_L2,3)[1:-1,1:-1]
+        alpha=np.minimum(edge/3.,1.)*.94*np.minimum(boundary/max(10,.12*min(raw.shape)),1.)
+        candidate=bounded(view,avoid,alpha,target+.42*(before-median))
+        if unit(np.median(lab(candidate)[hair],axis=0)-target)>=unit(median-target):continue
+        changed=np.any(candidate!=view,axis=2)
+        note.update(changed=int(changed.sum()),before=median.tolist(),target=target.tolist())
+        s.crop(seen,r)[changed]=True
+        view[:]=candidate
+    return out

@@ -6,6 +6,7 @@ from layout import layout
 import numpy as np
 from PIL import Image, ImageOps
 import cv2, onnxruntime as rt
+import batch
 ROOT=Path(__file__).resolve().parents[1]
 MODEL=ROOT/'models'
 session=None
@@ -119,7 +120,17 @@ def finish(g,rgb,boxes,fast=False):
     return a,mask,dict(protected=int(mask.sum()),mean_luma_error=float(err.mean()),
         changed_over_24=int((err>24).sum()),ink_errors=int(np.any(a[g<=32]!=g[g<=32,None],axis=1).sum()))
 
-def run(folder,result,fast=False,jpg=False):
+def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None):
+    log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'-'+str(time.time_ns()%1000000))
+    log.mkdir(parents=True)
+    if pages is None:
+        pages=batch.inputs(folder,recursive)
+        if not recursive and pages and pages[0].parent==folder and any(i.is_dir() for i in folder.iterdir()):
+            print('Обрабатываю файлы из корня Input. Для выбора подпапки откройте Guide.cmd.')
+    with batch.Stop(log) as stop:
+        return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress)
+
+def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None):
     cfg=json.loads((ROOT/'Config/settings.json').read_text(encoding='utf-8-sig'))
     fast=fast or cfg['mode']=='fast'
     jpg=jpg or cfg['format'].lower() in ('jpg','jpeg')
@@ -130,14 +141,18 @@ def run(folder,result,fast=False,jpg=False):
     previous={}
     recent=[]
     reviews={}
-    log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
-    log.mkdir(parents=True,exist_ok=True)
-    pages=sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png')),key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower()))
+    segments={}
+    repeated={row['scene']['reuse'] for row in guide.values() if row['scene'].get('reuse')}
+    refs={}
     if not pages:
         print('Добавьте PNG или JPG в папку input и запустите Start.')
         return 0
     failed=0
+    done=0
+    print('Stop.cmd завершит текущую страницу и сохранит готовые файлы.',flush=True)
     for i,p in enumerate(pages,1):
+        if stop():break
+        if progress:progress(message=f'Страница {i} из {len(pages)} · {p.name}')
         record=log/str(i)
         record.mkdir()
         try:
@@ -149,25 +164,38 @@ def run(folder,result,fast=False,jpg=False):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.7',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.8',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
                     palette=plan(g,tmp)
                 story=not fast and cfg['mode']=='chapter'
+                page=guide.get(p.name) if story else None
+                if page and page['sha']!=info['source_hash']:
+                    raise ValueError('Исходник изменился после анализа. Запустите Guide повторно.')
+                if page and page['scene']['cut']:
+                    previous.pop(p.parent,None)
+                    recent[:]=[(q,v) for q,v in recent if q!=p.parent]
+                    segments[p.parent]=segments.get(p.parent,0)+1
                 pinned=None
                 context={}
                 cache=None
                 if story:
                     import chapter
                     import continuity
-                    bank=list(stories.get(p.parent,[]))
+                    crowd=bool(page and page['scene']['crowd'])
+                    bank=[] if crowd else list(stories.get(p.parent,[]))
                     print('Сопоставляю героев с предыдущими страницами...',flush=True)
                     try:
                         guard=cfg.get('detail_guard',True)
                         state=chapter.prepare(g,boxes,bank,guard)
                         info['chapter']=state
                         palette=state['prompt']
+                        if page:
+                            import direction
+                            state['guide']=page
+                            state['segment']=segments.get(p.parent,0)
+                            palette=direction.prompt(page) or palette
                         pin=ROOT/'Logs'/'anchors'/(info['source_hash']+'.png')
                         if pin.exists():
                             with Image.open(pin) as im:
@@ -186,7 +214,7 @@ def run(folder,result,fast=False,jpg=False):
                     rgb,check=align(g,rgb)
                     info['alignment']=check
                     info['used_side']=side
-                    if check['selected']<.58:
+                    if check['selected']<.58 and not stop():
                         alt=tmp/'retry'
                         alt.mkdir()
                         alt_side=1024 if side==1152 else 1152
@@ -219,36 +247,49 @@ def run(folder,result,fast=False,jpg=False):
                     if story:
                         try:
                             if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'page.png')
-                            chapter.learn(g,a,state,bank,tmp,pinned is not None)
-                            if pinned is None:
+                            if not crowd:chapter.learn(g,a,state,bank,tmp,pinned is not None,stop)
+                            if pinned is None and not stop():
                                 if cfg.get('panel_context',True):
                                     try:
                                         print('Проверяю место и освещение по кадрам...',flush=True)
                                         context=continuity.analyze(g,boxes[0],state,tmp,previous.get(p.parent,{}))
                                     except Exception as exc:
                                         state['context_error']=str(exc)
+                                if page:direction.frame_overrides(state,boxes[0])
                                 print('Уточняю небольшие кадры...',flush=True)
                                 limit=max(0,min(12,int(cfg.get('detail_panels',3))))
-                                a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard)
+                                a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard,stop)
                                 if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'details.png')
-                            if cfg.get('repeat_art',True):
+                            if cfg.get('repeat_art',True) and not stop():
                                 try:
                                     features=continuity.fingerprint(g)
                                     history=[entry for parent,entry in recent if parent==p.parent]
-                                    found=continuity.match(features,history) if pinned is None else None
+                                    reuse=page['scene'].get('reuse') if page else None
+                                    if reuse:history=[refs[(p.parent,reuse)]] if (p.parent,reuse) in refs else []
+                                    found=continuity.match(features,history) if pinned is None and not (page and page['frames']) else None
                                     if found:
                                         a,state['repeat']=continuity.transfer(g,a,mask,found)
                                 except Exception as exc:
                                     state['match_error']=str(exc)
-                            if pinned is None and cfg.get('spot_check',True):
+                            if pinned is None and cfg.get('spot_check',True) and not stop():
                                 try:
                                     print('Проверяю локальные цветовые пятна...',flush=True)
                                     if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'before_check.png')
-                                    a=continuity.inspect(g,a,mask,boxes[0],state,tmp,flux,merge,seed)
+                                    import materials
+                                    a=continuity.inspect(g,a,materials.guarded(mask,state),boxes[0],state,tmp,flux,merge,seed,stop)
                                 except Exception as exc:
                                     state['inspection_error']=str(exc)
+                            if pinned is None and not stop():
+                                count=max(0,min(6,int(cfg.get('material_checks',0))))
+                                if count or (page and page.get('areas')):
+                                    import materials
+                                    print('Проверяю границы материалов по оригиналу...',flush=True)
+                                    if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'before_material.png')
+                                    a=materials.resolve(g,a,mask,boxes[0],state,tmp,flux,merge,seed,count,stop)
+                            if page and pinned is None:
+                                a=direction.correct(g,a,mask,page,state)
                             a[mask]=g[mask,None]
-                            if cfg.get('repeat_art',True) and 'match_error' not in state:
+                            if cfg.get('repeat_art',True) and not stop() and 'match_error' not in state:
                                 try:
                                     cache=continuity.remember(g,a,features,info['source_hash'],pinned is not None)
                                 except Exception as exc:
@@ -295,19 +336,25 @@ def run(folder,result,fast=False,jpg=False):
                         output_hash=hashlib.sha256((dest/name).read_bytes()).hexdigest())
             if final:
                 info.update(draft=info.pop('output'),draft_hash=info.pop('output_hash'))
+                info['destination']=str(publish_to.resolve())
                 (record/'draft.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
                 reviews.setdefault(p.parent,[]).append((record,info,publish_to))
             else:
                 (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
             if story:
-                stories[p.parent]=bank
-                previous[p.parent]=context
+                if not crowd:stories[p.parent]=bank
+                previous[p.parent]={} if crowd else context
                 if cache is not None:
+                    if info['source_hash'] in repeated:refs[p.parent,info['source_hash']]=cache
                     recent.append((p.parent,cache))
                     del recent[:-24]
                     while recent and sum(v['gray'].nbytes+v['color'].nbytes for _,v in recent)>256*1024**2:
                         recent.pop(0)
+            done+=1
             print(f'Готово за {time.perf_counter()-t:.1f} с — {name}',flush=True)
+        except KeyboardInterrupt:
+            stop.signal.touch()
+            break
         except Exception:
             previous.pop(p.parent,None)
             (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')
@@ -315,11 +362,20 @@ def run(folder,result,fast=False,jpg=False):
             traceback.print_exc()
     if reviews:
         import review
-        print('Сверяю цвета по всей главе. Сохраняю проверенные PNG...',flush=True)
+        if progress:progress(message='Сохраняю готовую часть…' if stop() else 'Проверяю главу и сохраняю PNG…')
+        if not stop():print('Сверяю цвета по всей главе. Сохраняю проверенные PNG...',flush=True)
         for entries in reviews.values():
-            failed+=review.publish(entries,ROOT,read)
-    print(f'Сохранено в Result — {len(pages)-failed} из {len(pages)}')
+            try:
+                errors=review.publish(entries,ROOT,read,stop)
+            except KeyboardInterrupt:
+                stop.signal.touch()
+                errors=batch.export(entries)
+            failed+=errors
+            done-=errors
+    if stop():print('Остановка. Незавершённая общая сверка пропущена.')
+    if progress:progress(stopped=stop(),done=done)
+    print(f'Сохранено в Result — {done} из {len(pages)}')
     return int(bool(failed))
 
 if __name__=='__main__':
-    sys.exit(run(ROOT/'input',ROOT/'Result','--fast' in sys.argv,'--jpg' in sys.argv))
+    sys.exit(run(ROOT/'input',ROOT/'Result','--fast' in sys.argv,'--jpg' in sys.argv,recursive='--all' in sys.argv))

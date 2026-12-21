@@ -241,13 +241,14 @@ def balance_white(view,parts,protected,card,frame):
     similar=np.clip((24-np.linalg.norm(lab[:,:,1:]-128-cast,axis=2))/15,0,1)
     return chroma(view,lab[:,:,1:]-cast,.68*np.minimum(edge/7,1)*tone*similar)
 
-def inspect(g,a,mask,panels,state,tmp,flux,merge,seed):
+def inspect(g,a,mask,panels,state,tmp,flux,merge,seed,stop=lambda:False):
     import registration as reg
     notes=state['inspection']=[]
     net=None
     result=a.copy()
     attempts=0
     for j in sorted(range(len(state['rects'])),key=lambda i:-s.area(state['rects'][i]))[:5]:
+        if stop():break
         r=state['rects'][j]
         if s.area(r)<.025*g.size or min(r[2]-r[0],r[3]-r[1])<150:continue
         if net is None:net=s.session('skin',True)

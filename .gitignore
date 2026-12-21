@@ -14,3 +14,6 @@
 !/*.json
 !/Fix.cmd
 !/engine/editor.html
+!/engine/guide.html
+!/Guide.cmd
+!/Stop.cmd

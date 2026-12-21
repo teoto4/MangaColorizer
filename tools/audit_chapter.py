@@ -23,7 +23,7 @@ def read_job(record):
         if hashlib.sha256(path.read_bytes()).hexdigest()!=meta[key+'_hash']:
             raise ValueError(f'{key} changed for {record}')
     for section in [meta,meta['chapter'],*meta['chapter'].get('details',[]),
-                    *meta['chapter'].get('inspection',[])]:
+                    *meta['chapter'].get('inspection',[]),*meta['chapter'].get('material_checks',[])]:
         keys=[key for key in section if key=='error' or key.endswith('_error') and key!='mean_luma_error']
         if keys:raise ValueError(f'{record}: {keys}')
     with Image.open(meta['output']) as image:

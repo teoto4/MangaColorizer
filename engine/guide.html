@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Подготовка главы · MangaColorizer</title>
+<style>
+*{box-sizing:border-box}body{--ink:#172b30;--muted:#52666b;--green:#06685c;--paper:#f6f5f0;--line:#d3dcd9;margin:0;color:var(--ink);background:var(--paper);font:15px/1.48 'Segoe UI',sans-serif}
+[hidden]{display:none!important}
+header{background:#122c32;color:#fff}header>div,main,.bar>div{max-width:1280px;margin:auto;padding:17px 30px}
+header>div,.row,.bar>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.logo{width:26px;height:29px;display:inline-block;background:linear-gradient(115deg,#f8ba74 38%,transparent 38% 46%,#f8ba74 46%);transform:skew(-7deg);border-radius:3px}
+.spacer{flex:1}header b{font-size:18px;letter-spacing:-.4px}header span{color:#abdcd1;font-size:13px}
+h1{font-size:clamp(27px,3vw,40px);line-height:1.16;letter-spacing:-1.3px;margin:12px 0}
+h2{font-size:21px;margin:0 0 6px}h3{margin:0}p{color:var(--muted);max-width:820px;margin:6px 0 17px}
+main{padding-top:34px;padding-bottom:110px}
+button,input,select,textarea{font:inherit;color:inherit;max-width:100%;border-radius:8px;border:1px solid #becdca;padding:9px 12px;background:white}
+button{cursor:pointer;font-weight:600;transition:background .12s}button:hover{background:#e2eee8}button:disabled{opacity:.54;cursor:default}
+.primary,.on{background:var(--green);border-color:var(--green);color:white}.primary:hover,.on:hover{background:#0b504a}
+.ghost{color:var(--green);background:transparent;border-color:transparent}
+header button{background:transparent;border-color:#629090;color:white}header button:hover{background:#234247}
+label{display:flex;gap:8px;align-items:center}label.field{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}
+input:not([type=checkbox]),label.field select,textarea{min-width:0;width:100%;font-size:15px;font-weight:400}
+:focus-visible{outline:3px solid #c38333;outline-offset:2px}
+input[type=checkbox]{accent-color:var(--green);width:18px;height:18px}
+small,.small{font-size:13px;color:var(--muted)}.chip,.step{letter-spacing:.8px;font-size:12px;text-transform:uppercase;font-weight:700;color:var(--green)}
+.chip{display:inline-block;letter-spacing:0;border-radius:20px;padding:4px 11px;background:#d8eee4;text-transform:none}.warn{background:#ffead0;color:#7e440b}
+.card{background:#fff;border:1px solid var(--line);border-radius:15px;padding:20px;margin-top:16px;box-shadow:0 2px 6px #223a3b05}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(182px,1fr));gap:13px}
+.files{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:7px;max-height:42vh;overflow:auto;margin:15px 0}
+.files label{padding:10px;border:1px solid #d6dedb;border-radius:8px;overflow-wrap:anywhere;cursor:pointer}
+.files label:has(:checked){background:#eff8f3;border-color:#9bbfb0}
+.bar{position:fixed;bottom:0;left:0;right:0;background:#fffffffa;box-shadow:0 -4px 24px #1c413412;border-top:1px solid var(--line);z-index:5}
+.nav{position:sticky;top:0;padding:13px 0;background:var(--paper);z-index:4}
+.faces{display:flex;overflow-x:auto;gap:13px;padding:12px 0}
+.face{flex:0 0 152px;min-width:0}.face img{display:block;width:100%;height:134px;object-fit:contain;background:#ebece7;border-radius:10px}
+.face select,.face input:not([type=checkbox]){width:100%;font-size:13px;padding:6px;margin-top:4px}
+.story{display:grid;grid-template-columns:235px auto;gap:25px}.story canvas{width:100%;touch-action:none;cursor:crosshair;display:block}
+.preview{max-width:440px;margin:auto;width:100%}.story:has(.large){grid-template-columns:minmax(290px,480px) minmax(270px,1fr)}
+details{margin-top:11px}summary{cursor:pointer;color:var(--green);font-weight:600}dialog{border:none;border-radius:15px;max-width:550px;width:90%;padding:23px}
+dialog::backdrop{background:#00131d90}.notice{font-size:14px;color:var(--green)}#msg{color:#923e1a;overflow-wrap:anywhere}
+progress{width:100%;height:8px;accent-color:var(--green)}.waiting{max-width:680px;margin:8vh auto}
+@media(max-width:780px){.story,.story:has(.large){display:block}main,header>div,.bar>div{padding-inline:15px}.row{gap:7px}.card{padding:14px}.preview{max-width:290px}.nav{position:static}main{padding-bottom:185px}}
+</style>
+<header><div><i class="logo"></i><b>MangaColorizer</b><span>1.8</span><div class="spacer"></div><span>● Локально на этом ПК</span><button id="close">Закрыть</button></div></header>
+<main><div id="view">Загрузка…</div><p id="msg" role="alert"></p></main>
+<div class="bar" hidden><div id="bar"></div></div>
+<datalist id="colors"></datalist>
+<dialog id="add"><h2>Что в выделенной области?</h2>
+<select id="kind" aria-label="Что выделено"><option value="face">Лицо героя</option><option value="skin">Открытая кожа</option><option value="keep">Ткань или предмет</option></select>
+<p id="why"></p><select id="target" aria-label="Герой"></select>
+<div class="row" style="margin-top:15px"><button id="cancel">Отмена</button><button class="primary" id="attach">Добавить</button></div></dialog>
+<script>
+const $=q=>document.querySelector(q),V=$('#view'),B=$('#bar'),E=$('#msg')
+let data,form,tab=0,dirty=false,drag,timer,locked=false,startAt=0
+function el(parent,tag,text,cls){
+ const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;parent.append(n);return n
+}
+const box=(p,c)=>el(p,'div',null,c)
+function btn(p,t,fn,c=''){const b=el(p,'button',t,c);b.onclick=fn;return b}
+function field(p,t,obj,k,hint='',list=false){
+ const l=el(p,'label',t,'field'),a=el(l,'input');a.value=obj[k]||'';a.placeholder=hint||'Авто';a.maxLength=k==='note'?240:110
+ if(list)a.setAttribute('list','colors')
+ a.oninput=()=>{obj[k]=a.value;mark()};return a
+}
+function opts(n,items,val){n.replaceChildren();for(const [v,t] of items)n.add(new Option(t,v));n.value=val||'';return n}
+function select(p,t,items,obj,k,fn){
+ const a=opts(el(el(p,'label',t,'field'),'select'),items,obj[k]);a.onchange=()=>{obj[k]=a.value;mark();if(fn)fn(a.value)};return a
+}
+function check(p,t,obj,k,fn){const l=el(p,'label'),a=el(l,'input');a.type='checkbox';a.checked=!!obj[k];el(l,'span',t);a.onchange=()=>{obj[k]=a.checked;if(fn)fn();else mark()};return a}
+function clear(){V.replaceChildren();B.replaceChildren();$('.bar').hidden=true;E.textContent='';clearTimeout(timer)}
+function bar(){ $('.bar').hidden=false;B.replaceChildren();return B }
+function trouble(e){E.textContent=e.message;E.scrollIntoView({block:'nearest'});locked=false}
+async function api(url,obj){
+ const r=await fetch(url,obj===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Guide':'1'},body:JSON.stringify(obj)})
+ const res=await r.json();if(!r.ok)throw Error(res.error||'Ошибка запроса');return res
+}
+function mark(){dirty=true;if($('#saved'))$('#saved').textContent='Есть несохранённые ответы'}
+function step(t,title,hint){el(V,'div',t,'step');el(V,'h1',title);el(V,'p',hint)}
+async function pick(){
+ clear();const {groups,preset}=await api('pick'),names=Object.keys(groups)
+ step('01 / Подготовка','Какие страницы раскрасить?','Выберите одну папку. Проверка персонажей и сцен начнётся только на отмеченных страницах. Ответы можно пропустить.')
+ if(!names.length){el(V,'p','Добавьте страницы в Input и заново откройте Guide.cmd.');return}
+ const card=box(V,'card'),row=box(card,'row'),chooser=opts(el(row,'select'),names.map(n=>[n,(n==='.'?'Input':'Input / '+n)+' · '+groups[n].length]),preset?.group||names[0])
+ el(row,'div',null,'spacer');const files=box(card,'files'),settings={}
+ const foot=bar(),count=el(foot,'strong');el(foot,'div',null,'spacer')
+ const run=btn(foot,'Найти героев и сцены →',async()=>{
+  run.disabled=true
+  try{await api('scan',{group:chooser.value,names:[...files.querySelectorAll('input:checked')].map(i=>i.value),force:settings.force});await poll()}
+  catch(e){run.disabled=false;trouble(e)}
+ },'primary')
+ function sync(){let n=files.querySelectorAll('input:checked').length;count.textContent='Отмечено '+n+' из '+groups[chooser.value].length;run.disabled=!n}
+ function show(){
+  files.replaceChildren()
+  for(let f of groups[chooser.value]){const a=check(files,f,{x:!preset||preset.group!==chooser.value||preset.names.includes(f)},'x',sync);a.value=f}
+  sync()
+ }
+ chooser.onchange=show;show()
+ for(let c of [true,false])btn(row,c?'Все':'Снять выбор',()=>{files.querySelectorAll('input').forEach(i=>i.checked=c);sync()},'ghost')
+ check(card,'Повторить анализ и начать с пустой анкеты',settings,'force',()=>{})
+ el(card,'small',preset?'Восстановлен последний выбор. При совпадении исходников загрузятся сохранённые ответы.':'Анализ и ответы останутся в папке Logs на этом ПК.')
+}
+async function poll(){
+ const state=await api('status')
+ clear();locked=false;$('#close').disabled=['scan','paint'].includes(state.phase)
+ if(state.phase==='pick')return pick()
+ if(state.phase==='ready'){
+   data=await api('data');form=data.form;form.outfits??={};dirty=false
+   const c=$('#colors');c.replaceChildren();data.swatches.forEach(x=>el(c,'option',x).value=x)
+   tab=0;startAt=0;render();return
+ }
+ const wrap=box(V,'card waiting')
+ const labels={scan:'Знакомлюсь с главой',paint:'Раскраска идёт',done:'Готово',error:'Проверьте запуск'}
+ el(wrap,'h2',labels[state.phase]);el(wrap,'p',state.message)
+ if(['done','error'].includes(state.phase)){btn(wrap,'К выбору страниц',pick);return}
+ el(wrap,'progress')
+ el(wrap,'p',state.phase==='paint'?'Номер текущей страницы виден в окне Guide.cmd. Чтобы сохранить готовую часть, откройте Stop.cmd.':'Не закрывайте окно Guide.cmd. Сначала проверяю каждый лист, затем сопоставлю повторные портреты.')
+ timer=setTimeout(()=>poll().catch(trouble),1600)
+}
+function charOptions(){return form.chars.map(c=>[c.key,c.key+' · '+(c.name||'Без имени')])}
+function render(){
+ const top=scrollY;clear()
+ step('02 / Подсказки','Проверка главы','Все поля необязательны. Проверьте сначала повторяющихся героев, затем места смены сцены. Пустые цвета программа подберёт сама.')
+ const nav=box(V,'row nav')
+ ;['Герои · '+form.chars.length,'Сцены · '+data.pages.length].forEach((t,i)=>btn(nav,t,()=>{tab=i;render();scrollTo(0,0)},i===tab?'on':''))
+ el(nav,'div',null,'spacer')
+ if(!tab)btn(nav,'+ Пропущенный герой',()=>{newCard();render();document.getElementById(form.chars.at(-1).key).scrollIntoView({block:'center'})})
+ else btn(nav,'Только переходы',()=>{document.querySelectorAll('.story:not(.transition)').forEach(c=>c.hidden=!c.hidden);nav.lastChild.textContent=nav.lastChild.textContent==='Только переходы'?'Все страницы':'Только переходы'})
+ if(tab)scenes();else cast()
+ const foot=bar();el(foot,'small',dirty?'Есть несохранённые ответы':'Пустые поля · авто','notice').id='saved'
+ el(foot,'div',null,'spacer');btn(foot,'Сохранить',()=>submit(false))
+ if(!tab)btn(foot,'К сценам',()=>{tab=1;render();scrollTo(0,0)})
+ const label=el(foot,'label','Начать с')
+ const start=opts(el(label,'select'),data.pages.map((p,i)=>[String(i),(i+1)+' · '+p.name]),String(startAt))
+ start.style.maxWidth='180px'
+ start.onchange=()=>{startAt=Number(start.value);render()}
+ btn(foot,'Раскрасить · '+(data.pages.length-startAt),()=>submit(true),'primary')
+ scrollTo(0,top)
+}
+function newCard(){
+ const key='C'+(1+Math.max(0,...form.chars.map(c=>Number(c.key.slice(1)))))
+ form.chars.push({key,name:'Персонаж '+key.slice(1),person:'unknown'});mark();return key
+}
+function cast(){
+ el(V,'p','Если это одно лицо, объедините карточки. Если похожих людей перепутали, перенесите отдельный портрет. Чтобы добавить пропущенное лицо, создайте карточку и обведите его на вкладке «Сцены».')
+ for(const ch of [...form.chars,{key:'',name:'Исключённые портреты'}]){
+  const ids=form.links.flatMap((v,i)=>v===ch.key?[i]:[]),extras=form.extra.filter(e=>e.key===ch.key)
+  if(!ch.key&&!ids.length)continue
+  const c=box(V,'card');c.id=ch.key
+  const r=box(c,'row');el(r,'span',ch.key||'Пропуск','chip');el(r,'h2',ch.name);el(r,'span','Портретов · '+(ids.length+extras.length),'small')
+  if(ch.key){
+   el(r,'div',null,'spacer')
+   const dest=opts(el(r,'select'),[['','Объединить с…'],...charOptions().filter(([k])=>k!==ch.key)],'')
+   dest.onchange=()=>{if(!dest.value)return;form.links=form.links.map(k=>k===ch.key?dest.value:k)
+    form.extra.forEach(e=>{if(e.key===ch.key)e.key=dest.value});form.chars=form.chars.filter(o=>o!==ch);mark();render()}
+   const fields=box(c,'grid')
+   const name=field(fields,'Имя или роль',ch,'name','Как его назвать?');name.onchange=()=>{r.querySelector('h2').textContent=ch.name}
+   select(fields,'Образ',[['unknown','Не указан'],['woman','Женщина'],['man','Мужчина']],ch,'person')
+   for(const [k,t] of [['hair','Волосы'],['eyes','Глаза'],['skin','Тон кожи']])field(fields,t,ch,k,'Авто',true)
+   const extra=box(c,'grid');extra.style.marginTop='10px'
+   field(extra,'Одежда, если видна',ch,'clothes','Например, белая рубашка')
+   field(extra,'Детали',ch,'extra','Очки, украшения, татуировки…')
+   if(!ids.length&&!extras.length)el(c,'p','К карточке пока не привязано ни одного портрета.')
+  }
+  const row=box(c,'faces')
+  for(const i of ids){
+    const f=data.faces[i],cell=box(row,'face')
+    const im=el(cell,'img');im.alt='Портрет '+(i+1);im.loading='lazy';im.src='face/'+i
+    el(cell,'small',data.pages[f.page].name)
+    const sel=opts(el(cell,'select'),[['','Не лицо / массовка'],...charOptions(),['+','+ Отделить']],ch.key)
+    sel.setAttribute('aria-label','Перенести портрет '+(i+1))
+    sel.onchange=()=>{form.links[i]=sel.value==='+'?newCard():sel.value;mark();render()}
+    if(ch.key)field(cell,'В этом кадре',form.outfits,String(i),'Другая одежда')
+  }
+  for(const extra of extras){const cell=box(row,'face');el(cell,'small','Добавлено на '+data.pages[extra.page].name)
+    btn(cell,'Снять привязку',()=>{form.extra.splice(form.extra.indexOf(extra),1);mark();render()})}
+  if(ids.length)el(c,'small','Знак «-» в поле одежды под портретом отключит общее указание для этого кадра.')
+ }
+}
+function scenes(){
+ el(V,'p','Подписи модели могут ошибаться. Обведите на странице пропущенное лицо или спорный участок кожи, одежды или предмета. Новая сцена разрывает перенос освещения и фрагментов рисунка.')
+ const phrases={indoor:'Помещение',outdoor:'Улица',mixed:'Смешанная',unknown:'Неясно',daylight:'День',artificial:'Лампы',night:'Ночь',sunset:'Закат',tatami:'Татами',bedroom:'Спальня',street:'Улица',office:'Офис',vehicle:'Транспорт',park:'Парк',other:''}
+ data.pages.forEach((page,i)=>{
+  const scene=page.scene,formrow=form.scenes[i],reasons=formrow.reasons||[]
+  const c=box(V,'card story'+(reasons.length?' transition':'')),left=box(c,'preview'),canvas=el(left,'canvas'),im=new Image()
+  im.onload=()=>{canvas.width=im.width;canvas.height=im.height;draw()};im.src='page/'+i
+  btn(left,'Увеличить / уменьшить',()=>left.classList.toggle('large'),'ghost')
+  const [w,h]=page.size,areas=formrow.areas??=[]
+  function draw(rect){
+   const ctx=canvas.getContext('2d');ctx.drawImage(im,0,0)
+   function markRect(b,text,color){
+    const [l,t,r,y]=b.map((a,j)=>a*(j%2?im.height/h:im.width/w))
+    ctx.lineWidth=4;ctx.strokeStyle=color;ctx.strokeRect(l,t,r-l,y-t)
+    if(text){ctx.fillStyle=color;ctx.fillRect(l,t,53,31);ctx.fillStyle='#fff';ctx.font='bold 22px Segoe UI';ctx.fillText(text,l+3,t+23)}
+   }
+   page.panels.forEach((b,j)=>markRect(b,'F'+(j+1),'#286164aa'))
+   form.extra.filter(q=>q.page===i).forEach(e=>markRect(e.face,e.key,'#bd5d17'))
+   areas.forEach((a,j)=>markRect(a.rect,'M'+(j+1),a.kind==='skin'?'#a74768':'#34539a'))
+   if(rect)markRect(rect,'','#c44c12')
+  }
+  const coord=e=>{const b=canvas.getBoundingClientRect();return [Math.max(0,Math.min(w,Math.round((e.clientX-b.left)/b.width*w))),Math.max(0,Math.min(h,Math.round((e.clientY-b.top)/b.height*h)))]}
+  const area=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=coord(e)}
+  canvas.onpointermove=e=>{if(drag)draw(area(drag,coord(e)))}
+  canvas.onpointercancel=()=>{drag=null;draw()}
+  canvas.onpointerup=e=>{
+   if(!drag)return
+   const face=area(drag,coord(e));drag=null
+   if(Math.min(face[2]-face[0],face[3]-face[1])<12){draw();return}
+   const target=opts($('#target'),[...charOptions(),['+','+ Новый герой']],form.chars[0]?.key||'+')
+   const kind=$('#kind');kind.value='face'
+   kind.onchange=()=>{
+    target.hidden=kind.value!=='face'
+    $('#why').textContent={face:'Кому принадлежит лицо?',skin:'Модель проверит цвет по двум крупным вариантам. Выделяйте только видимую кожу, без одежды и волос.',keep:'Запрещает проверке кожи перекрашивать предмет в этой рамке. Для цвета одежды используйте карточку героя.'}[kind.value]
+   }
+   kind.onchange()
+   $('#attach').onclick=()=>{
+     if(kind.value==='face')form.extra.push({face,page:i,key:target.value==='+'?newCard():target.value})
+     else areas.push({rect:face,kind:kind.value})
+     mark();$('#add').close();render()
+   }
+   $('#add').onclose=()=>draw();$('#add').showModal()
+  }
+  const info=box(c),head=box(info,'row')
+  el(head,'h2',(i+1)+' · '+page.name)
+  if(reasons.length)el(head,'span','Проверить · '+reasons.join(', '),'chip warn')
+  el(info,'p','Версия модели · '+[scene.place,scene.site,scene.light].map(x=>phrases[x]).filter(Boolean).join(' · ')+(scene.event?' — '+scene.event:''))
+  if(i && reasons.length){
+    const compare=box(info,'row')
+    el(compare,'strong','Здесь сменились место или свет?')
+    btn(compare,'Да, как на подсказке',()=>{formrow.place=scene.place==='unknown'?'':scene.place;formrow.light=scene.light==='unknown'?'':scene.light;formrow.cut=true;mark();render()},'ghost')
+    btn(compare,'Продолжение',()=>{const prev=form.scenes[i-1];formrow.cut=false;formrow.place=prev.place||data.pages[i-1].scene.place;formrow.light=prev.light||data.pages[i-1].scene.light;formrow.warm=prev.warm;mark();render()},'ghost')
+  }
+  const grid=box(info,'grid')
+  const options=keys=>[['','Авто'],...keys.map(k=>[k,phrases[k]])]
+  select(grid,'Где происходит действие?',options(['indoor','outdoor','mixed']),formrow,'place')
+  select(grid,'Какой свет?',options(['daylight','artificial','sunset','night']),formrow,'light')
+  const flags=box(info,'row');flags.style.margin='14px 0'
+  check(flags,'Новая сцена',formrow,'cut');check(flags,'Тёплое воспоминание',formrow,'warm');check(flags,'Массовка',formrow,'crowd')
+  if(page.repeat!=null)check(flags,'Вернуть цвета повторного рисунка с '+data.pages[page.repeat].name,formrow,'reuse')
+  field(info,'Уточнение для всей страницы',formrow,'note','Что изменилось и что важно сохранить?')
+  areas.forEach((a,j)=>{const r=box(info,'row');el(r,'span','M'+(j+1)+' · '+(a.kind==='skin'?'Открытая кожа':'Ткань или предмет'));btn(r,'Убрать',()=>{areas.splice(j,1);mark();render()},'ghost')})
+  const details=el(info,'details');el(details,'summary','Отдельные кадры · '+page.panels.length)
+  formrow.frames??={};page.panels.forEach((_,j)=>field(details,'F'+(j+1),formrow.frames,String(j),'Цвет или предмет на этом кадре'))
+  if(i<data.pages.length-1)btn(info,'Перенести свет и место до следующей отмеченной сцены',()=>{
+    for(let k=i+1;k<form.scenes.length&&!form.scenes[k].cut;k++)for(const key of ['light','place','warm'])form.scenes[k][key]=formrow[key]
+    mark();render()
+  },'ghost')
+ })
+}
+async function submit(paint){
+ if(locked)return;locked=true
+ try{await api(paint?'paint':'save',{...form,startAt});dirty=false;locked=false
+  if(paint)await poll();else $('#saved').textContent='Ответы сохранены на этом ПК'
+ }catch(e){trouble(e)}
+}
+$('#cancel').onclick=()=>$('#add').close()
+$('#close').onclick=async()=>{if(dirty&&!confirm('Закрыть без сохранения ответов?'))return
+ try{await api('close',{});clear();V.textContent='Можно закрыть вкладку.'}catch(e){trouble(e)}}
+poll().catch(trouble)
+</script></html>

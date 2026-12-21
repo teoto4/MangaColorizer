@@ -104,9 +104,10 @@ def prepare(g,boxes,bank,guard=True):
     unique=[v for v in cues.values() if sum(c['person']==v['person'] for c in cues.values())==1]
     return dict(rects=rects,anchors=anchors,hits=hits,prompt=describe_palette(unique))
 
-def learn(g,a,state,bank,tmp,approved=False):
+def learn(g,a,state,bank,tmp,approved=False,stop=lambda:False):
     new=[]
     for i in state['anchors']:
+        if stop():break
         if i in state['hits'] and not approved:continue
         r=state['rects'][i]
         face=s.crop(g,r)
@@ -146,13 +147,20 @@ def blend(a,b,mask,pad=6):
     alpha=np.minimum(1,edge/pad)[:,:,None]
     return np.round(a+(b.astype('f')-a)*alpha).clip(0,255).astype('uint8')
 
-def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard=True):
+def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard=True,stop=lambda:False):
     result=a.copy()
     state['details']=[]
     occupied=np.zeros_like(g,bool)
     net=None
     candidates=detail_frames(g,boxes,state['rects'])
-    tasks=[(i,r,bodies,False) for i,r,bodies in candidates[:limit]]
+    explicit=state.get('guide',{}).get('frames',{})
+    tasks=[]
+    for i in explicit:
+        if i>=len(boxes[0]):continue
+        r=boxes[0][i]
+        bodies=[j for j,b in enumerate(state['rects']) if s.intersection(r,b)>.55*s.area(b)]
+        tasks.append((i,r,bodies,False))
+    tasks.extend((i,r,bodies,False) for i,r,bodies in candidates[:limit] if i not in explicit)
     for j,b in enumerate(state['rects']):
         i=s.panel_for(b,boxes[0])
         if i<0 or any(i==k for k,_,_,_ in tasks):continue
@@ -164,23 +172,28 @@ def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard=True):
         if limit:tasks.append((i,r,[j],True))
         break
     for i,r,bodies,tiny in tasks:
+        if stop():break
         note=dict(panel=i,rect=r,figures=bodies,accepted=False,tiny=tiny)
         state['details'].append(note)
         folder=tmp/f'panel_{i}'
         folder.mkdir()
         gray=s.crop(g,r)
         cards=[v['card'] for j,v in state['hits'].items() if j in bodies]
-        local_cast={v['track']:v['card'] for v in state['hits'].values()}
         known=cards
-        if not cards and bodies and len(local_cast)==1:cards=list(local_cast.values())
         prompt=describe_palette(cards) or 'Natural skin tones even in shadows. Keep the existing lighting and consistent colors.'
+        if state.get('guide'):
+            import direction
+            page=state['guide']
+            guided=direction.prompt(page,i)
+            if guided:prompt=guided
+            elif page['scene'].get('crowd'):prompt='Keep background characters visually distinct.'
         if i in state.get('frames',{}):
             from continuity import hint
             prompt+=hint(state['frames'][i])
         note['prompt']=prompt
         try:
             short=max(gray.shape)<560
-            note['side']=768 if short else 896
+            note['side']=1152 if i in explicit and not short else (768 if short else 896)
             raw=flux(gray,folder,prompt,note['side'],seed)
             chosen,check=reg.align(gray,raw)
             note['alignment']=check
