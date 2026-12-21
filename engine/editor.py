@@ -1,0 +1,160 @@
+"""On-demand local page editor. Only named files in Result are available."""
+import hashlib
+import io
+import threading
+import json
+from pathlib import Path
+import secrets
+import sys
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
+from urllib.parse import urlsplit
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import cv2
+import numpy as np
+from PIL import Image
+from layout import layout
+
+ROOT=Path(__file__).resolve().parents[1]
+
+def frames(g):
+    boxes=layout(g)[0]
+    if not boxes or sum((x2-x)*(y2-y) for x,y,x2,y2 in boxes)<g.size*.5:
+        boxes.append([0,0,g.shape[1],g.shape[0]])
+    return sorted(boxes,key=lambda box:(round(box[1]/max(1,g.shape[0]) * 15),-box[0]))
+
+def mapping(rgb,boxes):
+    import semantic as s
+    g=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    rects,_=s.rects_for(g,list(boxes))
+    labels=np.zeros_like(g)
+    names={}
+    numbers={}
+    net=s.session('skin',True)
+    kinds={1:'Кожа',2:'Лицо',3:'Волосы',4:'Глаза',10:'Одежда',11:'Аксессуар'}
+    for rect in sorted(rects,key=s.area,reverse=True):
+        idx=s.panel_for(rect,boxes)+1
+        numbers[idx]=numbers.get(idx,0)+1
+        region=s.crop(labels,rect)
+        mask=s.segment(net,s.crop(rgb,rect))
+        mask[mask==5]=4
+        for part,label in kinds.items():
+            pixels=mask==part
+            if pixels.sum()<35:continue
+            val=len(names)+1
+            region[pixels]=val
+            names[val]=f'F{idx:02}-P{numbers[idx]:02}-{part:02} · {label}'
+    return labels,{int(k):names[int(k)] for k in np.unique(labels) if k}
+
+def png(arr):
+    buf=io.BytesIO()
+    Image.fromarray(arr).save(buf,format='PNG')
+    return buf.getvalue()
+
+def serve(folder,launch=True):
+    folder=folder.resolve()
+    files=sorted((f for f in folder.rglob('*') if f.is_file() and f.suffix.lower() in ('.png','.jpg','.jpeg')
+                  and f.resolve().is_relative_to(folder)),key=lambda f:f.stat().st_mtime,reverse=True)
+    if not files:
+        print('Сначала раскрасьте хотя бы одну страницу через Start.cmd.')
+        return 1
+    token='/'+secrets.token_urlsafe(24)+'/'
+    cache={}
+    lock=Lock()
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def send(self,data,kind='application/json',code=200):
+            if kind=='application/json':data=json.dumps(data,ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header('Content-Type',kind)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        def handle_request(self,write=False):
+            path=urlsplit(self.path).path
+            if not path.startswith(token) or self.headers.get('Host')!=host:
+                return self.send({},code=404)
+            key=path[len(token):]
+            if write and (self.headers.get('Origin')!='http://'+host or self.headers.get('X-Editor')!='1'):
+                return self.send({},code=403)
+            if not write:
+                if not key:return self.send((ROOT/'engine/editor.html').read_bytes(),'text/html; charset=utf-8')
+                if key=='pages':return self.send([str(f.relative_to(folder)) for f in files])
+            if write and key=='close':
+                self.send({})
+                threading.Thread(target=self.server.shutdown,daemon=True).start()
+                return
+            if key.count('/')!=1:return self.send({},code=404)
+            op,n=key.split('/')
+            if not n.isdecimal() or int(n)>=len(files):return self.send({},code=404)
+            file=files[int(n)]
+            if not file.resolve().is_relative_to(folder):return self.send({},code=403)
+            if cache.get('file')!=file:
+                cache.clear()
+                with Image.open(file) as im:rgb=np.array(im.convert('RGB'))
+                g=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+                cache.update(file=file,rgb=rgb,boxes=frames(g))
+            rgb=cache['rgb']
+            if write:
+                if op!='save':return self.send({},code=404)
+                length=int(self.headers['Content-Length'])
+                if length<1 or length>rgb.size*2+65536:raise ValueError('Размер файла')
+                im=Image.open(io.BytesIO(self.rfile.read(length)))
+                if im.format!='PNG' or im.size!=rgb.shape[1::-1]:raise ValueError('Размер страницы')
+                pixels=np.array(im.convert('RGB'))
+                ink=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)<=32
+                pixels[ink]=rgb[ink]
+                data=png(pixels)
+                for k in range(1,10000):
+                    dest=file.with_name(f'{file.stem} - fix {k:02}.png')
+                    try:
+                        with dest.open('xb') as f:f.write(data)
+                    except FileExistsError:continue
+                    files.append(dest)
+                    print('Сохранено',dest,flush=True)
+                    try:
+                        audit=ROOT/'Logs'/'fixes'
+                        audit.mkdir(parents=True,exist_ok=True)
+                        record=dict(source=str(file.relative_to(folder)),output=str(dest.relative_to(folder)),
+                                    source_rgb_sha256=hashlib.sha256(rgb.tobytes()).hexdigest(),
+                                    output_sha256=hashlib.sha256(data).hexdigest(),
+                                    changed=int(np.any(rgb!=pixels,axis=2).sum()),frames=cache['boxes'])
+                        with (audit/(secrets.token_hex(12)+'.json')).open('x',encoding='utf8') as f:
+                            json.dump(record,f,ensure_ascii=False,indent=2)
+                    except OSError as e:
+                        print('Не удалось записать журнал',e,flush=True)
+                    return self.send({'name':str(dest.relative_to(folder))})
+                raise ValueError('Нужно новое имя файла')
+            if op=='page':return self.send(png(rgb),'image/png')
+            if op=='frames':return self.send(cache['boxes'])
+            if op in ('parts','mask'):
+                if 'map' not in cache:cache['map']=mapping(rgb,cache['boxes'])
+                m,names=cache['map']
+                if op=='parts':return self.send(names)
+                return self.send(png(m),'image/png')
+            return self.send({},code=404)
+        def respond(self,write):
+            try:
+                with lock:self.handle_request(write)
+            except (ConnectionError,BrokenPipeError):pass
+            except Exception as e:
+                print(e,flush=True)
+                self.send({'error':'Не удалось выполнить операцию. Подробности в окне Fix.'},code=400)
+        def do_GET(self):self.respond(False)
+        def do_POST(self):self.respond(True)
+    with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+        host='127.0.0.1:'+str(server.server_port)
+        url='http://'+host+token
+        print(url,flush=True)
+        if launch:webbrowser.open(url)
+        print('Закройте это окно после редактирования.',flush=True)
+        try:server.serve_forever()
+        except KeyboardInterrupt:pass
+    return 0
+
+if __name__=='__main__':
+    sys.exit(serve(ROOT/'Result'))

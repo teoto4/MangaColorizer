@@ -1,8 +1,8 @@
 {
-  "mode": "semantic",
-  "long_side": 1536,
+  "mode": "balanced",
+  "long_side": 1152,
   "seed": 42,
   "format": "PNG",
   "save_intermediates": true,
-  "scene_check": true
+  "scene_check": false
 }

@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>MangaColorizer · Локальная правка</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--a:#76e3c2;--bg:#181f28;--line:#34404d;--note:#abbacc;accent-color:var(--a)}
+body{margin:0;background:#0d1218;color:#f5f8fc;font:14px/1.45 'Segoe UI',sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
+header,footer,.row{display:flex;align-items:center;gap:8px}
+header,aside,footer{background:var(--bg)}
+header{padding:10px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+strong{font-size:17px;letter-spacing:-.4px;margin-right:12px}
+strong b,#pixel{color:var(--a)}
+footer{padding:8px 18px;border-top:1px solid var(--line);color:var(--note);font-size:13px}
+#status{flex:1;overflow-wrap:anywhere}
+main{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 302px}
+aside{overflow:auto;border-left:1px solid var(--line);padding:0 18px 16px}
+section{padding:16px 0;display:grid;gap:10px}
+section+section{border-top:1px solid var(--line)}
+h2{font-size:14px;font-weight:650;margin:0}
+small{font-size:13px;color:var(--note);display:block}
+button,select,input[type=color]{font:inherit;color:inherit;background:#25303c;border:1px solid #3c4a59;border-radius:7px;min-height:34px;padding:5px 9px;min-width:0;cursor:pointer}
+button:hover,select:hover{border-color:var(--a)}
+button.on,button[aria-pressed=true]{color:var(--a);border-color:var(--a);background:#193a37}
+button:disabled,select:disabled{opacity:.42;cursor:default}
+.primary{font-weight:650;color:#0b211e;background:var(--a);border-color:transparent;padding-inline:16px}
+.primary:hover{background:#a7fadd}
+.row>*{flex:1;min-width:0}
+select{max-width:100%}
+#page{width:26vw;margin-right:auto}
+#zoom{min-width:62px}
+label{cursor:pointer;display:flex;align-items:center;gap:6px;color:#d4dde9;font-size:13px}
+input[type=range]{margin:0;flex:1;min-width:50px}
+output{min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=color]{width:75px;height:40px;padding:1px 3px}
+#hex{width:96px;font:15px Consolas,monospace;text-transform:uppercase;letter-spacing:1px}
+#view{overflow:auto;padding:16px}
+#paper{position:relative;margin:0 auto;box-shadow:0 6px 26px #030609;line-height:0}
+canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
+.marker{position:absolute;background:#152838da;color:white;font:600 12px Consolas,monospace;min-height:23px;padding:2px 6px;border:1px solid #ffffff99;border-radius:4px}
+#frameBox{position:absolute;border:2px solid var(--a);pointer-events:none;box-shadow:0 0 0 1px #0e1e27}
+#pixel{font-variant-numeric:tabular-nums}
+@media(max-height:820px){section{padding:10px 0;gap:6px}small{font-size:12px}button,select{min-height:31px;padding-block:4px}header{padding-block:7px}}
+@media(max-width:780px){main{grid-template-columns:minmax(0,1fr) 240px}aside{padding:0 10px}strong{display:none}header{padding:8px;gap:4px}#page{width:20vw}}
+</style>
+<header>
+  <strong>Manga<b>Colorizer</b></strong>
+  <select id="page" aria-label="Страница из Result"></select>
+  <button id="minus" aria-label="Уменьшить">−</button><button id="zoom" title="По размеру окна">100%</button><button id="plus" aria-label="Увеличить">+</button>
+  <button id="undo" disabled>Отменить</button>
+  <button class="primary" id="save" disabled>Сохранить копию</button>
+  <button id="quit" title="Остановить локальный редактор">Выйти</button>
+</header>
+<main>
+<div id="view"><div id="paper"><canvas id="canvas"></canvas><div id="labels"></div></div></div>
+<aside>
+<section>
+  <h2>1 &nbsp; Где исправить</h2>
+  <div class="row"><select id="frame" aria-label="Ограничить кадром"></select><label><input id="codes" type="checkbox" checked> Номера</label></div>
+  <button id="detect">Найти детали персонажей</button>
+  <select id="part" aria-label="Деталь персонажа" hidden></select>
+  <small id="hint">Выберите номер кадра, чтобы ограничить правку. Клик по странице выделит похожие соседние пиксели.</small>
+</section>
+<section>
+  <h2>2 &nbsp; Уточнить выделение</h2>
+  <div class="row"><button id="fill">Область</button><button id="add">Кисть +</button><button id="erase">Ластик</button></div>
+  <label>Допуск<input type="range" min="5" max="125" value="38" id="tol"><output id="tolVal">38</output></label>
+  <label>Кисть, px<input type="range" min="2" max="160" value="30" id="size"><output id="sizeVal">30</output></label>
+  <div class="row"><small id="count">Нет выделения</small><button id="clear">Снять</button></div>
+</section>
+<section>
+  <h2>3 &nbsp; Новый оттенок</h2>
+  <div class="row"><input type="color" aria-label="Цвет" id="color" value="#509de6"><span id="hex">#509DE6</span><button id="pick">Пипетка</button></div>
+  <label>Сила<input type="range" min="1" max="100" value="86" id="power"><output id="powerVal">86%</output></label>
+  <label><input type="checkbox" id="preview"> Показать цвет вместо маски</label>
+  <button id="apply" disabled>Применить цвет</button>
+  <small>Зажмите пробел для сравнения с исходным файлом. Сохранение учитывает применённые правки.</small>
+</section>
+</aside>
+</main>
+<footer><span id="status" role="status">Открываем Result…</span><span id="pixel"></span></footer>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const canvas=$('canvas'), ctx=canvas.getContext('2d',{willReadFrequently:true})
+const statusText=msg=>$('status').textContent=msg
+const pickColor=rgb=>'#'+Array.from(rgb,v=>v.toString(16).padStart(2,'0')).join('')
+const frameName=i=>'F'+String(i+1).padStart(2,'0')
+const tools=['fill','add','erase','pick','detect']
+let w,h,index,frames,base,original,working,mask,labels,parts,historyStack=[],tool='fill'
+let zoom=1,dirty=false,drag=null,compare=false,busy=false,pending=false,lastSeed=null
+const pageArea=()=>[0,0,w,h]
+const bounds=()=>frames[+$('frame').value]||pageArea()
+const inside=(x,y,[l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b
+const lum=(a,i)=>.299*a[i]+.587*a[i+1]+.114*a[i+2]
+function setTool(t){
+  tool=t
+  for(const name of tools) $(name).setAttribute('aria-pressed',String(t===name))
+  $('hint').textContent={
+    fill:'Кликните по цвету внутри контура. Допуск меняет ширину выделения. Shift добавляет ещё одну область.',
+    add:'Проведите кистью по пропущенным участкам. Тёмные линии защищены.',
+    erase:'Уберите лишние участки из маски. Цвет страницы не стирается.',
+    pick:'Кликните по нужному цвету в любом кадре. Выделение останется на месте.',
+    detect:'Выберите деталь в списке или на рисунке. Проверьте маску и уточните её кистью.'
+  }[tool]
+}
+async function request(path,data){
+  const res=await fetch(path,data===undefined?{}:{method:'POST',headers:{'X-Editor':'1'},body:data})
+  if(!res.ok)throw Error('Не удалось выполнить операцию. Проверьте окно Fix.')
+  return res.json()
+}
+async function image(path){
+  const im=new Image()
+  im.src=path
+  await im.decode()
+  return im
+}
+async function task(msg,fn){
+  if(busy)return
+  busy=true
+  $('quit').disabled=true
+  $('page').disabled=true
+  $('save').disabled=true
+  document.querySelector('main').inert=true
+  statusText(msg)
+  try{await fn()}catch(err){statusText(err.message)}
+  finally{
+    if(!$('quit'))return
+    busy=false
+    $('quit').disabled=false
+    $('page').disabled=false
+    document.querySelector('main').inert=false
+    if(base)render()
+  }
+}
+function resize(scale){
+  if(!w)return
+  const view=$('view')
+  const fit=Math.min((view.clientWidth-34)/w,(view.clientHeight-34)/h)
+  zoom=Math.max(.02,Math.min(5,scale||fit))
+  $('paper').style.width=w*zoom+'px'
+  $('paper').style.height=h*zoom+'px'
+  $('zoom').textContent=Math.round(100*zoom)+'%'
+}
+function markers(){
+  const layer=$('labels')
+  layer.replaceChildren()
+  if(compare||!$('codes').checked)return
+  frames.forEach(([l,t,r,b],i)=>{
+    const chip=document.createElement('button')
+    chip.className='marker'
+    chip.textContent=frameName(i)
+    chip.style.left=100*l/w+'%'
+    chip.style.top=100*t/h+'%'
+    if(+$('frame').value===i){
+      chip.classList.add('on')
+      const box=document.createElement('div')
+      box.id='frameBox'
+      box.style.cssText='left:'+100*l/w+'%;top:'+100*t/h+'%;width:'+100*(r-l)/w+'%;height:'+100*(b-t)/h+'%'
+      layer.prepend(box)
+    }
+    chip.onclick=()=>chooseFrame(+$('frame').value===i?-1:i)
+    layer.append(chip)
+  })
+}
+function chooseFrame(i){
+  $('frame').value=i
+  clearMask()
+  markers()
+  statusText(i<0?'Доступна вся страница':'Правка ограничена кадром '+frameName(i))
+}
+function clearMask(){
+  mask.fill(0)
+  $('part').value=''
+  lastSeed=null
+  $('preview').checked=false
+  render()
+}
+function canLeave(){
+  return !dirty&&!pending||confirm('Выйти со страницы без сохранения текущих изменений?')
+}
+async function openPage(n){
+  const [im,rects]=await Promise.all([image('page/'+n),request('frames/'+n)])
+  index=n
+  w=canvas.width=im.width
+  h=canvas.height=im.height
+  frames=rects
+  $('frame').replaceChildren(new Option('Все кадры',-1),...frames.map((_,i)=>new Option(frameName(i),i)))
+  $('part').hidden=true
+  $('page').value=n
+  ctx.drawImage(im,0,0)
+  original=ctx.getImageData(0,0,w,h)
+  base=original.data.slice()
+  working=ctx.createImageData(w,h)
+  mask=new Uint8Array(w*h)
+  labels=null
+  historyStack=[]
+  dirty=compare=false
+  setTool('fill')
+  resize()
+  markers()
+  clearMask()
+  statusText('Выберите участок или запустите поиск деталей.')
+  $('pixel').textContent=w+' × '+h
+}
+async function detect(){
+  if(!labels){
+    parts=await request('parts/'+index)
+    if(!Object.keys(parts).length){statusText('Детали не найдены. Используйте область или кисть.');return}
+    const im=await image('mask/'+index)
+    const temp=document.createElement('canvas')
+    temp.width=w
+    temp.height=h
+    const c=temp.getContext('2d')
+    c.drawImage(im,0,0)
+    const data=c.getImageData(0,0,w,h).data
+    labels=Uint8Array.from({length:w*h},(_,i)=>data[4*i])
+    $('part').replaceChildren(new Option('Выберите деталь…',''),
+      ...Object.keys(parts).sort((a,b)=>parts[a].localeCompare(parts[b])).map(k=>new Option(parts[k],k)))
+    $('part').hidden=false
+  }
+  setTool('detect')
+  statusText('Найдено деталей — '+Object.keys(parts).length+'. Коды действуют для текущей страницы.')
+}
+function selectPart(k){
+  if(!parts[k]){statusText('Здесь нет распознанной детали. Попробуйте «Область».');return}
+  const frame=Number(parts[k].slice(1,3))-1
+  chooseFrame(frame)
+  const rect=bounds()
+  $('part').value=k
+  for(let i=0;i<mask.length;i++)if(labels[i]===+k&&inside(i%w,Math.floor(i/w),rect))mask[i]=1
+  setTool('detect')
+  render()
+  statusText(parts[k]+' · проверьте границы выделения')
+}
+
+// Keep line art and local shading. A bounded luminance shift makes tinting white paper possible.
+function render(){
+  if(!base)return
+  const dst=working.data
+  dst.set(base)
+  const rgb=$('color').value.slice(1).match(/../g).map(c=>parseInt(c,16))
+  const y0=lum(rgb,0), delta=rgb.map(v=>v-y0)
+  const strength=$('power').value/100
+  const preview=$('preview').checked
+  let count=0
+  for(let j=0;j<mask.length;j++){
+    if(!mask[j])continue
+    const i=4*j,y=lum(base,i)
+    if(y<=32.5||lum(original.data,i)<=32.5)continue
+    count++
+    if(!preview){
+      dst[i]=base[i]*.48
+      dst[i+1]=base[i+1]*.48+118
+      dst[i+2]=base[i+2]*.48+115
+      continue
+    }
+    const light=y+Math.max(-46,Math.min(22,(y0-y)*.34))
+    const f=strength*Math.min(1,(y-32)/40)
+    for(let k=0;k<3;k++){
+      const target=Math.max(0,Math.min(255,light+delta[k]))
+      dst[i+k]=base[i+k]+f*(target-base[i+k])
+    }
+  }
+  ctx.putImageData(compare?original:working,0,0)
+  pending=count>0
+  $('count').textContent=count?count.toLocaleString('ru')+' px':'Нет выделения'
+  $('apply').disabled=!pending
+  $('clear').disabled=!pending
+  $('undo').disabled=!historyStack.length||busy
+  $('save').disabled=busy||!dirty||pending
+  $('save').title=pending?'Сначала примените цвет или снимите выделение':'Добавить новый PNG в Result'
+}
+function flood(x,y,append){
+  const [l,t,r,b]=bounds(),start=y*w+x,seed=4*start
+  if(lum(base,seed)<46){statusText('Выберите участок рядом с линией.');return}
+  if(!append)mask.fill(0)
+  lastSeed=append?null:[x,y]
+  const seen=new Uint8Array(mask.length),queue=new Int32Array(mask.length)
+  const threshold=3*$('tol').value**2
+  let tail=0
+  function visit(j){
+    if(seen[j])return
+    seen[j]=1
+    const i=j*4
+    if(lum(base,i)<46)return
+    if((base[i]-base[seed])**2+(base[i+1]-base[seed+1])**2+(base[i+2]-base[seed+2])**2<=threshold){
+      mask[j]=1
+      queue[tail++]=j
+    }
+  }
+  visit(start)
+  for(let q=0;q<tail;q++){
+    const j=queue[q],px=j%w
+    if(px>l)visit(j-1)
+    if(px<r-1)visit(j+1)
+    if(j>=w*(t+1))visit(j-w)
+    if(j<w*(b-1))visit(j+w)
+  }
+  $('part').value=''
+  statusText('Бирюзовая маска показывает выделение. Выберите цвет и примените его.')
+  render()
+}
+function brush(x,y){
+  lastSeed=null
+  const [l,t,r,b]=bounds(),radius=$('size').value/2
+  const dx=x-drag.x,dy=y-drag.y,n=Math.max(1,Math.ceil(Math.hypot(dx,dy)/radius*2))
+  for(let k=1;k<=n;k++){
+    const cx=drag.x+k*dx/n,cy=drag.y+k*dy/n
+    for(let v=Math.max(t,Math.floor(cy-radius));v<=Math.min(b-1,cy+radius);v++){
+      const half=Math.sqrt(Math.max(0,radius**2-(v-cy)**2))
+      const left=Math.max(l,Math.ceil(cx-half)),right=Math.min(r,Math.floor(cx+half)+1)
+      if(left<right)mask.fill(tool==='add'?1:0,v*w+left,v*w+right)
+    }
+  }
+  drag={x,y}
+  if(!drawQueued){
+    drawQueued=true
+    requestAnimationFrame(()=>{drawQueued=false;render()})
+  }
+}
+let drawQueued=false
+function position(e){
+  const rect=canvas.getBoundingClientRect()
+  return [Math.floor((e.clientX-rect.left)*w/rect.width),Math.floor((e.clientY-rect.top)*h/rect.height)]
+}
+function pointCode(x,y){
+  // Coordinates use full image pixels, independent of display zoom.
+  let id=-1,area=Infinity
+  frames.forEach((rect,i)=>{
+    const [l,t,r,b]=rect
+    const size=(r-l)*(b-t)
+    if(inside(x,y,rect)&&size<area){area=size;id=i}
+  })
+  return frameName(id)+' · X'+x+' Y'+y
+}
+canvas.onpointerdown=e=>{
+  if(busy||compare||!base||e.button!==0)return
+  const [x,y]=position(e),j=y*w+x
+  if(!inside(x,y,pageArea()))return
+  if(tool==='pick'){
+    $('color').value=pickColor(base.subarray(4*j,4*j+3))
+    $('color').oninput()
+    setTool('fill')
+    statusText('Цвет взят со страницы. Проверьте оттенок до применения.')
+    return
+  }
+  if(tool==='detect'){
+    if(!labels[j]){
+      statusText(pointCode(x,y)+' · деталь не распознана. Попробуйте «Область».')
+      return
+    }
+    selectPart(labels[j])
+    return
+  }
+  if(!inside(x,y,bounds())){statusText('Выберите другой кадр или «Все кадры».');return}
+  $('preview').checked=false
+  if(tool==='fill'){
+    flood(x,y,e.shiftKey)
+    statusText(pointCode(x,y)+' · '+$('status').textContent)
+  }
+  else{
+    canvas.setPointerCapture(e.pointerId)
+    drag={x,y}
+    brush(x,y)
+  }
+}
+canvas.onpointermove=e=>{
+  if(!base)return
+  const [x,y]=position(e)
+  if(drag)brush(x,y)
+  if(inside(x,y,pageArea())){
+    const j=y*w+x
+    const label=labels&&parts[labels[j]]||pointCode(x,y)
+    $('pixel').textContent=label+'  '+pickColor(base.subarray(j*4,j*4+3)).toUpperCase()
+  }
+}
+canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{drag=null}
+$('frame').onchange=()=>chooseFrame(+$('frame').value)
+$('codes').onchange=markers
+$('part').onchange=()=>$('part').value?selectPart($('part').value):clearMask()
+$('detect').onclick=()=>task('Локальная модель ищет детали…',detect)
+for(const name of tools.slice(0,4)) $(name).onclick=()=>setTool(name)
+$('clear').onclick=clearMask
+$('plus').onclick=()=>resize(zoom*1.35)
+$('minus').onclick=()=>resize(zoom/1.35)
+$('zoom').onclick=()=>resize()
+$('color').oninput=()=>{
+  $('hex').textContent=$('color').value
+  $('preview').checked=true
+  render()
+}
+$('preview').onchange=render
+for(const key of ['tol','size','power'])$(key).oninput=()=>{
+  $(key+'Val').value=$(key).value+(key==='power'?'%':'')
+  if(key==='tol'&&lastSeed)flood(...lastSeed,false)
+  if(key==='power')$('color').oninput()
+}
+$('apply').onclick=()=>{
+  if(!pending||busy)return
+  $('preview').checked=true
+  render()
+  historyStack.push(base)
+  if(historyStack.length>Math.max(1,Math.min(12,Math.floor(96000000/base.length))))historyStack.shift()
+  base=working.data.slice()
+  dirty=true
+  clearMask()
+  statusText('Цвет применён. Можно сделать ещё одну правку или сохранить копию.')
+}
+$('undo').onclick=()=>{
+  if(!historyStack.length||busy)return
+  base=historyStack.pop()
+  dirty=true
+  clearMask()
+  statusText('Последняя правка отменена.')
+}
+$('save').onclick=()=>task('Сохраняем в Result…',async()=>{
+  ctx.putImageData(new ImageData(base,w,h),0,0)
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+  if(!blob)throw Error('Не удалось создать PNG.')
+  const result=await request('save/'+index,blob)
+  $('page').add(new Option(result.name,$('page').length))
+  dirty=false
+  statusText('Копия сохранена в Result — '+result.name)
+})
+$('page').onchange=()=>{
+  const n=+$('page').value
+  $('page').value=index
+  if(canLeave())task('Открываем страницу…',()=>openPage(n))
+}
+function beforeUnload(e){
+  if(dirty||pending){e.preventDefault();e.returnValue=true}
+}
+window.addEventListener('beforeunload',beforeUnload)
+$('quit').onclick=()=>{
+  if(!canLeave())return
+  task('Завершаем…',async()=>{
+    await request('close','')
+    window.removeEventListener('beforeunload',beforeUnload)
+    document.body.textContent='Редактор остановлен. Вкладку можно закрыть.'
+    base=null
+  })
+}
+function showOriginal(flag){
+  if(!base||compare===flag)return
+  compare=flag
+  markers()
+  render()
+}
+window.onkeydown=e=>{
+  if(!base||busy||e.repeat)return
+  if(e.ctrlKey&&e.code==='KeyZ'){e.preventDefault();$('undo').click()}
+  if(e.code==='Space'&&!['SELECT','INPUT'].includes(e.target.tagName)){e.preventDefault();showOriginal(true)}
+}
+window.onkeyup=e=>{if(e.code==='Space')showOriginal(false)}
+window.onblur=()=>showOriginal(false)
+window.onresize=()=>resize()
+task('Открываем последнюю страницу…',async()=>{
+  const names=await request('pages')
+  names.forEach((name,i)=>$('page').add(new Option(name,i)))
+  await openPage(0)
+})
+</script>
+</html>

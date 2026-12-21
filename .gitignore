@@ -12,3 +12,5 @@
 !/*.ps1
 !/*.txt
 !/*.json
+!/Fix.cmd
+!/engine/editor.html

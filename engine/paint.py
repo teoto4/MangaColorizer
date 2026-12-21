@@ -125,7 +125,7 @@ def run(folder,result,fast=False,jpg=False):
     jpg=jpg or cfg['format'].lower() in ('jpg','jpeg')
     side=int(cfg['long_side'])
     if side not in (1024,1152,1280,1536): raise ValueError('long_side: 1024,1152,1280,1536')
-    if cfg['mode'] not in ('quality','fast','palette','panels','semantic'): raise ValueError('Unknown mode')
+    if cfg['mode'] not in ('quality','fast','palette','panels','semantic','balanced','classic'): raise ValueError('Unknown mode')
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
     log.mkdir(parents=True,exist_ok=True)
     pages=sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png')),key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower()))
@@ -145,13 +145,38 @@ def run(folder,result,fast=False,jpg=False):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.2',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.3',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
                     palette=plan(g,tmp)
                 info['palette']=palette
-                rgb=quick(g) if fast else flux(g,tmp,palette,side,seed)
+                classic=not fast and cfg['mode']=='classic'
+                balanced=not fast and cfg['mode']=='balanced'
+                rgb=quick(g) if fast else flux(g,tmp,palette,1152 if classic else side,seed)
+                if classic:info['used_side']=1152
+                if balanced:
+                    from registration import align
+                    rgb,check=align(g,rgb)
+                    info['alignment']=check
+                    info['used_side']=side
+                    if check['selected']<.58:
+                        alt=tmp/'retry'
+                        alt.mkdir()
+                        alt_side=1024 if side==1152 else 1152
+                        try:
+                            retry,score=align(g,flux(g,alt,'',alt_side,seed))
+                            info['retry']=score
+                            if score['selected']>check['selected']+.02:
+                                rgb=retry
+                                info['used_side']=alt_side
+                                check=score
+                        except (OSError,ValueError,subprocess.SubprocessError,cv2.error) as error:
+                            info['retry_error']=str(error)
+                    info['selected_score']=check['selected']
+                    info['review_suggested']=check['selected']<.58
+                    if info['review_suggested']:
+                        print('Возможное смещение цвета. Проверьте результат в Fix.cmd.',flush=True)
                 if not fast and cfg['mode']=='panels':
                     rgb=cv2.resize(rgb,g.shape[::-1],interpolation=cv2.INTER_CUBIC)
                     for j,(l,t,r,b) in enumerate(boxes[0]):
@@ -160,7 +185,18 @@ def run(folder,result,fast=False,jpg=False):
                         sub.mkdir()
                         crop=flux(g[t:b,l:r],sub,palette,1152,seed)
                         rgb[t:b,l:r]=cv2.resize(crop,(r-l,b-t))
-                a,mask,metrics=finish(g,rgb,boxes,fast)
+                if balanced or classic:
+                    from registration import protect_text
+                    mask=protect_text(g,boxes) if balanced else g<=32
+                    a=merge(g,rgb,False)
+                    a[mask]=g[mask,None]
+                    if a.shape!=(*g.shape,3) or np.any(a[mask]!=g[mask,None]):
+                        raise ValueError('Protected pixels changed')
+                    err=cv2.absdiff(cv2.cvtColor(a,cv2.COLOR_RGB2GRAY),g)
+                    metrics=dict(protected=int(mask.sum()),mean_luma_error=float(err.mean()),
+                                 changed_over_24=int((err>24).sum()),ink_errors=int(np.any(a[g<=32]!=g[g<=32,None],axis=1).sum()))
+                else:
+                    a,mask,metrics=finish(g,rgb,boxes,fast)
                 if not fast and cfg['mode']=='semantic':
                     from semantic import process
                     a,info['semantic']=process(g,a,boxes,mask,tmp,flux,side,seed,cfg.get('scene_check',True))
@@ -185,7 +221,8 @@ def run(folder,result,fast=False,jpg=False):
                         break
                     except FileExistsError: continue
                 else: raise FileExistsError(p.name)
-            info.update(output=str(dest/name),seconds=time.perf_counter()-t)
+            info.update(output=str((dest/name).resolve()),seconds=time.perf_counter()-t,
+                        output_hash=hashlib.sha256((dest/name).read_bytes()).hexdigest())
             (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
             print(f'Готово за {time.perf_counter()-t:.1f} с — {name}',flush=True)
         except Exception:
