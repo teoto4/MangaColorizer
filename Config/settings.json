@@ -1,5 +1,6 @@
 {
-  "mode": "balanced",
+  "mode": "chapter",
+  "detail_panels": 3,
   "long_side": 1152,
   "seed": 42,
   "format": "PNG",

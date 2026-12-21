@@ -100,6 +100,32 @@ def serve(folder,launch=True):
                 cache.update(file=file,rgb=rgb,boxes=frames(g))
             rgb=cache['rgb']
             if write:
+                import repair
+                if 'context' not in cache:cache['context']=repair.context(file,folder,rgb)
+                gray,job=cache['context']
+                if op=='repair':
+                    length=int(self.headers['Content-Length'])
+                    if length!=gray.size*4:return self.send({},code=400)
+                    rgba=np.frombuffer(self.rfile.read(length),dtype='uint8').reshape((*gray.shape,4))
+                    attempt=int(self.headers.get('X-Attempt','0'))%100
+                    try:
+                        result,meta=repair.suggest(gray,rgba[:,:,:3].copy(),rgba[:,:,3]>0,cache['boxes'],job,attempt)
+                    except ValueError as exc:
+                        return self.send({'error':str(exc)},code=422)
+                    return self.send(result.tobytes(),'application/octet-stream')
+                if op=='anchor':
+                    if not job:return self.send({'error':'Не удалось проверить оригинал в Input. Верните его в папку.'},code=409)
+                    dest=ROOT/'Logs'/'anchors'/(job['source_hash']+'.png')
+                    dest.parent.mkdir(parents=True,exist_ok=True)
+                    if self.headers.get('X-Pin')=='off':
+                        if dest.exists():dest.rename(dest.with_suffix('.'+secrets.token_hex(8)+'.bak'))
+                        return self.send({'active':False})
+                    if self.headers.get('X-Pin')!='on':return self.send({},code=400)
+                    temp=dest.with_suffix('.'+secrets.token_hex(8)+'.tmp')
+                    temp.write_bytes(png(rgb))
+                    if dest.exists():dest.rename(dest.with_suffix('.'+secrets.token_hex(8)+'.bak'))
+                    temp.replace(dest)
+                    return self.send({'active':True})
                 if op!='save':return self.send({},code=404)
                 length=int(self.headers['Content-Length'])
                 if length<1 or length>rgb.size*2+65536:raise ValueError('Размер файла')
@@ -120,6 +146,7 @@ def serve(folder,launch=True):
                         audit=ROOT/'Logs'/'fixes'
                         audit.mkdir(parents=True,exist_ok=True)
                         record=dict(source=str(file.relative_to(folder)),output=str(dest.relative_to(folder)),
+                                    parent_job=job.get('output_hash'),
                                     source_rgb_sha256=hashlib.sha256(rgb.tobytes()).hexdigest(),
                                     output_sha256=hashlib.sha256(data).hexdigest(),
                                     changed=int(np.any(rgb!=pixels,axis=2).sum()),frames=cache['boxes'])

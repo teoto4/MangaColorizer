@@ -125,7 +125,8 @@ def run(folder,result,fast=False,jpg=False):
     jpg=jpg or cfg['format'].lower() in ('jpg','jpeg')
     side=int(cfg['long_side'])
     if side not in (1024,1152,1280,1536): raise ValueError('long_side: 1024,1152,1280,1536')
-    if cfg['mode'] not in ('quality','fast','palette','panels','semantic','balanced','classic'): raise ValueError('Unknown mode')
+    if cfg['mode'] not in ('quality','fast','palette','panels','semantic','balanced','classic','chapter'): raise ValueError('Unknown mode')
+    stories={}
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
     log.mkdir(parents=True,exist_ok=True)
     pages=sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png')),key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower()))
@@ -145,17 +146,35 @@ def run(folder,result,fast=False,jpg=False):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.3',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.4',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
                     palette=plan(g,tmp)
+                story=not fast and cfg['mode']=='chapter'
+                pinned=None
+                if story:
+                    import chapter
+                    bank=list(stories.get(p.parent,[]))
+                    print('Сопоставляю героев с предыдущими страницами...',flush=True)
+                    try:
+                        state=chapter.prepare(g,boxes,bank)
+                        info['chapter']=state
+                        palette=state['prompt']
+                        pin=ROOT/'Logs'/'anchors'/(info['source_hash']+'.png')
+                        if pin.exists():
+                            with Image.open(pin) as im:
+                                if im.size==g.shape[::-1]:pinned=np.array(im.convert('RGB'))
+                        state['approved']=pinned is not None
+                    except Exception as exc:
+                        info['chapter_error']=str(exc)
+                        story=False
                 info['palette']=palette
                 classic=not fast and cfg['mode']=='classic'
-                balanced=not fast and cfg['mode']=='balanced'
-                rgb=quick(g) if fast else flux(g,tmp,palette,1152 if classic else side,seed)
+                balanced=not fast and cfg['mode'] in ('balanced','chapter')
+                rgb=pinned if pinned is not None else (quick(g) if fast else flux(g,tmp,palette,1152 if classic else side,seed))
                 if classic:info['used_side']=1152
-                if balanced:
+                if balanced and pinned is None:
                     from registration import align
                     rgb,check=align(g,rgb)
                     info['alignment']=check
@@ -165,7 +184,7 @@ def run(folder,result,fast=False,jpg=False):
                         alt.mkdir()
                         alt_side=1024 if side==1152 else 1152
                         try:
-                            retry,score=align(g,flux(g,alt,'',alt_side,seed))
+                            retry,score=align(g,flux(g,alt,palette,alt_side,seed))
                             info['retry']=score
                             if score['selected']>check['selected']+.02:
                                 rgb=retry
@@ -188,8 +207,20 @@ def run(folder,result,fast=False,jpg=False):
                 if balanced or classic:
                     from registration import protect_text
                     mask=protect_text(g,boxes) if balanced else g<=32
-                    a=merge(g,rgb,False)
+                    a=merge(g,rgb,False) if pinned is None else pinned.copy()
                     a[mask]=g[mask,None]
+                    if story:
+                        try:
+                            if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'page.png')
+                            chapter.learn(g,a,state,bank,tmp,pinned is not None)
+                            if pinned is None:
+                                print('Уточняю небольшие кадры...',flush=True)
+                                limit=max(0,min(12,int(cfg.get('detail_panels',3))))
+                                a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit)
+                            a[mask]=g[mask,None]
+                        except Exception as exc:
+                            info['chapter_error']=str(exc)
+                            story=False
                     if a.shape!=(*g.shape,3) or np.any(a[mask]!=g[mask,None]):
                         raise ValueError('Protected pixels changed')
                     err=cv2.absdiff(cv2.cvtColor(a,cv2.COLOR_RGB2GRAY),g)
@@ -224,6 +255,7 @@ def run(folder,result,fast=False,jpg=False):
             info.update(output=str((dest/name).resolve()),seconds=time.perf_counter()-t,
                         output_hash=hashlib.sha256((dest/name).read_bytes()).hexdigest())
             (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
+            if story:stories[p.parent]=bank
             print(f'Готово за {time.perf_counter()-t:.1f} с — {name}',flush=True)
         except Exception:
             (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')

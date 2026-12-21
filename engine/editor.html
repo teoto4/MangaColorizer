@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<title>MangaColorizer · Локальная правка</title>
+<title>MangaColorizer 1.4 · Локальная правка</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -18,6 +18,9 @@ main{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 302px}
 aside{overflow:auto;border-left:1px solid var(--line);padding:0 18px 16px}
 section{padding:16px 0;display:grid;gap:10px}
 section+section{border-top:1px solid var(--line)}
+summary{cursor:pointer;color:var(--a);font-size:13px}
+details>*+*{margin-top:9px}
+details>button{width:100%}
 h2{font-size:14px;font-weight:650;margin:0}
 small{font-size:13px;color:var(--note);display:block}
 button,select,input[type=color]{font:inherit;color:inherit;background:#25303c;border:1px solid #3c4a59;border-radius:7px;min-height:34px;padding:5px 9px;min-width:0;cursor:pointer}
@@ -70,12 +73,20 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
   <div class="row"><small id="count">Нет выделения</small><button id="clear">Снять</button></div>
 </section>
 <section>
-  <h2>3 &nbsp; Новый оттенок</h2>
+  <h2>3 &nbsp; Исправить выделенное</h2>
+  <button class="primary" id="repair" disabled>Исправить с ИИ</button>
+  <small>ИИ сам подберёт цвет и тени. Если результат не подошёл, отмените его и попробуйте ещё раз.</small>
+  <details><summary>Подобрать оттенок вручную</summary>
   <div class="row"><input type="color" aria-label="Цвет" id="color" value="#509de6"><span id="hex">#509DE6</span><button id="pick">Пипетка</button></div>
   <label>Сила<input type="range" min="1" max="100" value="86" id="power"><output id="powerVal">86%</output></label>
   <label><input type="checkbox" id="preview"> Показать цвет вместо маски</label>
   <button id="apply" disabled>Применить цвет</button>
-  <small>Зажмите пробел для сравнения с исходным файлом. Сохранение учитывает применённые правки.</small>
+  </details>
+  <small>Зажмите пробел для сравнения с исходным файлом.</small>
+  <details><summary>Эталон для следующих страниц</summary>
+    <small>Закрепите готовый файл из списка. При следующем запуске с тем же оригиналом в Input он задаст палитру героя.</small>
+    <div class="row"><button id="pin">Закрепить</button><button id="unpin">Открепить</button></div>
+  </details>
 </section>
 </aside>
 </main>
@@ -89,7 +100,7 @@ const pickColor=rgb=>'#'+Array.from(rgb,v=>v.toString(16).padStart(2,'0')).join(
 const frameName=i=>'F'+String(i+1).padStart(2,'0')
 const tools=['fill','add','erase','pick','detect']
 let w,h,index,frames,base,original,working,mask,labels,parts,historyStack=[],tool='fill'
-let zoom=1,dirty=false,drag=null,compare=false,busy=false,pending=false,lastSeed=null
+let zoom=1,dirty=false,drag=null,compare=false,busy=false,pending=false,lastSeed=null,attempt=0
 const pageArea=()=>[0,0,w,h]
 const bounds=()=>frames[+$('frame').value]||pageArea()
 const inside=(x,y,[l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b
@@ -183,6 +194,7 @@ function canLeave(){
 async function openPage(n){
   const [im,rects]=await Promise.all([image('page/'+n),request('frames/'+n)])
   index=n
+  attempt=0
   w=canvas.width=im.width
   h=canvas.height=im.height
   frames=rects
@@ -267,6 +279,7 @@ function render(){
   pending=count>0
   $('count').textContent=count?count.toLocaleString('ru')+' px':'Нет выделения'
   $('apply').disabled=!pending
+  $('repair').disabled=!pending||busy
   $('clear').disabled=!pending
   $('undo').disabled=!historyStack.length||busy
   $('save').disabled=busy||!dirty||pending
@@ -397,22 +410,58 @@ for(const key of ['tol','size','power'])$(key).oninput=()=>{
   if(key==='tol'&&lastSeed)flood(...lastSeed,false)
   if(key==='power')$('color').oninput()
 }
+function accept(next,ai=false){
+  historyStack.push({base,mask:ai?mask.slice():null,dirty})
+  if(historyStack.length>Math.max(1,Math.min(12,Math.floor(96000000/base.length))))historyStack.shift()
+  base=next
+  dirty=true
+  clearMask()
+  statusText('Готово. Сравните результат, отмените или сохраните копию.')
+}
+async function localPost(op,headers,body){
+  const res=await fetch(op+'/'+index,{method:'POST',headers:{'X-Editor':'1',...headers},body})
+  if(!res.ok){
+    const data=await res.json()
+    throw Error(data.error||'Не удалось выполнить операцию.')
+  }
+  return res
+}
+$('repair').onclick=()=>task('ИИ анализирует выделение и подбирает цвет. Дождитесь результата…',async()=>{
+  if(!pending)return
+  const input=base.slice()
+  for(let i=0;i<mask.length;i++)input[4*i+3]=mask[i]
+  const response=await localPost('repair',{'X-Attempt':String(attempt++)},input)
+  const rgb=new Uint8Array(await response.arrayBuffer())
+  if(rgb.length!==w*h*3)throw Error('Размер ответа не совпал со страницей.')
+  const next=base.slice()
+  for(let i=0;i<mask.length;i++){
+    if(!mask[i])continue
+    for(let k=0;k<3;k++)next[4*i+k]=rgb[3*i+k]
+  }
+  accept(next,true)
+})
+function pin(active){
+  if(dirty||pending){statusText('Сохраните копию и выберите её в верхнем списке.');return}
+  task('Проверяем оригинал…',async()=>{
+    await localPost('anchor',{'X-Pin':active?'on':'off'},'')
+    statusText(active?'Страница закреплена для следующего запуска.':'Эталон отключён.')
+  })
+}
+$('pin').onclick=()=>pin(true)
+$('unpin').onclick=()=>pin(false)
 $('apply').onclick=()=>{
   if(!pending||busy)return
   $('preview').checked=true
   render()
-  historyStack.push(base)
-  if(historyStack.length>Math.max(1,Math.min(12,Math.floor(96000000/base.length))))historyStack.shift()
-  base=working.data.slice()
-  dirty=true
-  clearMask()
-  statusText('Цвет применён. Можно сделать ещё одну правку или сохранить копию.')
+  accept(working.data.slice())
 }
 $('undo').onclick=()=>{
   if(!historyStack.length||busy)return
-  base=historyStack.pop()
-  dirty=true
+  const previous=historyStack.pop()
+  base=previous.base
+  dirty=previous.dirty
   clearMask()
+  if(previous.mask){mask=previous.mask;render()}
   statusText('Последняя правка отменена.')
 }
 $('save').onclick=()=>task('Сохраняем в Result…',async()=>{
@@ -422,7 +471,7 @@ $('save').onclick=()=>task('Сохраняем в Result…',async()=>{
   const result=await request('save/'+index,blob)
   $('page').add(new Option(result.name,$('page').length))
   dirty=false
-  statusText('Копия сохранена в Result — '+result.name)
+  statusText('Копия в Result — '+result.name+'. Для закрепления выберите её в списке сверху.')
 })
 $('page').onchange=()=>{
   const n=+$('page').value
