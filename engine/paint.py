@@ -127,6 +127,8 @@ def run(folder,result,fast=False,jpg=False):
     if side not in (1024,1152,1280,1536): raise ValueError('long_side: 1024,1152,1280,1536')
     if cfg['mode'] not in ('quality','fast','palette','panels','semantic','balanced','classic','chapter'): raise ValueError('Unknown mode')
     stories={}
+    previous={}
+    recent=[]
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
     log.mkdir(parents=True,exist_ok=True)
     pages=sorted((p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png')),key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower()))
@@ -146,15 +148,18 @@ def run(folder,result,fast=False,jpg=False):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.4',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.5',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
                     palette=plan(g,tmp)
                 story=not fast and cfg['mode']=='chapter'
                 pinned=None
+                context={}
+                cache=None
                 if story:
                     import chapter
+                    import continuity
                     bank=list(stories.get(p.parent,[]))
                     print('Сопоставляю героев с предыдущими страницами...',flush=True)
                     try:
@@ -214,10 +219,38 @@ def run(folder,result,fast=False,jpg=False):
                             if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'page.png')
                             chapter.learn(g,a,state,bank,tmp,pinned is not None)
                             if pinned is None:
+                                if cfg.get('panel_context',True):
+                                    try:
+                                        print('Проверяю место и освещение по кадрам...',flush=True)
+                                        context=continuity.analyze(g,boxes[0],state,tmp,previous.get(p.parent,{}))
+                                    except Exception as exc:
+                                        state['context_error']=str(exc)
                                 print('Уточняю небольшие кадры...',flush=True)
                                 limit=max(0,min(12,int(cfg.get('detail_panels',3))))
                                 a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit)
+                                if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'details.png')
+                            if cfg.get('repeat_art',True):
+                                try:
+                                    features=continuity.fingerprint(g)
+                                    history=[entry for parent,entry in recent if parent==p.parent]
+                                    found=continuity.match(features,history) if pinned is None else None
+                                    if found:
+                                        a,state['repeat']=continuity.transfer(g,a,mask,found)
+                                except Exception as exc:
+                                    state['match_error']=str(exc)
+                            if pinned is None and cfg.get('spot_check',True):
+                                try:
+                                    print('Проверяю локальные цветовые пятна...',flush=True)
+                                    if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'before_check.png')
+                                    a=continuity.inspect(g,a,mask,boxes[0],state,tmp,flux,merge,seed)
+                                except Exception as exc:
+                                    state['inspection_error']=str(exc)
                             a[mask]=g[mask,None]
+                            if cfg.get('repeat_art',True) and 'match_error' not in state:
+                                try:
+                                    cache=continuity.remember(g,a,features,info['source_hash'],pinned is not None)
+                                except Exception as exc:
+                                    state['memory_error']=str(exc)
                         except Exception as exc:
                             info['chapter_error']=str(exc)
                             story=False
@@ -255,9 +288,17 @@ def run(folder,result,fast=False,jpg=False):
             info.update(output=str((dest/name).resolve()),seconds=time.perf_counter()-t,
                         output_hash=hashlib.sha256((dest/name).read_bytes()).hexdigest())
             (record/'run.json').write_text(json.dumps(info,ensure_ascii=False,indent=2),encoding='utf8')
-            if story:stories[p.parent]=bank
+            if story:
+                stories[p.parent]=bank
+                previous[p.parent]=context
+                if cache is not None:
+                    recent.append((p.parent,cache))
+                    del recent[:-24]
+                    while recent and sum(v['gray'].nbytes+v['color'].nbytes for _,v in recent)>256*1024**2:
+                        recent.pop(0)
             print(f'Готово за {time.perf_counter()-t:.1f} с — {name}',flush=True)
         except Exception:
+            previous.pop(p.parent,None)
             (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')
             failed+=1
             traceback.print_exc()

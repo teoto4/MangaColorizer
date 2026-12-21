@@ -1,6 +1,9 @@
 {
   "mode": "chapter",
   "detail_panels": 3,
+  "panel_context": true,
+  "repeat_art": true,
+  "spot_check": true,
   "long_side": 1152,
   "seed": 42,
   "format": "PNG",

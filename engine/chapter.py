@@ -151,6 +151,9 @@ def details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit):
         local_cast={v['track']:v['card'] for v in state['hits'].values()}
         if not cards and bodies and len(local_cast)==1:cards=list(local_cast.values())
         prompt=describe_palette(cards) or 'Natural skin tones even in shadows. Keep the existing lighting and consistent colors.'
+        if i in state.get('frames',{}):
+            from continuity import hint
+            prompt+=hint(state['frames'][i])
         note['prompt']=prompt
         try:
             short=max(gray.shape)<560
