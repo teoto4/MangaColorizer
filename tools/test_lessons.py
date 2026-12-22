@@ -139,6 +139,26 @@ def test_context():
     clusters=cast_review.roster(dict(faces=faces,distances=np.full((4,4),.03)))
     assert clusters==[[0,1],[2]]
 
+def test_locked_palette():
+    g=np.full((160,160),150,np.uint8)
+    a=np.full((160,160,3),[230,130,35],np.uint8)
+    mask=np.zeros_like(g,bool)
+    mask[:,75]=True
+    labels=np.full_like(g,3)
+    page=dict(scene=dict(light='night'),areas=[dict(kind='keep',rect=[65,65,90,90])],
+              cast=[dict(face=[55,55,105,105],rect=[40,40,120,125],
+                         card=dict(key='C1',hair='каштановые'))])
+    state={}
+    palette_mask=np.zeros_like(mask)
+    with patch.object(direction.s,'segment',return_value=labels):
+        fixed=direction.correct(g,a,mask,page,state,net=object(),palette_mask=palette_mask)
+    assert state['guided_hair'][0]['changed']>0
+    assert not palette_mask[65:90,65:90].any()
+    final=direction.grade(g,fixed,mask,page,state,palette_mask)
+    assert np.array_equal(final[mask],a[mask])
+    assert np.array_equal(final[65:90,65:90],a[65:90,65:90])
+    assert 0<direction.lab(fixed)[85,105,1]-direction.lab(final)[85,105,1]<8
+
 def test_modes(tmp):
     files=['hero01.jpg','beach15.png']
     assert guide.suggest_mode('.',files)=='single'
@@ -172,5 +192,6 @@ if __name__=='__main__':
         test_anatomy()
         test_pose()
         test_context()
+        test_locked_palette()
         test_modes(Path(t))
     print('Saved corrections, anatomy and interview checks passed')

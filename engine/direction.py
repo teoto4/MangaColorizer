@@ -132,7 +132,7 @@ def local_light(page,rect):
             return zone['light']
     return page['scene'].get('light','')
 
-def grade(g,a,mask,page,state):
+def grade(g,a,mask,page,state,palette_mask=None):
     """Local reflected light only. Do not copy shapes, replace values or tint paper."""
     zones=list(page.get('zones',[]))
     if page['scene'].get('light')=='night':
@@ -148,6 +148,10 @@ def grade(g,a,mask,page,state):
     stats=state['lighting']=[]
     strength=np.clip((g.astype('f')-38)/65,0,1)*np.clip((248.-g)/65,0,1)
     strength*=np.clip((48-unit(chroma))/28,.18,1)
+    if palette_mask is not None:
+        # Reflected light is visible on a locked material, but is weaker
+        # than the grade used on surrounding surfaces of unknown colour.
+        strength[palette_mask]*=.45
     for j,z in enumerate(zones,1):
         q=(tone==j)&~protect
         if not q.any():continue
@@ -271,17 +275,22 @@ def eye_region(raw,view,box,mono,color,net):
     bright=(unit(lab(view))>16)&(distance<max(3.,.055*min(dx,dy)))
     return joint&(raw>43)&((raw<211)|bright)
 
-def correct(g,a,mask,page,state,net=None):
-    """Apply a requested hair hue only on a stable portrait mask. No shape/ink transfer."""
+def correct(g,a,mask,page,state,net=None,palette_mask=None):
+    """Apply explicit swatches to agreed material masks near linked faces."""
     seen=np.zeros_like(mask)
+    mask=mask.copy()
+    for area in page.get('areas',[]):
+        if area['kind']=='keep':s.crop(mask,area['rect'])[:]=True
     out=a.copy()
     notes=state['guided_hair']=[]
-    chosen_eyes={swatch(f['card'].get('eyes',''))[1] for f in page['cast']}- {None}
+    def mark(r,affected):
+        if palette_mask is not None:s.crop(palette_mask,r)[affected]=True
     for item in page['cast']:
         c=item['card']
         _,code=swatch(c.get('hair',''))
         _,eyes=swatch(c.get('eyes',''))
-        if not (code or eyes or c.get('clothes') or chosen_eyes):continue
+        _,skin=swatch(c.get('skin',''))
+        if not (code or eyes or skin or c.get('clothes')):continue
         x,y,u,v=item['face']
         dx,dy=u-x,v-y
         r=[max(0,x-int(dx*1.2)),max(0,y-int(dy*1.35)),min(g.shape[1],u+int(dx*1.2)),min(g.shape[0],v+int(dy*1.75))]
@@ -303,32 +312,40 @@ def correct(g,a,mask,page,state,net=None):
         note=dict(key=c['key'],rect=r,pixels=int(hair.sum()),changed=0)
         notes.append(note)
         if c.get('clothes') and face_key(state,item['rect'])==c['key']:
-            note['garment']=outfit(g,out,mask,item,net)
-        if eyes or chosen_eyes:
-            target=lab(np.array([list(bytes.fromhex(eyes))],np.uint8)[None])[0,0] if eyes else np.zeros(2,'f')
+            garment=item['rect']
+            previous=s.crop(out,garment).copy()
+            note['garment']=outfit(g,out,mask|seen,item,net)
+            affected=np.any(s.crop(out,garment)!=previous,axis=2)
+            mark(garment,affected)
+            s.crop(seen,garment)[affected]=True
+        if skin:
+            target=lab(np.array([list(bytes.fromhex(skin))],np.uint8)[None])[0,0]
+            l,t,u,v=local_face
+            use=(mono==2)&(color==2)&~avoid&(raw>43)&(raw<247)
+            use&=(grid_x>=l)&(grid_x<u)&(grid_y>=t)&(grid_y<v)
+            if use.sum()>=100:
+                before=lab(view)
+                base=np.median(before[use],axis=0)
+                alpha=np.minimum(cv2.distanceTransform(use.astype('uint8'),cv2.DIST_L2,3)/4,1.)
+                revised=bounded(view,~use,alpha*.85,target+.34*(before-base))
+                note['skin']=int(np.any(revised!=view,axis=2).sum())
+                mark(r,use)
+                view[:]=revised
+        if eyes:
+            target=lab(np.array([list(bytes.fromhex(eyes))],np.uint8)[None])[0,0]
             use=eye_region(raw,view,local_face,mono,color,net)&~avoid
-            # Only the specified face can receive an iris colour. If another
-            # face copied that same colour, retain a neutral low-saturation iris.
-            if not eyes:
-                colors=lab(view)
-                ok=np.zeros_like(use)
-                for chosen in chosen_eyes:
-                    shade=lab(np.array([list(bytes.fromhex(chosen))],np.uint8)[None])[0,0]
-                    same=(colors*shade).sum(2)>.72*unit(colors)*unit(shade)
-                    ok|=same&(unit(colors)>7)&(unit(shade)>7)
-                use&=ok
             if use.sum()>=12:
                 alpha=cv2.GaussianBlur(use.astype('f'),(3,3),.65)*use
                 revised=bounded(view,avoid,alpha*.97,target+.06*lab(view))
                 changed=np.any(view!=revised,axis=2)
                 note['eyes']=int(changed.sum())
+                mark(r,use)
                 s.crop(seen,r)[changed]=True
                 view[:]=revised
         if not code or hair.sum()<max(70,.02*hair.size):continue
         before=lab(view)
         median=np.median(before[hair],axis=0)
         target=lab(np.array([list(bytes.fromhex(code))],np.uint8)[None])[0,0]
-        if unit(median-target)<5:continue
         # A soft edge on the agreed mask retains strands and specular highlights.
         support=cv2.dilate(hair.astype('uint8'),np.ones((9,9),np.uint8))>0
         near=support&((mono==3)|(color==3))&(unit(before-median)<32)
@@ -336,8 +353,18 @@ def correct(g,a,mask,page,state,net=None):
         edge=cv2.distanceTransform(np.pad(use.astype('uint8'),1),cv2.DIST_L2,3)[1:-1,1:-1]
         boundary=cv2.distanceTransform(np.pad(np.ones_like(raw),1),cv2.DIST_L2,3)[1:-1,1:-1]
         alpha=np.minimum(edge/3.,1.)*.94*np.minimum(boundary/max(10,.12*min(raw.shape)),1.)
-        candidate=bounded(view,avoid,alpha,target+.42*(before-median))
-        if unit(np.median(lab(candidate)[hair],axis=0)-target)>=unit(median-target):continue
+        shade=cv2.cvtColor(view,cv2.COLOR_RGB2LAB)
+        swatch_lab=cv2.cvtColor(np.array([[list(bytes.fromhex(code))]],np.uint8),cv2.COLOR_RGB2LAB)[0,0]
+        # Nudge over-bright hair towards a dark swatch while retaining line
+        # art and gradients. Preserve bright highlights and avoid lifting shadows.
+        shift=np.clip(np.median(shade[:,:,0][hair])-float(swatch_lab[0])-20,0,32)
+        material=view.copy()
+        if shift>0:
+            luma=shade[:,:,0].astype('f')
+            shade[:,:,0]=np.rint(luma-shift*alpha*np.clip((245.-luma)/38,0,1)*np.clip(luma/65,0,1)).clip(0,255)
+            material[use]=cv2.cvtColor(shade,cv2.COLOR_LAB2RGB)[use]
+        candidate=bounded(material,avoid,alpha,target+.28*(before-median))
+        mark(r,use)
         changed=np.any(candidate!=view,axis=2)
         note.update(changed=int(changed.sum()),before=median.tolist(),target=target.tolist())
         s.crop(seen,r)[changed]=True

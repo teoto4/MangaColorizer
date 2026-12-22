@@ -5,9 +5,9 @@ import os
 import json
 from urllib.parse import quote
 import argparse
-import audit_chapter
-
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
+import audit_chapter
 HTML="""<!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -33,10 +33,10 @@ details{margin-top:16px;color:#bdc5cc}summary{cursor:pointer}
 <button id="prev" aria-label="Назад">←</button><select id="pages" aria-label="Страница"></select>
 <button id="next" aria-label="Вперёд">→</button><button id="zoom">Масштаб 100%</button></header>
 <p id="info"></p>
-<div class="row"><select id="left" aria-label="Слева"><option value="before">Слева · Авто</option>
+<div class="row"><select id="left" aria-label="Слева"><option value="before">Слева · До проверки</option>
 <option value="source">Слева · Оригинал</option></select>
 <input type="range" min="0" max="100" step="0.1" value="50" aria-label="Граница сравнения" id="slider">
-<output>Справа · С учётом анкеты</output></div>
+<output>Справа · После проверки</output></div>
 <div id="tray"><div id="stage"><img id="under" alt="После проверки"><img id="over" alt="До проверки"><div id="rule"></div></div></div>
 <p>Перетащите линию по странице. Стрелки на клавиатуре переключают страницы, пока фокус вне списка или ползунка.</p>
 <details><summary>Как читать сравнение</summary>

@@ -47,12 +47,17 @@ def prepare(folder):
         state['guide']=plan[f.name]
         direction.frame_overrides(state,j['boxes'][0])
         j['recheck']=dict(original=str(rec.resolve()),answers=review.digest(store/'answers.json'),
-                          scope='final review only, no FLUX regeneration')
+                          scope='final review only, no FLUX regeneration',review_version='2.1')
     return jobs,answers
 
 
-def run(folder,name):
+def run(folder,name,pages=()):
     jobs,answers=prepare(folder)
+    if pages:
+        selected=set(pages)
+        if not selected.issubset({Path(j['source']).name for j in jobs}):
+            raise ValueError('В журнале нет одной из указанных страниц')
+        jobs=[j for j in jobs if Path(j['source']).name in selected]
     if not name or Path(name).name!=name or name in ('.','..'):raise ValueError('Нужно имя новой папки')
     dest=(ROOT/'Result'/name).resolve()
     if dest.parent!=(ROOT/'Result').resolve():raise ValueError('Укажите имя папки внутри Result')
@@ -76,5 +81,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder',type=Path)
     parser.add_argument('name',help='New folder name inside Result')
+    parser.add_argument('--page',action='append',default=[],help='Exact source filename, repeat to select multiple pages')
     args=parser.parse_args()
-    sys.exit(run(args.folder,args.name))
+    sys.exit(run(args.folder,args.name,args.page))
