@@ -159,6 +159,40 @@ def test_locked_palette():
     assert np.array_equal(final[65:90,65:90],a[65:90,65:90])
     assert 0<direction.lab(fixed)[85,105,1]-direction.lab(final)[85,105,1]<8
 
+def test_ownership():
+    import ownership
+    gray=np.full((180,220),155,np.uint8)
+    rgb=np.repeat(gray[:,:,None],3,axis=2)
+    gray[:,100:120]=170
+    all_person=np.ones_like(gray,bool)
+    faces=[[36,26,74,60],[154,26,192,60]]
+    boxes=[[10,10,151,177],[81,10,216,177]]
+    cast=[dict(face=f,rect=b,panel=0,card=dict(key=f'C{i}')) for i,(f,b) in enumerate(zip(faces,boxes))]
+    def parsing(net,crop):
+        labels=np.full(crop.shape[:2],1,np.uint8)
+        labels[5:35,20:64]=3
+        labels[-20:]=10
+        return labels
+    state=dict(rects=boxes,ownership_panels=[[0,0,220,180]])
+    with patch.object(ownership.s,'segment',side_effect=parsing),\
+         patch.object(ownership.om,'init',return_value=None),\
+         patch.object(ownership,'instance_mask',return_value=all_person):
+        rows=ownership.infer(gray,rgb,dict(cast=cast),state,None)
+    candidates=[]
+    for row in rows:
+        r=row['rect']
+        assert row['skin'].any() and row['textile'].any()
+        assert not np.any(row['skin']&row['textile'])
+        candidates.append(om.place(gray,row['skin']|row['textile']|row['hair'],r))
+    assert not np.any(candidates[0]&candidates[1])
+    region=np.zeros((80,80),bool)
+    region[10:76,10:26]=True
+    region[45:65,45:65]=True
+    seed=np.zeros_like(region)
+    seed[10:28,10:26]=True
+    connected=ownership.attached(region,seed,5)
+    assert connected[73,15] and not connected[50,50]
+
 def test_modes(tmp):
     files=['hero01.jpg','beach15.png']
     assert guide.suggest_mode('.',files)=='single'
@@ -193,5 +227,6 @@ if __name__=='__main__':
         test_pose()
         test_context()
         test_locked_palette()
+        test_ownership()
         test_modes(Path(t))
     print('Saved corrections, anatomy and interview checks passed')

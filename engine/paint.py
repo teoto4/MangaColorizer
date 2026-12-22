@@ -165,7 +165,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='2.1',independent=independent,
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='2.2',independent=independent,
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
@@ -291,7 +291,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                                     a=materials.resolve(g,a,mask,boxes[0],state,tmp,flux,merge,seed,count,stop)
                             if page and pinned is None and (jpg or not cfg.get('chapter_review',False)):
                                 palette_mask=np.zeros_like(mask)
-                                a=direction.correct(g,a,mask,page,state,palette_mask=palette_mask)
+                                a=direction.correct(g,a,mask,page,state,palette_mask=palette_mask,panels=boxes[0])
                                 a=direction.grade(g,a,mask,page,state,palette_mask)
                             a[mask]=g[mask,None]
                             if cfg.get('repeat_art',True) and not stop() and 'match_error' not in state:

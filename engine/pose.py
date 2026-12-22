@@ -40,6 +40,23 @@ def geometry(pts,shape,threshold=.36):
         cv2.line(mat,tuple(pts[i,:2].astype(int)),tuple(pts[j,:2].astype(int)),1,2)
     return mat
 
+def rotated(gray,box,angle):
+    """Keep joints in page coordinates when the drawn person is sideways."""
+    l,t,r,b=box
+    raw=gray[t:b,l:r]
+    h,w=raw.shape
+    side=int(np.ceil(np.hypot(w,h)))+2
+    transform=cv2.getRotationMatrix2D((w/2,h/2),angle,1)
+    transform[:,2]+=[(side-w)/2,(side-h)/2]
+    canvas=cv2.warpAffine(raw,transform,(side,side),borderValue=128)
+    corners=np.float32([[[0,0],[w,0],[w,h],[0,h]]])
+    turned=cv2.transform(corners,transform)[0]
+    lo=np.floor(turned.min(0)).astype(int).clip(0,side)
+    hi=np.ceil(turned.max(0)).astype(int).clip(0,side)
+    points=skeleton(canvas,[*lo,*hi])
+    points[:,:2]=cv2.transform(points[None,:,:2],cv2.invertAffineTransform(transform))[0]+[l,t]
+    return points
+
 def limb_reference(g,point,owner,valid):
     """Only sample already confirmed skin around a reproducible nearby limb."""
     l,t,r,b=owner

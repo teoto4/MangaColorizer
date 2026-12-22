@@ -293,7 +293,8 @@ def process(page,read,patches,stop=lambda:False):
         if guide and not stop():
             import direction
             palette_mask=np.zeros_like(mask)
-            result=direction.correct(g,result,guarded,guide,job['chapter'],palette_mask=palette_mask)
+            result=direction.correct(g,result,guarded,guide,job['chapter'],palette_mask=palette_mask,
+                                     panels=job['boxes'][0])
             result=direction.grade(g,result,mask,guide,job['chapter'],palette_mask)
         result,applied=verified_patches(result,mask,patches,job)
     if np.any(result[mask]!=g[mask,None]):raise ValueError('Changed protected pixels')

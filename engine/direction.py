@@ -221,7 +221,7 @@ def face_key(state,rect):
            if s.intersection(rect,x['face'])>.62*s.area(x['face'])}
     return next(iter(links)) if len(links)==1 else None
 
-def outfit(g,a,mask,item,net):
+def outfit(g,a,mask,item,net,owned=None):
     """Restrict a named garment tone to the existing textile, excluding adjacent skin."""
     garment=item['card']['clothes'].lower()
     if re.search(r'\b(red|красн\w*)\b',garment):target=np.array([57,32],'f')
@@ -235,6 +235,7 @@ def outfit(g,a,mask,item,net):
     labels=s.segment(net,view)
     old=lab(view)
     valid=(raw>48)&~s.crop(mask,r)
+    if owned is not None:valid&=owned
     tops=(labels==10)&valid
     shared=tops&(original==10)
     if shared.sum()<max(160,.05*raw.size):return 0
@@ -275,7 +276,7 @@ def eye_region(raw,view,box,mono,color,net):
     bright=(unit(lab(view))>16)&(distance<max(3.,.055*min(dx,dy)))
     return joint&(raw>43)&((raw<211)|bright)
 
-def correct(g,a,mask,page,state,net=None,palette_mask=None):
+def correct(g,a,mask,page,state,net=None,palette_mask=None,panels=None):
     """Apply explicit swatches to agreed material masks near linked faces."""
     seen=np.zeros_like(mask)
     mask=mask.copy()
@@ -285,7 +286,14 @@ def correct(g,a,mask,page,state,net=None,palette_mask=None):
     notes=state['guided_hair']=[]
     def mark(r,affected):
         if palette_mask is not None:s.crop(palette_mask,r)[affected]=True
-    for item in page['cast']:
+    owners=[None]*len(page['cast'])
+    if panels is not None and page['cast'] and any(
+        any(item['card'].get(key) for key in ('hair','skin','clothes')) for item in page['cast']
+    ):
+        import ownership
+        if net is None:net=s.session('skin',True)
+        owners=ownership.infer(g,a,page,{**state,'ownership_panels':panels},net)
+    for item,owner in zip(page['cast'],owners):
         c=item['card']
         _,code=swatch(c.get('hair',''))
         _,eyes=swatch(c.get('eyes',''))
@@ -294,6 +302,16 @@ def correct(g,a,mask,page,state,net=None,palette_mask=None):
         x,y,u,v=item['face']
         dx,dy=u-x,v-y
         r=[max(0,x-int(dx*1.2)),max(0,y-int(dy*1.35)),min(g.shape[1],u+int(dx*1.2)),min(g.shape[0],v+int(dy*1.75))]
+        tight=r
+        if owner is not None:
+            w=owner['rect']
+            r=[min(w[0],r[0]),min(w[1],r[1]),max(w[2],r[2]),max(w[3],r[3])]
+        def place_owned(key):
+            placed=np.zeros((r[3]-r[1],r[2]-r[0]),bool)
+            if owner is not None:
+                l,t,u,v=owner['rect']
+                placed[t-r[1]:v-r[1],l-r[0]:u-r[0]]=owner[key]
+            return placed
         if net is None:net=s.session('skin',True)
         view=s.crop(out,r)
         raw=s.crop(g,r)
@@ -309,12 +327,29 @@ def correct(g,a,mask,page,state,net=None,palette_mask=None):
         mono=s.segment(net,raw)
         color=s.segment(net,view)
         hair=(mono==3)&(color==3)&~avoid&(raw>43)
+        if owner is not None:
+            from ownership import attached
+            connected=place_owned('hair')
+            local=hair&(grid_x>=tight[0])&(grid_x<tight[2])&(grid_y>=tight[1])&(grid_y<tight[3])
+            if connected.sum()>=70:
+                hair=(connected|attached(local|connected,connected,5))&~avoid&(raw>43)
+            else:hair=local
         note=dict(key=c['key'],rect=r,pixels=int(hair.sum()),changed=0)
         notes.append(note)
-        if c.get('clothes') and face_key(state,item['rect'])==c['key']:
+        if owner is not None:
+            note['ownership']={key:int(owner[key].sum()) for key in ('hair','skin','textile')}
+        if c.get('clothes') and face_key(state,item['rect'])==c['key'] and (
+            owner is None or note['ownership']['textile']>=160
+        ):
             garment=item['rect']
             previous=s.crop(out,garment).copy()
-            note['garment']=outfit(g,out,mask|seen,item,net)
+            owned=None
+            if owner is not None:
+                l,t,u,v=owner['rect']
+                full=np.zeros_like(mask)
+                full[t:v,l:u]=owner['textile']
+                owned=s.crop(full,garment)
+            note['garment']=outfit(g,out,mask|seen,item,net,owned)
             affected=np.any(s.crop(out,garment)!=previous,axis=2)
             mark(garment,affected)
             s.crop(seen,garment)[affected]=True
@@ -331,6 +366,19 @@ def correct(g,a,mask,page,state,net=None,palette_mask=None):
                 note['skin']=int(np.any(revised!=view,axis=2).sum())
                 mark(r,use)
                 view[:]=revised
+            if owner is not None:
+                body=place_owned('skin')&~avoid&~use&(raw>53)&(raw<247)
+                if body.sum()>=100:
+                    before=lab(view)
+                    base=np.median(before[body],axis=0)
+                    edge=cv2.distanceTransform(body.astype('uint8'),cv2.DIST_L2,3)
+                    feather=max(9,min(40,int(dx*.25)))
+                    weight=np.minimum(edge/feather,1.)*.68
+                    delta=np.clip(target-before+.42*(before-base),-14,14)
+                    revised=bounded(view,~body,weight,before+delta)
+                    note['body_skin']=int(np.any(revised!=view,axis=2).sum())
+                    mark(r,body)
+                    view[:]=revised
         if eyes:
             target=lab(np.array([list(bytes.fromhex(eyes))],np.uint8)[None])[0,0]
             use=eye_region(raw,view,local_face,mono,color,net)&~avoid
@@ -342,7 +390,7 @@ def correct(g,a,mask,page,state,net=None,palette_mask=None):
                 mark(r,use)
                 s.crop(seen,r)[changed]=True
                 view[:]=revised
-        if not code or hair.sum()<max(70,.02*hair.size):continue
+        if not code or hair.sum()<max(70,.02*dx*dy):continue
         before=lab(view)
         median=np.median(before[hair],axis=0)
         target=lab(np.array([list(bytes.fromhex(code))],np.uint8)[None])[0,0]

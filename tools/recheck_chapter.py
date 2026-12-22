@@ -47,7 +47,7 @@ def prepare(folder):
         state['guide']=plan[f.name]
         direction.frame_overrides(state,j['boxes'][0])
         j['recheck']=dict(original=str(rec.resolve()),answers=review.digest(store/'answers.json'),
-                          scope='final review only, no FLUX regeneration',review_version='2.1')
+                          scope='final review only, no FLUX regeneration',review_version='2.2')
     return jobs,answers
 
 
