@@ -267,7 +267,7 @@ def inspect(record,job,net,read):
     rows=collect(g,a,mask,job,net,conflicts)
     return dict(record=record,job=job,parts=rows,frames=frames,conflicts=conflicts)
 
-def process(page,read,patches):
+def process(page,read,patches,stop=lambda:False):
     job=page['job']
     g=read(Path(job['source']))
     mask=reg.protect_text(g,job['boxes'])
@@ -281,6 +281,14 @@ def process(page,read,patches):
         guarded=materials.guarded(mask,job['chapter'])
         result=refine_parts(a,guarded,page['parts'])
         result=repair_casts(result,guarded,page['conflicts'])
+        if job['config'].get('surface_check',False) and not stop():
+            try:
+                import surfaces
+                job['review_scene']=page.get('scene',{})
+                result=surfaces.run(g,result,mask,job,page['record'],stop)
+            except Exception as exc:
+                job['surface_error']=str(exc)
+                print('Проверка границ пропущена',exc,flush=True)
         result,applied=verified_patches(result,mask,patches,job)
     if np.any(result[mask]!=g[mask,None]):raise ValueError('Changed protected pixels')
     def describe(parts):
@@ -354,6 +362,7 @@ def publish(entries,root,read,stop=lambda:False):
         page['dest']=dest
         page['duration']=time.perf_counter()-t
         queue.append(page)
+    del net
     if queue:
         try:
             sequence(queue,queue[0]['record']/'sequence',read,stop)
@@ -377,7 +386,7 @@ def publish(entries,root,read,stop=lambda:False):
         try:
             try:
                 if 'review_error' not in job:
-                    a=process(page,read,root/'Logs'/'review-patches')
+                    a=process(page,read,root/'Logs'/'review-patches',stop)
             except Exception as exc:
                 job['review_error']=str(exc)
             if 'review_error' in job:

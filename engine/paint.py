@@ -164,7 +164,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.8',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.9',
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
