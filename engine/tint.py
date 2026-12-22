@@ -7,9 +7,35 @@ from review import lab, unit
 
 NAMES = {'кожа':'skin', 'лицо':'face', 'рука':'hand', 'волосы':'hair', 'глаза':'eyes',
          'ткань':'fabric', 'одежда':'clothing', 'плащ':'cloak', 'рукав':'sleeve',
-         'рубашка':'shirt', 'металл':'metal', 'доспехи':'armor', 'меч':'sword',
+         'рубашка':'shirt', 'майка':'tank top', 'футболка':'shirt',
+         'трусы':'underwear', 'турсы':'underwear', 'брюки':'trousers',
+         'металл':'metal', 'доспехи':'armor', 'меч':'sword',
          'дерево':'wood', 'камень':'stone', 'небо':'sky', 'вода':'water',
          'трава':'grass', 'кожаный ремень':'leather belt', 'фон':'background'}
+
+COLOR_WORDS=(
+    (r'бел(?:ый|ая|ое|ые|ой|ыми)|white','#ffffff'),
+    (r'ч[её]рн(?:ый|ая|ое|ые|ой|ыми)|black','#232329'),
+    (r'красн(?:ый|ая|ое|ые|ой|ыми)|red','#ba3439'),
+    (r'син(?:ий|яя|ее|ие|ей|ими)|blue','#3e65a4'),
+    (r'голуб(?:ой|ая|ое|ые|ыми)|light blue','#73b0dc'),
+    (r'зел[её]н(?:ый|ая|ое|ые|ой|ыми)|green','#547b4d'),
+    (r'сер(?:ый|ая|ое|ые|ой|ыми)|grey|gray','#89898b'),
+)
+OBJECT_FORMS={'майку':'майка','футболку':'футболка','рубашку':'рубашка','кожу':'кожа'}
+
+
+def named_color(text):
+    """Recognize one explicit colour before a known material or garment."""
+    text=re.sub(r'^сделай\s+','',text.lower())
+    for pattern,code in COLOR_WORDS:
+        match=re.fullmatch(r'(?:'+pattern+r')\s+(.+)',text)
+        if not match:match=re.fullmatch(r'(.+?)\s+(?:'+pattern+r')',text)
+        if not match:continue
+        noun=OBJECT_FORMS.get(match[1],match[1])
+        if noun in NAMES:return NAMES[noun],code
+        if noun in NAMES.values():return noun,code
+    return None
 
 
 def options(raw):
@@ -32,6 +58,9 @@ def options(raw):
         hint['color']=color
     elif hint['mode']!='auto':
         raise ValueError('Выберите источник цвета.')
+    else:
+        explicit=named_color(name)
+        if explicit:hint.update(material=explicit[0],requested_color=explicit[1])
     return hint
 
 

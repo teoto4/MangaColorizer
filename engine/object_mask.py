@@ -36,8 +36,11 @@ from review import lab,unit
 
 KINDS={'skin':1,'face':1,'hand':1,'arm':1,'leg':1,'body':1,'hair':2,
        'fabric':3,'clothing':3,'shirt':3,'sleeve':3,'cloak':3,'dress':3,
+       'tank top':3,'underwear':3,'trousers':3,
        'metal':4,'sword':4,'armor':4,'wood':4,'stone':4}
 def kind(name):
+    name=name.lower()
+    if name in KINDS:return KINDS[name]
     if name.lower().startswith(('кожан','кожев','leather')):return 3
     for word in name.lower().split():
         key=tint.NAMES.get(word,word)
@@ -174,7 +177,7 @@ def palette(rgb,sel,cls):
                 luma=float(np.median(light)),pixels=int(valid.sum()))
 
 def blend(rgb,mask,pal,cls):
-    """Map chroma by illumination. No source geometry or source luminance is copied."""
+    """Map chroma while keeping the local shading and the source geometry."""
     x,y,w,h=cv2.boundingRect(mask.astype('uint8'))
     rect=np.s_[y:y+h,x:x+w]
     part=mask[rect]
@@ -190,6 +193,11 @@ def blend(rgb,mask,pal,cls):
     goal*=np.clip((light-27)/52,.12,1)[:,:,None]
     target=z.copy()
     target[:,:,1:]=128+goal
+    if pal.get('white_fabric'):
+        # A white garment still has dark creases. Lift midtones smoothly
+        # while leaving dark ink and existing bright highlights in place.
+        gain=np.clip((211-np.median(light[part]))*.65,0,42)
+        target[:,:,0]+=gain*np.clip((light-42)/60,0,1)*np.clip((255-light)/64,0,1)
     if cls in (1,2,3):
         target[:,:,0]-=np.clip((light-218)*.46,0,15)*np.clip(unit(goal)/17,0,1)
     result=rgb.copy()
@@ -236,9 +244,11 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
             raise ValueError('Образец совпал с исправляемым объектом. Выберите другой или включите точную маску.')
         donor&=~region
         pal=palette(rgb,donor,cls)
-    elif hints['mode']=='color':
-        color=np.array(list(bytes.fromhex(hints['color'][1:])),np.uint8)
+    elif hints['mode']=='color' or hints.get('requested_color'):
+        code=hints.get('requested_color') or hints['color']
+        color=np.array(list(bytes.fromhex(code[1:])),np.uint8)
         pal=dict(ab=lab(color.reshape(1,1,3))[0,0].tolist(),slope=[0,0])
+        if code.lower()=='#ffffff' and cls==3:pal['white_fabric']=True
         route='color'
     elif cls in (1,2,3):
         # Prefer an unoccluded portion of this figure within this frame.
@@ -281,7 +291,7 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
                 pal=dict(ab=[12,17],slope=[-6,-4])
     else:
         return None,region,dict(route=via,kind=cls)
-    if cls==1 and route!='color':
+    if cls==1 and route!='color' and hints.get('expand'):
         # A click in one bad patch is not permission to normalize a whole body.
         bad=unit(lab(rgb)-np.array(pal['ab'],'f'))>13
         if bad[point[1],point[0]] and via not in ('sam','consensus'):

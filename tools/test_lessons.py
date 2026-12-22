@@ -90,6 +90,12 @@ def test_anatomy():
     job['_labels']=labels
     out,m,meta=om.contextual(g,a,point,job['boxes'][0],job,dict(material='skin',mode='auto'),mask)
     assert np.ptp(out[70,55])>16 and np.array_equal(out[~point],a[~point])
+    two=point.copy()
+    two[90:100,68:78]=True
+    a[90:100,68:78]=[115,161,218]
+    out,used,_=om.contextual(g,a,two,job['boxes'][0],job,dict(material='skin',mode='auto'),mask)
+    assert np.array_equal(used,two) and np.array_equal(out[~two],a[~two])
+    assert np.any(out[90:100,68:78]!=a[90:100,68:78])
 
 
 def test_pose():
@@ -193,6 +199,28 @@ def test_ownership():
     connected=ownership.attached(region,seed,5)
     assert connected[73,15] and not connected[50,50]
 
+def test_explicit_white():
+    import tint
+    gray=np.tile(np.linspace(80,240,80).astype('uint8'),(80,1))
+    rgb=np.dstack((gray//2,gray,gray))
+    old=rgb.copy()
+    request=np.zeros_like(gray,bool)
+    request[15:65,15:65]=True
+    protect=np.zeros_like(gray,bool)
+    protect[:,35]=True
+    request&=~protect
+    for caption in ('Белая майка','Белые турсы','сделай майку белой'):
+        hints=tint.options(dict(name=caption))
+        assert hints['requested_color']=='#ffffff'
+        result,mask,meta=om.contextual(gray,rgb,request,[[0,0,80,80]],
+                                      {'_labels':np.full_like(gray,3)},hints,protect)
+        assert meta['donor']=='color'
+        assert np.array_equal(result[~request],old[~request])
+        assert np.ptp(result[mask].astype('int16'),axis=1).max()<=3
+        assert result[40,50].mean()>result[40,20].mean()+30
+    assert 'requested_color' not in tint.options(dict(name='Белая майка',mode='sample',point=[1,1]))
+    assert 'requested_color' not in tint.options(dict(name='Кожа'))
+
 def test_modes(tmp):
     files=['hero01.jpg','beach15.png']
     assert guide.suggest_mode('.',files)=='single'
@@ -228,5 +256,6 @@ if __name__=='__main__':
         test_context()
         test_locked_palette()
         test_ownership()
+        test_explicit_white()
         test_modes(Path(t))
     print('Saved corrections, anatomy and interview checks passed')

@@ -93,7 +93,9 @@ def suggest(g,rgb,requested,boxes,job,attempt=0,guide_hint=None):
         # Unknown object with no reliable palette. Let the existing vision
         # model inspect the whole panel instead of only the small blemish.
         rect=om.frame(om.center(mask),panels,g.shape)
-    if hints['mode']!='auto':
+    if hints['mode']!='auto' or hints.get('requested_color'):
+        if hints.get('requested_color'):
+            hints={**hints,'mode':'color','color':hints['requested_color']}
         output,details=tint.transfer(rgb,mask,protected,hints)
         if not np.array_equal(output[~mask],rgb[~mask]):raise ValueError('Ошибка границы')
         changed=int(np.any(output!=rgb,axis=2).sum())
