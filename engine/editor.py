@@ -9,7 +9,7 @@ import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,unquote
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import cv2
 import numpy as np
@@ -109,7 +109,10 @@ def serve(folder,launch=True):
                     rgba=np.frombuffer(self.rfile.read(length),dtype='uint8').reshape((*gray.shape,4))
                     attempt=int(self.headers.get('X-Attempt','0'))%100
                     try:
-                        result,meta=repair.suggest(gray,rgba[:,:,:3].copy(),rgba[:,:,3]>0,cache['boxes'],job,attempt)
+                        raw=self.headers.get('X-Guide','%7B%7D')
+                        if len(raw)>2048:raise ValueError('Слишком длинная подсказка.')
+                        guide=json.loads(unquote(raw))
+                        result,meta=repair.suggest(gray,rgba[:,:,:3].copy(),rgba[:,:,3]>0,cache['boxes'],job,attempt,guide)
                     except ValueError as exc:
                         return self.send({'error':str(exc)},code=422)
                     return self.send(result.tobytes(),'application/octet-stream')

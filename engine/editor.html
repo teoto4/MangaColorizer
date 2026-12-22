@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<title>MangaColorizer 1.4 · Локальная правка</title>
+<title>MangaColorizer 1.9.1 · Локальная правка</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -44,6 +44,13 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
 .marker{position:absolute;background:#152838da;color:white;font:600 12px Consolas,monospace;min-height:23px;padding:2px 6px;border:1px solid #ffffff99;border-radius:4px}
 #frameBox{position:absolute;border:2px solid var(--a);pointer-events:none;box-shadow:0 0 0 1px #0e1e27}
 #pixel{font-variant-numeric:tabular-nums}
+#objectName{font:inherit;background:#101722;color:inherit;padding:9px;border:1px solid #405068;border-radius:7px;width:100%}
+#guidance select{width:100%}
+#previewBar{border:1px solid var(--a);border-radius:8px;padding:12px;background:#193a37;position:sticky;top:8px;z-index:2}
+#previewBar p{margin:0 0 10px}
+#swatch{display:inline-block;width:15px;height:15px;border:1px solid white;vertical-align:middle;border-radius:50%}
+#sampleDot{position:absolute;width:18px;height:18px;border:2px solid white;box-shadow:0 0 0 2px #151c27;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+[hidden]{display:none!important}
 @media(max-height:820px){section{padding:10px 0;gap:6px}small{font-size:12px}button,select{min-height:31px;padding-block:4px}header{padding-block:7px}}
 @media(max-width:780px){main{grid-template-columns:minmax(0,1fr) 240px}aside{padding:0 10px}strong{display:none}header{padding:8px;gap:4px}#page{width:20vw}}
 </style>
@@ -58,6 +65,12 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
 <main>
 <div id="view"><div id="paper"><canvas id="canvas"></canvas><div id="labels"></div></div></div>
 <aside>
+<div id="previewBar" hidden>
+  <p><b>Предпросмотр</b></p>
+  <p>Зажмите пробел, чтобы увидеть участок до правки.</p>
+  <div class="row"><button id="discard">Назад</button><button class="primary" id="commit">Принять</button></div>
+</div>
+<div id="controls">
 <section>
   <h2>1 &nbsp; Где исправить</h2>
   <div class="row"><select id="frame" aria-label="Ограничить кадром"></select><label><input id="codes" type="checkbox" checked> Номера</label></div>
@@ -74,8 +87,29 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
 </section>
 <section>
   <h2>3 &nbsp; Исправить выделенное</h2>
+  <details id="guidance">
+    <summary>Подсказать предмет и цвет</summary>
+    <label for="objectName">Что здесь изображено?</label>
+    <input id="objectName" type="text" list="objects" maxlength="64" autocomplete="off" placeholder="Например, рукав или металл">
+    <datalist id="objects">
+      <option value="Кожа"><option value="Волосы"><option value="Глаза"><option value="Ткань">
+      <option value="Рукав"><option value="Плащ"><option value="Металл"><option value="Доспехи">
+      <option value="Дерево"><option value="Вода"><option value="Небо">
+    </datalist>
+    <label for="sourceMode">Откуда взять цвет?</label>
+    <select id="sourceMode">
+      <option value="auto">Пусть ИИ решит</option>
+      <option value="sample">С такого же предмета на странице</option>
+      <option value="color">Выберу оттенок</option>
+    </select>
+    <button id="sample" hidden>Указать образец на странице</button>
+    <small id="sampleNote" hidden><span id="swatch"></span> <span id="sampleText"></span></small>
+    <label id="toneLine" hidden>Цвет в полутоне <input type="color" value="#81b477" id="tone"></label>
+    <small id="sourceTip"></small>
+    <button id="resetGuide">Сбросить подсказки</button>
+  </details>
   <button class="primary" id="repair" disabled>Исправить с ИИ</button>
-  <small>ИИ сам подберёт цвет и тени. Если результат не подошёл, отмените его и попробуйте ещё раз.</small>
+  <small>Сначала вы увидите вариант правки. Можно вернуться к выделению или принять результат.</small>
   <details><summary>Подобрать оттенок вручную</summary>
   <div class="row"><input type="color" aria-label="Цвет" id="color" value="#509de6"><span id="hex">#509DE6</span><button id="pick">Пипетка</button></div>
   <label>Сила<input type="range" min="1" max="100" value="86" id="power"><output id="powerVal">86%</output></label>
@@ -88,6 +122,7 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
     <div class="row"><button id="pin">Закрепить</button><button id="unpin">Открепить</button></div>
   </details>
 </section>
+</div>
 </aside>
 </main>
 <footer><span id="status" role="status">Открываем Result…</span><span id="pixel"></span></footer>
@@ -98,7 +133,8 @@ const canvas=$('canvas'), ctx=canvas.getContext('2d',{willReadFrequently:true})
 const statusText=msg=>$('status').textContent=msg
 const pickColor=rgb=>'#'+Array.from(rgb,v=>v.toString(16).padStart(2,'0')).join('')
 const frameName=i=>'F'+String(i+1).padStart(2,'0')
-const tools=['fill','add','erase','pick','detect']
+const tools=['fill','add','erase','pick','detect','sample']
+let samplePoint=null,proposal=null
 let w,h,index,frames,base,original,working,mask,labels,parts,historyStack=[],tool='fill'
 let zoom=1,dirty=false,drag=null,compare=false,busy=false,pending=false,lastSeed=null,attempt=0
 const pageArea=()=>[0,0,w,h]
@@ -113,6 +149,7 @@ function setTool(t){
     add:'Проведите кистью по пропущенным участкам. Тёмные линии защищены.',
     erase:'Уберите лишние участки из маски. Цвет страницы не стирается.',
     pick:'Кликните по нужному цвету в любом кадре. Выделение останется на месте.',
+    sample:'Кликните по полутону такого же предмета в любом кадре. Избегайте бликов и линий.',
     detect:'Выберите деталь в списке или на рисунке. Проверьте маску и уточните её кистью.'
   }[tool]
 }
@@ -157,6 +194,15 @@ function resize(scale){
 function markers(){
   const layer=$('labels')
   layer.replaceChildren()
+  if(proposal)return
+  if(samplePoint&&!compare&&$('sourceMode').value==='sample'){
+    const dot=document.createElement('div')
+    dot.id='sampleDot'
+    dot.style.left=100*(samplePoint[0]+.5)/w+'%'
+    dot.style.top=100*(samplePoint[1]+.5)/h+'%'
+    dot.style.background=$('swatch').style.background
+    layer.append(dot)
+  }
   if(compare||!$('codes').checked)return
   frames.forEach(([l,t,r,b],i)=>{
     const chip=document.createElement('button')
@@ -186,6 +232,7 @@ function clearMask(){
   $('part').value=''
   lastSeed=null
   $('preview').checked=false
+  resetGuide()
   render()
 }
 function canLeave(){
@@ -275,11 +322,16 @@ function render(){
       dst[i+k]=base[i+k]+f*(target-base[i+k])
     }
   }
+  if(proposal){
+    ctx.putImageData(new ImageData(compare?base:proposal,w,h),0,0)
+    $('save').disabled=$('undo').disabled=$('page').disabled=true
+    return
+  }
   ctx.putImageData(compare?original:working,0,0)
   pending=count>0
   $('count').textContent=count?count.toLocaleString('ru')+' px':'Нет выделения'
   $('apply').disabled=!pending
-  $('repair').disabled=!pending||busy
+  $('repair').disabled=!pending||busy||($('sourceMode').value==='sample'&&!samplePoint)
   $('clear').disabled=!pending
   $('undo').disabled=!historyStack.length||busy
   $('save').disabled=busy||!dirty||pending
@@ -349,9 +401,22 @@ function pointCode(x,y){
   return frameName(id)+' · X'+x+' Y'+y
 }
 canvas.onpointerdown=e=>{
-  if(busy||compare||!base||e.button!==0)return
+  if(busy||compare||proposal||!base||e.button!==0)return
   const [x,y]=position(e),j=y*w+x
   if(!inside(x,y,pageArea()))return
+  if(tool==='sample'){
+    if(mask[j]||lum(base,4*j)<40||lum(base,4*j)>246){
+      statusText('Выберите полутон вне выделения, вдали от бликов и линий.')
+      return
+    }
+    samplePoint=[x,y]
+    $('swatch').style.background=pickColor(base.subarray(4*j,4*j+3))
+    $('sampleText').textContent=pointCode(x,y)+' · образец выбран'
+    setTool('fill')
+    updateGuide()
+    statusText('Образец выбран. Проверьте выделение и нажмите «Сравнить с образцом».')
+    return
+  }
   if(tool==='pick'){
     $('color').value=pickColor(base.subarray(4*j,4*j+3))
     $('color').oninput()
@@ -426,11 +491,65 @@ async function localPost(op,headers,body){
   }
   return res
 }
-$('repair').onclick=()=>task('ИИ анализирует выделение и подбирает цвет. Дождитесь результата…',async()=>{
+function updateGuide(){
+  const mode=$('sourceMode').value
+  $('sample').hidden=mode!=='sample'
+  $('sampleNote').hidden=mode!=='sample'||!samplePoint
+  $('toneLine').hidden=mode!=='color'
+  $('sample').textContent=samplePoint?'Указать другой образец':'Указать образец на странице'
+  $('repair').textContent=mode==='sample'?'Сравнить с образцом':mode==='color'?'Показать оттенок':$('objectName').value.trim()?'Исправить с подсказкой':'Исправить с ИИ'
+  $('sourceTip').textContent={
+    auto:'Можно оставить поля пустыми. Новый вариант создаст локальная модель.',
+    sample:'Кликните по удачно окрашенному месту в любом кадре. Переносятся оттенки без перерисовки. Свет и тени останутся свои.',
+    color:'Яркость останется прежней. На свету и в тени оттенок будет отличаться от образца.'
+  }[mode]
+  if(mode!=='sample'&&tool==='sample')setTool('fill')
+  if(base){markers();render()}
+}
+function resetGuide(){
+  samplePoint=null
+  $('sourceMode').value='auto'
+  $('objectName').value=''
+  updateGuide()
+}
+$('resetGuide').onclick=resetGuide
+$('sourceMode').onchange=()=>{
+  updateGuide()
+  if($('sourceMode').value==='sample'&&!samplePoint)$('sample').click()
+}
+$('objectName').oninput=updateGuide
+$('sample').onclick=()=>{
+  setTool('sample')
+  statusText('Нажмите на такой же предмет вне выделения. Можно взять образец из другого кадра.')
+}
+function showProposal(next){
+  proposal=next
+  compare=false
+  $('previewBar').hidden=!next
+  $('controls').inert=!!next
+  $('page').disabled=!!next
+  if(next)document.querySelector('aside').scrollTop=0
+  markers()
+  render()
+}
+$('commit').onclick=()=>{
+  if(!proposal||busy)return
+  const next=proposal
+  showProposal(null)
+  accept(next,true)
+}
+$('discard').onclick=()=>{
+  if(!proposal||busy)return
+  showProposal(null)
+  $('repair').scrollIntoView({block:'nearest'})
+  statusText('Сохранены выделение и подсказки. Уточните их или попробуйте ещё раз.')
+}
+$('repair').onclick=()=>task('Готовлю предпросмотр выделенного участка…',async()=>{
   if(!pending)return
+  const hints={name:$('objectName').value.trim(),mode:$('sourceMode').value,point:samplePoint,color:$('tone').value}
   const input=base.slice()
   for(let i=0;i<mask.length;i++)input[4*i+3]=mask[i]
-  const response=await localPost('repair',{'X-Attempt':String(attempt++)},input)
+  const response=await localPost('repair',{'X-Attempt':String(hints.mode==='auto'?attempt++:0),'X-Guide':encodeURIComponent(JSON.stringify(hints))},input)
   const rgb=new Uint8Array(await response.arrayBuffer())
   if(rgb.length!==w*h*3)throw Error('Размер ответа не совпал со страницей.')
   const next=base.slice()
@@ -438,7 +557,8 @@ $('repair').onclick=()=>task('ИИ анализирует выделение и 
     if(!mask[i])continue
     for(let k=0;k<3;k++)next[4*i+k]=rgb[3*i+k]
   }
-  accept(next,true)
+  showProposal(next)
+  statusText('Только предпросмотр. Примите вариант или вернитесь к выделению.')
 })
 function pin(active){
   if(dirty||pending){statusText('Сохраните копию и выберите её в верхнем списке.');return}
@@ -499,8 +619,10 @@ function showOriginal(flag){
 }
 window.onkeydown=e=>{
   if(!base||busy||e.repeat)return
-  if(e.ctrlKey&&e.code==='KeyZ'){e.preventDefault();$('undo').click()}
-  if(e.code==='Space'&&!['SELECT','INPUT'].includes(e.target.tagName)){e.preventDefault();showOriginal(true)}
+  if(e.target.id==='objectName')return
+  if(proposal&&e.code==='Escape'){e.preventDefault();$('discard').click();return}
+  if(e.ctrlKey&&e.code==='KeyZ'){e.preventDefault();$(proposal?'discard':'undo').click()}
+  if(e.code==='Space'&&(proposal||!['SELECT','INPUT'].includes(e.target.tagName))){e.preventDefault();showOriginal(true)}
 }
 window.onkeyup=e=>{if(e.code==='Space')showOriginal(false)}
 window.onblur=()=>showOriginal(false)

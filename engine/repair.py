@@ -10,6 +10,7 @@ import paint
 import semantic
 import chapter
 import registration
+import tint
 
 ROOT=Path(__file__).resolve().parents[1]
 GUIDE="""Look at this colored manga panel. A thin MAGENTA outline marks a color error. Identify what lies just INSIDE the outline. Ignore the outline color. Infer an appropriate color from the rest of the scene, material and lighting. Ignore all text. Reply only with two lines, English words:
@@ -52,16 +53,28 @@ def box_for(mask,boxes):
     l,t,r,b=panel
     return [max(l,x-pad),max(t,y-pad),min(r,x+w+pad),min(b,y+h+pad)]
 
-def suggest(g,rgb,requested,boxes,job,attempt=0):
+def suggest(g,rgb,requested,boxes,job,attempt=0,guide_hint=None):
     import tempfile
+    hints=tint.options({} if guide_hint is None else guide_hint)
     stamp='fix-'+str(time.time_ns())
     record=ROOT/'Logs'/stamp
     record.mkdir()
-    mask=requested.copy()
-    mask&=~registration.protect_text(g,paint.layout(g))
-    mask&=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)>32
+    protected=registration.protect_text(g,paint.layout(g))
+    protected|=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)<=32
+    mask=requested&~protected
     if mask.sum()<8:raise ValueError('Выберите участок крупнее, рядом с линиями.')
     rect=box_for(mask,boxes)
+    if hints['mode']!='auto':
+        output,details=tint.transfer(rgb,mask,protected,hints)
+        if not np.array_equal(output[~mask],rgb[~mask]):raise ValueError('Ошибка границы')
+        changed=int(np.any(output!=rgb,axis=2).sum())
+        if not changed:raise ValueError('Оттенок уже совпадает. Попробуйте другой образец.')
+        meta=dict(region=rect,source_hash=job.get('source_hash'),hints=hints,changed=changed,**details)
+        if job.get('config',{}).get('save_intermediates',True):
+            Image.fromarray(semantic.crop(mask,rect)).save(record/'selection.png')
+            Image.fromarray(semantic.crop(output,rect)).save(record/'after.png')
+        (record/'repair.json').write_text(json.dumps(meta,indent=2,ensure_ascii=False),encoding='utf8')
+        return output,meta
     gray=semantic.crop(g,rect)
     if min(gray.shape)<48:raise ValueError('Выберите более крупную область.')
     area=semantic.crop(mask,rect)
@@ -71,15 +84,21 @@ def suggest(g,rgb,requested,boxes,job,attempt=0):
     thickness=max(2,round(max(gray.shape)/240))
     ring=cv2.dilate(area.astype('uint8'),np.ones((2*thickness+1,)*2,np.uint8)).astype(bool)&~area
     guide[ring]=[255,0,215]
-    meta=dict(region=rect,attempt=attempt,source_hash=job.get('source_hash'))
+    meta=dict(region=rect,attempt=attempt,source_hash=job.get('source_hash'),hints=hints)
     with tempfile.TemporaryDirectory(dir=ROOT/'engine') as temp:
         tmp=Path(temp)
         try:
-            answer=semantic.vision(guide,tmp,GUIDE)
+            instruction=GUIDE
+            if hints['material']:
+                instruction+=f"\nThe reader identified the marked object as {hints['material']}. Use this identification. Translate its name to English and infer its colour."
+            answer=semantic.vision(guide,tmp,instruction)
         except Exception as exc:
             answer=''
             meta['vision_error']=str(exc)
         obj=chapter.tokens(answer,'object',MATERIALS,3)
+        if hints['material']:
+            identified=hints['material'].lower()
+            obj=identified if identified.isascii() else obj or identified
         color=chapter.tokens(answer,'color',COLORS,3)
         if obj in ('skin','face','hand','arm','leg','foot','neck','body'):
             obj,color='skin','natural warm peach'
@@ -99,6 +118,8 @@ def suggest(g,rgb,requested,boxes,job,attempt=0):
             if k and words[k-1] in COLORS:color=words[k-1]
         prompt=chapter.describe_palette(candidates) if len(candidates)==1 else ''
         if obj and color:prompt+=f' Color the {obj} {color}.'
+        if hints['material']:
+            prompt+=f" Preserve the marked {hints['material']} and the original boundaries."
         prompt+=' Realistic material colors. Natural warm skin, consistent soft shadow gradients, highlights and reflected light.'
         meta.update(object=obj,color=color,prompt=prompt,seed=43+attempt)
         raw=paint.flux(gray,tmp,prompt,896,43+attempt)
