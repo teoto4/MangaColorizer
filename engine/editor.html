@@ -594,6 +594,7 @@ $('repair').onclick=()=>task('Готовлю предпросмотр выдел
   for(let i=0;i<mask.length;i++)input[4*i+3]=mask[i]
   const response=await localPost('repair',{'X-Attempt':String(hints.mode==='auto'?attempt++:0),'X-Guide':encodeURIComponent(JSON.stringify(hints))},input)
   previewId=response.headers.get('X-Preview')
+  const garment=response.headers.get('X-Selection')==='garment'
   route=({figure:'Полутона фигуры',limb:'Образец с той же конечности',sample:'Образец',parser:'Образец по материалу',color:'Указанный цвет','skin-default':'Базовый тон кожи',model:'Генерация с ИИ'})[response.headers.get('X-Route')]||'Образец по контуру'
   const rgb=new Uint8Array(await response.arrayBuffer())
   if(rgb.length!==w*h*3)throw Error('Размер ответа не совпал со страницей.')
@@ -603,7 +604,8 @@ $('repair').onclick=()=>task('Готовлю предпросмотр выдел
     for(let k=0;k<3;k++)next[4*i+k]=rgb[3*i+k]
   }
   showProposal(next)
-  statusText(route+' · изменено '+response.headers.get('X-Changed')+' px. Примите вариант или вернитесь к выделению.')
+  statusText((garment?'Предложены части одежды. Проверьте границы. ':route+' · ')+
+    'Изменено '+response.headers.get('X-Changed')+' px.')
 })
 function pin(active){
   if(dirty||pending){statusText('Сохраните копию и выберите её в верхнем списке.');return}

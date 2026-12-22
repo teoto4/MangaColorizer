@@ -126,6 +126,7 @@ def serve(folder,launch=True):
                     previews[preview]=(label,np.packbits(changed))
                     return self.send(result.tobytes(),'application/octet-stream',extra={
                         'X-Preview':preview,'X-Route':meta.get('donor','model'),
+                        'X-Selection':'garment' if meta.get('route')=='garment' else '',
                         'X-Changed':str(int(changed.sum()))})
                 if op=='anchor':
                     if not job:return self.send({'error':'Не удалось проверить оригинал в Input. Верните его в папку.'},code=409)

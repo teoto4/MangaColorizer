@@ -221,6 +221,35 @@ def test_explicit_white():
     assert 'requested_color' not in tint.options(dict(name='Белая майка',mode='sample',point=[1,1]))
     assert 'requested_color' not in tint.options(dict(name='Кожа'))
 
+def test_garment_pieces():
+    import garment
+    shape=(150,220)
+    anchor=np.zeros(shape,bool)
+    anchor[30:95,40:90]=True
+    allowed=anchor.copy()
+    allowed[42:60,96:126]=True
+    allowed[75:92,97:130]=True
+    allowed[110:125,47:95]=True
+    supported=anchor.copy()
+    supported[42:60,96:126]=True
+    selected=garment.collect_pieces(allowed,anchor,supported,allowed,supported)
+    assert selected[50,110]       # the same garment, separated by an occluder
+    assert selected[50,50]        # the garment under the click
+    assert not selected[80,110]  # matching colour alone
+    assert not selected[113,60]  # another item further away
+    g=np.full(shape,146,np.uint8)
+    color=np.full((*shape,3),[55,130,220],np.uint8)
+    labels=np.full(shape,3,np.uint8)
+    blocked=np.zeros(shape,bool)
+    from tint import options
+    hints={**options(dict(name='Белая майка')),'expand':True}
+    with patch.object(om,'outline',return_value=(anchor,'parser')),\
+         patch.object(garment,'selection',return_value=selected):
+        fixed,used,meta=om.contextual(g,color,anchor,[[0,0,220,150]],{'_labels':labels},
+                                    hints,blocked)
+    assert meta['route']=='garment'
+    assert np.array_equal(used,selected) and np.array_equal(fixed[~used],color[~used])
+
 def test_modes(tmp):
     files=['hero01.jpg','beach15.png']
     assert guide.suggest_mode('.',files)=='single'
@@ -257,5 +286,6 @@ if __name__=='__main__':
         test_locked_palette()
         test_ownership()
         test_explicit_white()
+        test_garment_pieces()
         test_modes(Path(t))
     print('Saved corrections, anatomy and interview checks passed')

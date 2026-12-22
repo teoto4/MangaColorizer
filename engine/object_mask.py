@@ -226,6 +226,14 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
         if not cls:cls=classify(labels,request)
     if hints.get('expand'):
         region,via=outline(g,rgb,labels,protected,boxes,point,cls)
+        if cls==3:
+            import garment
+            try:whole=garment.selection(g,rgb,protected,boxes,point,region,job)
+            except (OSError,ValueError,RuntimeError,cv2.error,rt.capi.onnxruntime_pybind11_state.NoSuchFile,
+                    rt.capi.onnxruntime_pybind11_state.RuntimeException) as error:
+                print('Garment selection unavailable',error,flush=True)
+                whole=None
+            if whole is not None:region,via=whole,'garment'
         owner=[r for r in job.get('chapter',{}).get('rects',[]) if r[0]<=point[0]<r[2] and r[1]<=point[1]<r[3]]
         if cls==1 and via in ('sam','consensus') and labels[point[1],point[0]]!=1:
             # Drop loose fingers of the proposal already coloured as skin.
