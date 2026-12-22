@@ -5,6 +5,8 @@
   "material_checks": 3,
   "chapter_review": true,
   "surface_check": true,
+  "fix_memory": true,
+  "skin_islands": true,
   "panel_context": true,
   "repeat_art": true,
   "spot_check": true,

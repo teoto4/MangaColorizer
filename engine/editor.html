@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<title>MangaColorizer 1.9.1 · Локальная правка</title>
+<title>MangaColorizer 2.0 · Локальная правка</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -68,6 +68,7 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
 <div id="previewBar" hidden>
   <p><b>Предпросмотр</b></p>
   <p>Зажмите пробел, чтобы увидеть участок до правки.</p>
+  <label><input id="highlight" type="checkbox"> Показать изменённую область</label>
   <div class="row"><button id="discard">Назад</button><button class="primary" id="commit">Принять</button></div>
 </div>
 <div id="controls">
@@ -80,6 +81,8 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
 </section>
 <section>
   <h2>2 &nbsp; Уточнить выделение</h2>
+  <button id="point" aria-pressed="true">Указать место ошибки</button>
+  <small>Нажмите внутри дефекта. Границу найдёт модель. Для строгого выделения выберите «Область» или кисть.</small>
   <div class="row"><button id="fill">Область</button><button id="add">Кисть +</button><button id="erase">Ластик</button></div>
   <label>Допуск<input type="range" min="5" max="125" value="38" id="tol"><output id="tolVal">38</output></label>
   <label>Кисть, px<input type="range" min="2" max="160" value="30" id="size"><output id="sizeVal">30</output></label>
@@ -87,7 +90,9 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
 </section>
 <section>
   <h2>3 &nbsp; Исправить выделенное</h2>
-  <details id="guidance">
+  <label><input id="smart" type="checkbox" checked> Учитывать предмет и персонажа</label>
+  <label><input id="remember" type="checkbox" checked> Запомнить после сохранения</label>
+  <details id="guidance" open>
     <summary>Подсказать предмет и цвет</summary>
     <label for="objectName">Что здесь изображено?</label>
     <input id="objectName" type="text" list="objects" maxlength="64" autocomplete="off" placeholder="Например, рукав или металл">
@@ -133,8 +138,9 @@ const canvas=$('canvas'), ctx=canvas.getContext('2d',{willReadFrequently:true})
 const statusText=msg=>$('status').textContent=msg
 const pickColor=rgb=>'#'+Array.from(rgb,v=>v.toString(16).padStart(2,'0')).join('')
 const frameName=i=>'F'+String(i+1).padStart(2,'0')
-const tools=['fill','add','erase','pick','detect','sample']
+const tools=['fill','add','erase','pick','detect','sample','point']
 let samplePoint=null,proposal=null
+let autoOutline=false,examples=[],previewId='',route=''
 let w,h,index,frames,base,original,working,mask,labels,parts,historyStack=[],tool='fill'
 let zoom=1,dirty=false,drag=null,compare=false,busy=false,pending=false,lastSeed=null,attempt=0
 const pageArea=()=>[0,0,w,h]
@@ -150,6 +156,7 @@ function setTool(t){
     erase:'Уберите лишние участки из маски. Цвет страницы не стирается.',
     pick:'Кликните по нужному цвету в любом кадре. Выделение останется на месте.',
     sample:'Кликните по полутону такого же предмета в любом кадре. Избегайте бликов и линий.',
+    point:'Укажите примерное место и при желании назовите предмет. Перед принятием сравните границы.',
     detect:'Выберите деталь в списке или на рисунке. Проверьте маску и уточните её кистью.'
   }[tool]
 }
@@ -228,6 +235,7 @@ function chooseFrame(i){
   statusText(i<0?'Доступна вся страница':'Правка ограничена кадром '+frameName(i))
 }
 function clearMask(){
+  autoOutline=false
   mask.fill(0)
   $('part').value=''
   lastSeed=null
@@ -255,8 +263,9 @@ async function openPage(n){
   mask=new Uint8Array(w*h)
   labels=null
   historyStack=[]
+  examples=[]
   dirty=compare=false
-  setTool('fill')
+  setTool('point')
   resize()
   markers()
   clearMask()
@@ -323,7 +332,16 @@ function render(){
     }
   }
   if(proposal){
-    ctx.putImageData(new ImageData(compare?base:proposal,w,h),0,0)
+    if(!compare&&$('highlight').checked){
+      dst.set(base)
+      for(let i=0;i<base.length;i+=4){
+        if(base[i]===proposal[i]&&base[i+1]===proposal[i+1]&&base[i+2]===proposal[i+2])continue
+        dst[i]=base[i]*.32
+        dst[i+1]=base[i+1]*.32+160
+        dst[i+2]=base[i+2]*.32+130
+      }
+      ctx.putImageData(working,0,0)
+    }else ctx.putImageData(new ImageData(compare?base:proposal,w,h),0,0)
     $('save').disabled=$('undo').disabled=$('page').disabled=true
     return
   }
@@ -338,6 +356,7 @@ function render(){
   $('save').title=pending?'Сначала примените цвет или снимите выделение':'Добавить новый PNG в Result'
 }
 function flood(x,y,append){
+  autoOutline=false
   const [l,t,r,b]=bounds(),start=y*w+x,seed=4*start
   if(lum(base,seed)<46){statusText('Выберите участок рядом с линией.');return}
   if(!append)mask.fill(0)
@@ -368,6 +387,7 @@ function flood(x,y,append){
   render()
 }
 function brush(x,y){
+  autoOutline=false
   lastSeed=null
   const [l,t,r,b]=bounds(),radius=$('size').value/2
   const dx=x-drag.x,dy=y-drag.y,n=Math.max(1,Math.ceil(Math.hypot(dx,dy)/radius*2))
@@ -434,6 +454,19 @@ canvas.onpointerdown=e=>{
   }
   if(!inside(x,y,bounds())){statusText('Выберите другой кадр или «Все кадры».');return}
   $('preview').checked=false
+  if(tool==='point'){
+    mask.fill(0)
+    lastSeed=null
+    const r=Math.max(3,Math.round(Math.min(w,h)*.005))
+    for(let v=Math.max(y-r,0);v<=Math.min(y+r,h-1);v++)
+      for(let u=Math.max(x-r,0);u<=Math.min(x+r,w-1);u++)
+        if((u-x)**2+(v-y)**2<=r*r&&inside(u,v,bounds()))mask[v*w+u]=1
+    autoOutline=true
+    $('smart').checked=true
+    render()
+    statusText('Метка поставлена. Укажите материал или образец и запустите предпросмотр.')
+    return
+  }
   if(tool==='fill'){
     flood(x,y,e.shiftKey)
     statusText(pointCode(x,y)+' · '+$('status').textContent)
@@ -460,6 +493,12 @@ $('codes').onchange=markers
 $('part').onchange=()=>$('part').value?selectPart($('part').value):clearMask()
 $('detect').onclick=()=>task('Локальная модель ищет детали…',detect)
 for(const name of tools.slice(0,4)) $(name).onclick=()=>setTool(name)
+$('point').onclick=()=>setTool('point')
+$('highlight').onchange=render
+$('smart').onchange=()=>{
+  if(!$('smart').checked&&tool==='point')setTool('fill')
+  updateGuide()
+}
 $('clear').onclick=clearMask
 $('plus').onclick=()=>resize(zoom*1.35)
 $('minus').onclick=()=>resize(zoom/1.35)
@@ -476,7 +515,8 @@ for(const key of ['tol','size','power'])$(key).oninput=()=>{
   if(key==='power')$('color').oninput()
 }
 function accept(next,ai=false){
-  historyStack.push({base,mask:ai?mask.slice():null,dirty})
+  historyStack.push({base,mask:ai?mask.slice():null,dirty,examples,autoOutline})
+  if(ai&&previewId)examples=examples.concat(previewId)
   if(historyStack.length>Math.max(1,Math.min(12,Math.floor(96000000/base.length))))historyStack.shift()
   base=next
   dirty=true
@@ -503,6 +543,7 @@ function updateGuide(){
     sample:'Кликните по удачно окрашенному месту в любом кадре. Переносятся оттенки без перерисовки. Свет и тени останутся свои.',
     color:'Яркость останется прежней. На свету и в тени оттенок будет отличаться от образца.'
   }[mode]
+  if($('smart').checked&&mode==='sample')$('sourceTip').textContent='Укажите такой же предмет, можно в другом кадре. Редактор найдёт контур и сравнит полутона, тени и блики.'
   if(mode!=='sample'&&tool==='sample')setTool('fill')
   if(base){markers();render()}
 }
@@ -523,6 +564,7 @@ $('sample').onclick=()=>{
   statusText('Нажмите на такой же предмет вне выделения. Можно взять образец из другого кадра.')
 }
 function showProposal(next){
+  $('highlight').checked=false
   proposal=next
   compare=false
   $('previewBar').hidden=!next
@@ -537,6 +579,7 @@ $('commit').onclick=()=>{
   const next=proposal
   showProposal(null)
   accept(next,true)
+  if(autoOutline||$('smart').checked)setTool('point')
 }
 $('discard').onclick=()=>{
   if(!proposal||busy)return
@@ -546,19 +589,21 @@ $('discard').onclick=()=>{
 }
 $('repair').onclick=()=>task('Готовлю предпросмотр выделенного участка…',async()=>{
   if(!pending)return
-  const hints={name:$('objectName').value.trim(),mode:$('sourceMode').value,point:samplePoint,color:$('tone').value}
+  const hints={name:$('objectName').value.trim(),mode:$('sourceMode').value,point:samplePoint,color:$('tone').value,contextual:$('smart').checked,expand:autoOutline,frame:+$('frame').value}
   const input=base.slice()
   for(let i=0;i<mask.length;i++)input[4*i+3]=mask[i]
   const response=await localPost('repair',{'X-Attempt':String(hints.mode==='auto'?attempt++:0),'X-Guide':encodeURIComponent(JSON.stringify(hints))},input)
+  previewId=response.headers.get('X-Preview')
+  route=({figure:'Полутона фигуры',limb:'Образец с той же конечности',sample:'Образец',parser:'Образец по материалу',color:'Указанный цвет','skin-default':'Базовый тон кожи',model:'Генерация с ИИ'})[response.headers.get('X-Route')]||'Образец по контуру'
   const rgb=new Uint8Array(await response.arrayBuffer())
   if(rgb.length!==w*h*3)throw Error('Размер ответа не совпал со страницей.')
   const next=base.slice()
   for(let i=0;i<mask.length;i++){
-    if(!mask[i])continue
+    if(!mask[i]&&!(hints.contextual&&autoOutline))continue
     for(let k=0;k<3;k++)next[4*i+k]=rgb[3*i+k]
   }
   showProposal(next)
-  statusText('Только предпросмотр. Примите вариант или вернитесь к выделению.')
+  statusText(route+' · изменено '+response.headers.get('X-Changed')+' px. Примите вариант или вернитесь к выделению.')
 })
 function pin(active){
   if(dirty||pending){statusText('Сохраните копию и выберите её в верхнем списке.');return}
@@ -580,18 +625,19 @@ $('undo').onclick=()=>{
   const previous=historyStack.pop()
   base=previous.base
   dirty=previous.dirty
+  examples=previous.examples
   clearMask()
-  if(previous.mask){mask=previous.mask;render()}
+  if(previous.mask){mask=previous.mask;autoOutline=previous.autoOutline;render()}
   statusText('Последняя правка отменена.')
 }
 $('save').onclick=()=>task('Сохраняем в Result…',async()=>{
   ctx.putImageData(new ImageData(base,w,h),0,0)
   const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
   if(!blob)throw Error('Не удалось создать PNG.')
-  const result=await request('save/'+index,blob)
+  const result=await (await localPost('save',{'X-Remember':$('remember').checked?'yes':'no','X-Examples':examples.slice(-40).join(',')},blob)).json()
   $('page').add(new Option(result.name,$('page').length))
   dirty=false
-  statusText('Копия в Result — '+result.name+'. Для закрепления выберите её в списке сверху.')
+  statusText('Копия в Result — '+result.name+'. '+(result.warning||($('remember').checked?'Запомнено примеров — '+result.learned+'. '+(result.learned?'':'Нет однозначной связи с героем или оригиналом.'):'Память выключена.')))
 })
 $('page').onchange=()=>{
   const n=+$('page').value

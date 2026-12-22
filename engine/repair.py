@@ -39,7 +39,12 @@ def context(file,folder,rgb):
                 if not f.resolve().is_relative_to((ROOT/'input').resolve()):continue
                 if not f.is_file() or hashlib.sha256(f.read_bytes()).hexdigest()!=job['source_hash']:continue
                 g=paint.read(f)
-                if g.shape==rgb.shape[:2]:return g,job
+                if g.shape==rgb.shape[:2]:
+                    source=path.parent/'surfaces.png'
+                    if source.is_file():
+                        labels=np.array(Image.open(source))
+                        if labels.shape==g.shape:job['_labels']=labels
+                    return g,job
         except (OSError,ValueError,KeyError):continue
     return cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),{}
 
@@ -64,6 +69,30 @@ def suggest(g,rgb,requested,boxes,job,attempt=0,guide_hint=None):
     mask=requested&~protected
     if mask.sum()<8:raise ValueError('Выберите участок крупнее, рядом с линиями.')
     rect=box_for(mask,boxes)
+    if guide_hint and guide_hint.get('contextual'):
+        import object_mask as om
+        hints['expand']=bool(guide_hint.get('expand'))
+        panels=job.get('boxes',[boxes])[0] or boxes
+        output,mask,details=om.contextual(g,rgb,mask,panels,job,hints,protected)
+        frame_id=guide_hint.get('frame',-1)
+        if type(frame_id)==int and 0<=frame_id<len(boxes):
+            mask&=om.place(g,True,boxes[frame_id])
+            if output is not None:output[~mask]=rgb[~mask]
+        if mask.sum()<8:raise ValueError('Не нашёл устойчивую область. Уточните место.')
+        rect=box_for(mask,panels)
+        if output is not None:
+            if not np.array_equal(output[~mask],rgb[~mask]):raise ValueError('Ошибка границы')
+            changed=int(np.any(output!=rgb,axis=2).sum())
+            if not changed:raise ValueError('Оттенок уже совпадает. Покажите другой образец.')
+            meta=dict(region=rect,source_hash=job.get('source_hash'),hints=hints,changed=changed,**details)
+            if job.get('config',{}).get('save_intermediates',True):
+                Image.fromarray(semantic.crop(mask,rect)).save(record/'selection.png')
+                Image.fromarray(semantic.crop(output,rect)).save(record/'after.png')
+            (record/'repair.json').write_text(json.dumps(meta,indent=2,ensure_ascii=False),encoding='utf8')
+            return output,meta
+        # Unknown object with no reliable palette. Let the existing vision
+        # model inspect the whole panel instead of only the small blemish.
+        rect=om.frame(om.center(mask),panels,g.shape)
     if hints['mode']!='auto':
         output,details=tint.transfer(rgb,mask,protected,hints)
         if not np.array_equal(output[~mask],rgb[~mask]):raise ValueError('Ошибка границы')
@@ -135,7 +164,7 @@ def suggest(g,rgb,requested,boxes,job,attempt=0,guide_hint=None):
         candidate=cv2.cvtColor(lab.astype('uint8'),cv2.COLOR_LAB2RGB)
         output=rgb.copy()
         semantic.crop(output,rect)[:]=chapter.blend(current,candidate,area,3)
-        if not np.array_equal(output[~requested],rgb[~requested]):raise ValueError('Ошибка границы')
+        if not np.array_equal(output[~mask],rgb[~mask]):raise ValueError('Ошибка границы')
         meta['changed']=int(np.any(output!=rgb,axis=2).sum())
         if not meta['changed']:raise ValueError('Нет изменений. Уточните область.')
         if job.get('config',{}).get('save_intermediates',True):

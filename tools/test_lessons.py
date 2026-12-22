@@ -1,0 +1,176 @@
+"""Offline guards for saved examples and the two interview modes."""
+from pathlib import Path
+import tempfile
+import sys
+from unittest.mock import patch, Mock
+import numpy as np
+import cv2
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'engine'))
+import guide
+import lessons
+import surfaces
+import object_mask as om
+import pose
+import cast_review
+import storyboard
+import direction
+
+
+def fixture():
+    g=np.full((256,256),171,np.uint8)
+    g[:,110]=12
+    a=np.full((256,256,3),[235,164,132],np.uint8)
+    labels=np.ones_like(g)
+    labels[:,111:]=3
+    a[:,111:]=[122,144,188]
+    a[g<=32]=12
+    mask=g<=32
+    job=dict(source='test/page01.jpg',source_hash='one',boxes=[[[0,0,256,256]],[]],
+             chapter=dict(anchors=[0],rects=[[0,0,253,254]],frames={},approved=False))
+    return g,a,labels,mask,job
+
+
+def test_lesson(folder):
+    g,rgb,labels,mask,job=fixture()
+    target=labels==1
+    before=rgb.copy()
+    before[66:101,65:158]=[125,151,192]
+    edited=before.copy()
+    edited[target]=rgb[target]
+    model=Mock()
+    model.run.return_value=[np.array([[0,.05],[.05,0]])]
+    with patch.object(lessons,'BANK',folder),patch.object(lessons.s,'identity_features',return_value=np.zeros((1,768),'f')),patch.object(lessons.s,'session',return_value=model):
+        assert lessons.learn(job,g,before,before,'rejected',[(1,target)])==0
+        assert lessons.learn(job,g,before,edited,'accepted',[(1,target)])==1
+        assert not lessons.prior(job)
+        job.update(source='test/page02.jpg',source_hash='two')
+        apply=lambda:lessons.apply(g,before,mask,labels,job,lambda:False)
+        result=apply()
+        assert job['fix_memory']['applied']
+        assert np.linalg.norm(lessons.lab(result)[80,80]-lessons.lab(edited)[80,80])<3
+        assert np.array_equal(result[~target|mask],before[~target|mask])
+        assert lessons.apply(g,rgb,mask,labels,job,lambda:False) is rgb
+        job['chapter']['approved']=True
+        assert apply() is before
+        job['chapter']['approved']=False
+        job['chapter']['frames']={0:dict(light='night')}
+        assert apply() is before
+        job['chapter']['frames']={}
+        job['independent']=True
+        assert apply() is before
+        assert not lessons.learn(job,g,before,edited,'ignored',[(1,target)])
+        job['independent']=False
+        job['chapter']['guide']=dict(zones=[dict(rect=[0,0,120,255],light='night')])
+        assert apply() is before
+        job['chapter'].pop('guide')
+        model.run.return_value=[np.array([[0,.28],[.28,0]])]
+        assert apply() is before
+        for path in ('test/page00.jpg','other/page02.jpg','test/another02.jpg'):
+            job.update(source=path)
+            assert not lessons.prior(job)
+
+
+def test_anatomy():
+    g,a,labels,mask,job=fixture()
+    a[65:75,50:60]=[111,166,221]
+    a[65:75,130:140]=a[65:75,50:60]
+    out,n=surfaces.skin_islands(g,a,mask,labels,job)
+    assert n==100
+    assert np.array_equal(a[:,110:],out[:,110:])
+    job['chapter']['frames'][0]=dict(light='night')
+    assert surfaces.skin_islands(g,a,mask,labels,job)[1]==0
+    assert om.kind('участок кожи')==1
+    assert om.kind('рукав')==3
+    assert om.kind('прядь волос')==2
+    assert om.kind('кожаный ремень')!=1
+    # A white patch should retain a visible hue even on white paper.
+    a[65:75,50:60]=255
+    point=np.zeros_like(g,bool)
+    point[65:75,50:60]=True
+    job['_labels']=labels
+    out,m,meta=om.contextual(g,a,point,job['boxes'][0],job,dict(material='skin',mode='auto'),mask)
+    assert np.ptp(out[70,55])>16 and np.array_equal(out[~point],a[~point])
+
+
+def test_pose():
+    g,rgb,labels,mask,job=fixture()
+    pts=np.zeros((17,3))
+    pts[7]=[50,52,.65]
+    pts[9]=[50,147,.67]
+    point=np.zeros_like(g,bool)
+    point[66:76,45:55]=True
+    rgb[point]=255
+    job['_labels']=labels
+    def fix():
+        return om.contextual(g,rgb,point,job['boxes'][0],job,dict(material='skin',mode='auto'),mask)
+    with patch.object(pose,'skeleton',return_value=pts):
+        assert fix()[2]['donor']=='limb'
+        pts[9,2]=.12
+        assert fix()[2]['donor']=='figure'
+        job['chapter']['rects'].append([10,10,120,120])
+        try:fix()
+        except ValueError as exc:assert 'пересекаются' in str(exc)
+        else:raise AssertionError('must not assume the smaller figure owns a crossing')
+
+def test_context():
+    g,rgb,labels,mask,job=fixture()
+    g[128:,:6]=0
+    page=dict(size=[256,256],name='a',sha='a',scene={},borders=cast_review.band(g),
+              panels=[[0,0,256,128],[0,128,256,256]])
+    data=dict(faces=[],pages=[page],distances=[],roster_version=1)
+    form=storyboard.defaults(data)
+    z=form['scenes'][0]
+    z['zones']=[dict(rect=z['boundary'],light='night')]
+    guide_page=direction.compile_plan(data,form)['a']
+    state=dict(guide=guide_page)
+    direction.frame_overrides(state,page['panels'])
+    assert state['frames'][0]['light']=='unknown' and state['frames'][1]['light']=='night'
+    assert 'Night' in direction.prompt(guide_page,1) and 'Night' not in direction.prompt(guide_page,0)
+    out=direction.grade(g,rgb,mask,guide_page,state)
+    assert np.array_equal(out[:128],rgb[:128]) and np.array_equal(out[mask],rgb[mask])
+    assert np.any(out[150:]!=rgb[150:])
+    z['zones'][0]['rect']=[0,0,500,500]
+    try:direction.compile_plan(data,form)
+    except ValueError:pass
+    else:raise AssertionError('bad light zone')
+    features=dict(valid=True,hair=44,solid=False)
+    faces=[dict(page=i,panel=0,tag=['woman'],features=features) for i in [0,1,1,2]]
+    faces[-1]['features']=dict(valid=False)
+    clusters=cast_review.roster(dict(faces=faces,distances=np.full((4,4),.03)))
+    assert clusters==[[0,1],[2]]
+
+def test_modes(tmp):
+    files=['hero01.jpg','beach15.png']
+    assert guide.suggest_mode('.',files)=='single'
+    assert guide.suggest_mode('Full manga',files)=='chapter'
+    assert guide.suggest_mode('.',['p2.png','p3.jpg'])=='chapter'
+    for f in files:(tmp/f).write_bytes(f.encode())
+    session=guide.Session(tmp,tmp/'out',tmp/'cache')
+    session.choose('.',files,'auto')
+    def fake(files,*args):
+        f=files[0]
+        return dict(pages=[dict(name=f.name,sha=guide.storyboard.digest(f),scene={},size=[100,100],panels=[])],
+                    faces=[],distances=[])
+    with patch.object(guide.storyboard,'scan',fake):
+        session.prepare()
+        assert len(session.singles)==2
+        session.active().answers['scenes'][0]['note']='green jacket'
+        session.save(session.active().answers)
+        session.current=1
+        assert not session.active().answers['scenes'][0].get('note')
+        plan=session.save(session.active().answers)
+        assert len(plan)==2 and plan[0][session.files[0].name]['scene']['note']=='green jacket'
+        with patch.object(guide.paint,'run',return_value=0) as run:
+            session.process(plan)
+            assert run.call_count==2
+            assert all(x.kwargs['independent'] and len(x.kwargs['pages'])==1 for x in run.call_args_list)
+
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory() as t:
+        test_lesson(Path(t)/'learn')
+        test_anatomy()
+        test_pose()
+        test_context()
+        test_modes(Path(t))
+    print('Saved corrections, anatomy and interview checks passed')

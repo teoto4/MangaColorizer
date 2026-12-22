@@ -66,15 +66,18 @@ def crop(g,rect):
     l,t,r,b=rect
     return g[t:b,l:r]
 
-def distance(images):
-    if len(images)<2:return np.zeros((len(images),len(images)))
+def identity_features(images):
     encoder=session('identity')
     features=[]
     for image in images:
         a=np.array(Image.fromarray(image).resize((384,384),Image.Resampling.BILINEAR))[:,:,None]/255
         data=((a-[.48145466,.4578275,.40821073])/[.26862954,.26130258,.27577711]).astype('f')
         features.append(encoder.run(None,{'input':data.transpose(2,0,1)[None]})[0][0])
-    return session('distance').run(None,{'input':np.stack(features)})[0]
+    return np.stack(features)
+
+def distance(images):
+    if len(images)<2:return np.zeros((len(images),len(images)))
+    return session('distance').run(None,{'input':identity_features(images)})[0]
 def segment(s,image):
     a=cv2.resize(image,(768,768),interpolation=cv2.INTER_LINEAR).astype('f')/255
     if a.ndim==2:a=a[:,:,None]

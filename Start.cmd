@@ -1,5 +1,10 @@
 @echo off
 cd /d "%~dp0"
+if not "%~1"=="" goto automatic
+engine\python\python.exe -X utf8 engine\guide.py
+if errorlevel 1 pause
+exit /b
+:automatic
 engine\python\python.exe -X utf8 engine\paint.py %*
 if errorlevel 1 (
     echo Error - see Logs\flux.log or try engine\Fast.cmd

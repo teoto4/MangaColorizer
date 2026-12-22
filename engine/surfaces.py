@@ -149,6 +149,8 @@ def regions(g,a,mask,j,votes,mono,alt,fg):
 def refine(g,a,mask,j,labels,votes,mono,evidence,stats,alt):
     body,hard,ref,same,fg=evidence
     guard=materials.guarded(mask,j['chapter'])
+    for zone in j['chapter'].get('guide',{}).get('zones',[]):
+        if zone['light'] in ('night','sunset'):s.crop(guard,zone['rect'])[:]=True
     scene=j['chapter'].get('guide',{}).get('scene',{})
     light=scene.get('light') or j.get('review_scene',{}).get('light')
     if not j['boxes'][0] and light in ('night','sunset'):guard[:]=True
@@ -238,6 +240,47 @@ def foreground(model,img):
     pred=model.run(None,{'img':x.transpose(2,0,1)[None]})[0][0,0]
     return cv2.resize(pred,img.shape[1::-1])
 
+def skin_islands(g,rgb,mask,labels,job):
+    """Repair small split casts, never infer anatomy from bilateral symmetry alone."""
+    guard=materials.guarded(mask,job['chapter'])|(g<72)
+    if job.get('review_scene',{}).get('light') in ('night','sunset'):return rgb,0
+    frames=job['chapter'].get('frames',{})
+    for k,r in enumerate(job['boxes'][0]):
+        if frames.get(k,frames.get(str(k),{})).get('light') in ('night','sunset'):
+            s.crop(guard,r)[:]=True
+    for r in job['boxes'][1]:s.crop(guard,r)[:]=True
+    for area in job['chapter'].get('guide',{}).get('areas',[]):s.crop(guard,area['rect'])[:]=True
+    for zone in job['chapter'].get('guide',{}).get('zones',[]):s.crop(guard,zone['rect'])[:]=True
+    ab=lab(rgb)
+    a,b=ab.transpose(2,0,1)
+    support=(labels==SKIN)&~guard
+    valid=support&(a>2)&(a<42)&(b>6)&(b<40)&(a+b>15)
+    bad=support&((b<-3)|(a<-5)|((b>32)&(a<3)))
+    n,cc,stats,_=cv2.connectedComponentsWithStats(bad.astype('uint8'),connectivity=4)
+    goal=ab.copy()
+    keep=np.zeros_like(g,bool)
+    for k in np.flatnonzero((stats[:,4]>=24)&(stats[:,4]<min(5200,g.size*.0025))):
+        if not k:continue
+        x,y,w,h,size=stats[k]
+        if max(w,h)>min(g.shape)*.12:continue
+        sl=np.s_[max(0,y-18):y+h+18,max(0,x-18):x+w+18]
+        mark=cc[sl]==k
+        # The ring must be reachable through the same patch of skin.
+        reach=mark.copy()
+        for _ in range(12):
+            reach=(cv2.dilate(reach.astype('uint8'),np.ones((3,3),np.uint8))>0)&support[sl]
+        surrounding=reach&~mark
+        donors=surrounding&valid[sl]
+        if donors.sum()<max(45,.3*size,.68*surrounding.sum()):continue
+        hues=ab[sl][donors]
+        tone=np.median(hues,0)
+        if np.median(unit(hues-tone))>9 or np.median(unit(ab[sl][mark]-tone))<18:continue
+        goal[sl][mark]=tone
+        keep[sl][mark]=True
+    if not keep.any():return rgb,0
+    result=materials.bounded(rgb,guard,.94*keep,goal)
+    return result,int(np.any(result!=rgb,axis=2).sum())
+
 def run(g,a,mask,job,record,stop):
     """Final chapter pass before applying any saved local user corrections."""
     import paint
@@ -261,6 +304,14 @@ def run(g,a,mask,job,record,stop):
     labels,stats,hints=regions(g,a,mask,job,votes,mono,alt,fg)
     if stop():return a
     result=refine(g,a,mask,job,labels,votes,mono,hints,stats,alt)
+    if job['config'].get('skin_islands',True) and not stop():
+        result,stats['islands']=skin_islands(g,result,mask,labels,job)
+    if job['config'].get('fix_memory',True) and not job['chapter'].get('guide',{}).get('independent') and not stop():
+        try:
+            import lessons
+            result=lessons.apply(g,result,mask,labels,job,stop)
+        except Exception as exc:
+            job['memory_warning']=str(exc)
     if np.any(a[mask]!=result[mask]):raise ValueError('Surface guard')
     if job['config']['save_intermediates']:
         Image.fromarray(labels).save(record/'surfaces.png')

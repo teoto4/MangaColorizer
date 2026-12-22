@@ -5,6 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import secrets
 import io
 import hashlib
+import re
 import threading
 import time
 import json
@@ -37,6 +38,8 @@ class Session:
         for path in batch.inputs(self.src,True):
             self.groups.setdefault(str(path.parent.relative_to(self.src)),[]).append(path.name)
         self.files=[]
+        self.singles=[]
+        self.current=0
         self.status=dict(phase='pick')
         self.preset=None
         last=cache/'last.json'
@@ -47,7 +50,7 @@ class Session:
                     self.preset=entry
             except (ValueError,KeyError,OSError):pass
 
-    def choose(self,group,names):
+    def choose(self,group,names,mode='chapter'):
         if group not in self.groups or not isinstance(names,list):raise ValueError('Выберите папку')
         src=(self.src/group).resolve()
         unique=set(names)
@@ -59,7 +62,30 @@ class Session:
         self.selection=dict(group=group,names=[f.name for f in files])
         self.folder=src
         self.result=self.dest/group
+        self.current=0
+        self.singles=[]
+        # A named chapter folder or one continuous numbered sequence.
+        # The reader can always override this guess before scanning.
+        if mode=='auto':
+            mode=suggest_mode(group,[p.name for p in files])
+        if mode not in ('chapter','single'):raise ValueError('Укажите режим')
+        self.selection['mode']=mode
+        if mode=='single' and len(files)>1:
+            for f in files:
+                import copy
+                child=copy.copy(self)
+                child.choose(group,[f.name])
+                self.singles.append(child)
+    def active(self):
+        return self.singles[self.current] if self.singles else self
     def prepare(self,force=False):
+        if self.singles:
+            for i,child in enumerate(self.singles):
+                self.status.update(message=f'Отдельная анкета {i+1} из {len(self.singles)} · {child.files[0].name}')
+                child.status=dict(phase='scan')
+                child.prepare(force)
+            self.status=dict(phase='ready')
+            return
         self.store=self.cache/signature(self.files)
         self.store.mkdir(exist_ok=True,parents=True)
         index=self.store/'scan.json'
@@ -70,9 +96,18 @@ class Session:
             data=storyboard.scan(self.files,self.store/str(time.time_ns()),paint.read,paint.layout,
                                  lambda text:self.status.update(message=text))
             write(index,data)
+        saved=self.store/'answers.json'
+        if (len(data['pages'])>1 and not data.get('roster_version')
+                and (not saved.exists() or not cached) and data['faces']):
+            import cast_review
+            try:
+                cast_review.enrich(data,lambda k:paint.read(self.files[k]),
+                                   lambda text:self.status.update(message=text))
+                write(index,data)
+            except Exception as exc:
+                print('Дополнительная сверка лиц недоступна',exc,flush=True)
         self.data=data
         self.answers=storyboard.defaults(data)
-        saved=self.store/'answers.json'
         if saved.exists() and cached:
             form=json.loads(saved.read_text('utf8'))
             direction.compile_plan(data,form)
@@ -83,6 +118,10 @@ class Session:
             write(self.store/'answers.json',self.answers)
         self.status=dict(phase='ready',message='Можно начать с пустыми полями')
     def save(self,form):
+        if self.singles:
+            self.active().save(form)
+            write(self.cache/'last.json',self.selection)
+            return [direction.compile_plan(item.data,item.answers) for item in self.singles]
         plan=direction.compile_plan(self.data,form)
         if self.store.name!=signature(self.files):raise ValueError('Состав главы изменился. Повторите анализ.')
         write(self.store/f'answers-{time.time_ns()}.json',form)
@@ -92,10 +131,22 @@ class Session:
         return plan
     def process(self,plan,first=0):
         config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
-        if config['mode']!='chapter':raise ValueError('Для подсказок нужен режим chapter в Config/settings.json')
+        if plan and config['mode']!='chapter':raise ValueError('Для подсказок нужен режим chapter в Config/settings.json')
         if type(first)!=int or not 0<=first<len(self.files):raise ValueError('Выберите начальную страницу')
         pages=self.files[first:]
-        result=paint.run(self.folder,self.result,pages=pages,guide=plan,progress=self.status.update)
+        if self.singles:
+            result=0
+            completed=0
+            for i,f in enumerate(pages,first):
+                entry=plan[i] if plan else {}
+                if f.name in entry:entry[f.name]['independent']=True
+                self.status.update(message=f'Отдельная страница {i+1} · {f.name}',done=0)
+                result|=paint.run(self.folder,self.result,pages=[f],guide=entry,progress=self.status.update,independent=True)
+                completed+=self.status.get('done',0)
+                if self.status.get('stopped'):break
+            self.status['done']=completed
+        else:
+            result=paint.run(self.folder,self.result,pages=pages,guide=plan,progress=self.status.update)
         done=self.status.get('done',0)
         msg='Есть ошибки, проверьте Logs. ' if result else ''
         if self.status.get('stopped'):
@@ -122,6 +173,15 @@ class Session:
                 traceback.print_exc()
                 self.status=dict(phase='error',message=str(exc)[:280])
         threading.Thread(target=work,daemon=False).start()
+
+def suggest_mode(group,names):
+    if len(names)<2:return 'chapter'
+    if re.fullmatch(r'(full[ _-]?manga|chapter|глава|манга)([ _-]*\d+)?',Path(group).name,re.I):
+        return 'chapter'
+    keys=[re.fullmatch(r'(.*?)(\d+)([^\d]*)',Path(n).stem.casefold()) for n in names]
+    if not all(keys) or len({(m[1],m[3]) for m in keys})!=1:return 'single'
+    numbers=sorted(int(m[2]) for m in keys)
+    return 'chapter' if all(b==a+1 for a,b in zip(numbers,numbers[1:])) else 'single'
 
 def serve(session,launch=True):
     token='/'+secrets.token_urlsafe(24)+'/'
@@ -154,15 +214,26 @@ def serve(session,launch=True):
                     if key=='status':return self.reply(session.status)
                     if key=='pick':return self.reply(dict(groups=session.groups,preset=session.preset))
                     if key=='data' and phase=='ready':
-                        return self.reply(dict(pages=session.data['pages'],faces=session.data['faces'],
-                                               form=session.answers,swatches=list(direction.SWATCHES)))
+                        active=session.active()
+                        return self.reply(dict(pages=active.data['pages'],faces=active.data['faces'],
+                                               form=active.answers,swatches=list(direction.SWATCHES),
+                                               current=session.current,individual=[f.name for f in session.files] if session.singles else []))
                     if phase=='ready' and key.count('/')==1:
                         op,i=key.split('/')
                         if op in ('face','page') and i.isdecimal():
-                            return self.reply(session.picture(int(i),op=='face'),kind='image/jpeg')
-                elif key=='scan' and phase in ('pick','ready','done','error'):
-                    session.choose(body['group'],body['names'])
+                            return self.reply(session.active().picture(int(i),op=='face'),kind='image/jpeg')
+                elif key in ('scan','automatic') and phase in ('pick','ready','done','error'):
+                    session.choose(body['group'],body['names'],body.get('mode','auto'))
+                    if key=='automatic':
+                        session.start('paint',session.process,None)
+                        return self.reply({})
                     session.start('scan',session.prepare,bool(body.get('force')))
+                    return self.reply({})
+                elif key=='switch' and phase=='ready':
+                    k=body.pop('target')
+                    if type(k)!=int or not 0<=k<len(session.singles):raise ValueError('Неверная страница')
+                    session.save(body)
+                    session.current=k
                     return self.reply({})
                 elif phase=='ready' and key in ('save','paint'):
                     first=body.pop('startAt',0)

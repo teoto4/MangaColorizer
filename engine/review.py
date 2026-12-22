@@ -289,6 +289,10 @@ def process(page,read,patches,stop=lambda:False):
             except Exception as exc:
                 job['surface_error']=str(exc)
                 print('Проверка границ пропущена',exc,flush=True)
+        guide=job['chapter'].get('guide')
+        if guide and not stop():
+            import direction
+            result=direction.grade(g,result,mask,guide,job['chapter'])
         result,applied=verified_patches(result,mask,patches,job)
     if np.any(result[mask]!=g[mask,None]):raise ValueError('Changed protected pixels')
     def describe(parts):

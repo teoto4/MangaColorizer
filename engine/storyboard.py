@@ -151,7 +151,11 @@ def defaults(data):
     chars=[]
     links=['']*len(data['faces'])
     numbers={}
-    for cluster in groups(data):
+    proposed=None
+    if data.get('roster_version'):
+        import cast_review
+        proposed=cast_review.roster(data)
+    for cluster in proposed or groups(data):
         labels=[data['faces'][i]['tag'][0] for i in cluster]
         cat=next((v for v in labels if v!='unknown'),'unknown')
         word={'man':'Мужчина','woman':'Женщина'}.get(cat,'Персонаж')
@@ -171,4 +175,6 @@ def defaults(data):
         if 'repeat' in page:reasons.append('повтор '+data['pages'][page['repeat']]['name'])
         scenes.append(dict(reasons=reasons))
         prev=scene
+    if data.get('roster_version'):
+        cast_review.transitions(data,scenes)
     return dict(chars=chars,links=links,scenes=scenes,extra=[])

@@ -44,7 +44,7 @@ progress{width:100%;height:8px;accent-color:var(--green)}.waiting{max-width:680p
 <div class="bar" hidden><div id="bar"></div></div>
 <datalist id="colors"></datalist>
 <dialog id="add"><h2>Что в выделенной области?</h2>
-<select id="kind" aria-label="Что выделено"><option value="face">Лицо героя</option><option value="skin">Открытая кожа</option><option value="keep">Ткань или предмет</option></select>
+<select id="kind" aria-label="Что выделено"><option value="face">Лицо героя</option><option value="skin">Открытая кожа</option><option value="keep">Ткань или предмет</option><option value="night">Свет · Ночь</option><option value="daylight">Свет · День</option><option value="artificial">Свет · Лампы</option><option value="sunset">Свет · Закат</option></select>
 <p id="why"></p><select id="target" aria-label="Герой"></select>
 <div class="row" style="margin-top:15px"><button id="cancel">Отмена</button><button class="primary" id="attach">Добавить</button></div></dialog>
 <script>
@@ -80,13 +80,31 @@ async function pick(){
  if(!names.length){el(V,'p','Добавьте страницы в Input и заново откройте Guide.cmd.');return}
  const card=box(V,'card'),row=box(card,'row'),chooser=opts(el(row,'select'),names.map(n=>[n,(n==='.'?'Input':'Input / '+n)+' · '+groups[n].length]),preset?.group||names[0])
  el(row,'div',null,'spacer');const files=box(card,'files'),settings={}
+ const mode=opts(el(card,'select'),[['auto','Определить автоматически'],['chapter','Одна глава · общая анкета'],['single','Разные страницы · отдельные анкеты']],'auto')
+ const explain=el(card,'p','')
+ const selected=()=>[...files.querySelectorAll('input:checked')].map(i=>i.value)
  const foot=bar(),count=el(foot,'strong');el(foot,'div',null,'spacer')
+ const skip=btn(foot,'Раскрасить без вопросов',async()=>{
+  skip.disabled=run.disabled=true
+  try{await api('automatic',{group:chooser.value,names:selected(),mode:mode.value});await poll()}
+  catch(e){sync();trouble(e)}
+ })
  const run=btn(foot,'Найти героев и сцены →',async()=>{
   run.disabled=true
-  try{await api('scan',{group:chooser.value,names:[...files.querySelectorAll('input:checked')].map(i=>i.value),force:settings.force});await poll()}
+  try{await api('scan',{group:chooser.value,names:selected(),mode:mode.value,force:settings.force});await poll()}
   catch(e){run.disabled=false;trouble(e)}
  },'primary')
- function sync(){let n=files.querySelectorAll('input:checked').length;count.textContent='Отмечено '+n+' из '+groups[chooser.value].length;run.disabled=!n}
+ function sync(){
+   const list=selected(),n=list.length
+   count.textContent='Отмечено '+n+' из '+groups[chooser.value].length
+   run.disabled=skip.disabled=!n
+   const parts=list.map(v=>v.replace(/\.[^.]+$/,'').toLowerCase().match(/^(.*?)(\d+)([^\d]*)$/))
+   const chain=n>1&&parts.every((p,i)=>p&&p[1]===parts[0][1]&&p[3]===parts[0][3]&&(!i||+p[2]===+parts[i-1][2]+1))
+   const chapter=/^(full[ _-]?manga|chapter|глава|манга)([ _-]*\d+)?$/i.test(chooser.value.split(/[\\/]/).pop())
+   const split=mode.value==='single'||(mode.value==='auto'&&!chain&&!chapter)
+   explain.textContent=n<2?'Одна страница. Вопросы о героях и сцене.':split?'Отдельные анкеты. Герои и палитры между листами не переносятся.':'Общая анкета главы. Герои и сцены сопоставляются между страницами.'
+ }
+ mode.onchange=sync
  function show(){
   files.replaceChildren()
   for(let f of groups[chooser.value]){const a=check(files,f,{x:!preset||preset.group!==chooser.value||preset.names.includes(f)},'x',sync);a.value=f}
@@ -117,7 +135,21 @@ async function poll(){
 function charOptions(){return form.chars.map(c=>[c.key,c.key+' · '+(c.name||'Без имени')])}
 function render(){
  const top=scrollY;clear()
- step('02 / Подсказки','Проверка главы','Все поля необязательны. Проверьте сначала повторяющихся героев, затем места смены сцены. Пустые цвета программа подберёт сама.')
+ const batch=data.individual.length>0, names=batch?data.individual:data.pages.map(p=>p.name)
+ step('02 / Подсказки',batch?names[data.current]:'Проверка главы',batch?'Отдельные вопросы для каждого листа. При переходе ваши ответы сохранятся. Пустые поля заполняются автоматически.':'Все поля необязательны. Проверьте сначала повторяющихся героев, затем места смены сцены. Пустые цвета программа подберёт сама.')
+ if(batch){
+   const strip=box(V,'row')
+   const go=async k=>{
+     if(locked)return
+     locked=true
+     try{await api('switch',{...form,target:k});dirty=false;await poll();scrollTo(0,0)}
+     catch(e){trouble(e)}
+   }
+   btn(strip,'← Назад',()=>go(data.current-1)).disabled=!data.current
+   const choose=opts(el(strip,'select'),names.map((n,i)=>[String(i),(i+1)+' · '+n]),String(data.current))
+   choose.onchange=()=>go(+choose.value)
+   btn(strip,'Следующая →',()=>go(data.current+1)).disabled=data.current===names.length-1
+ }
  const nav=box(V,'row nav')
  ;['Герои · '+form.chars.length,'Сцены · '+data.pages.length].forEach((t,i)=>btn(nav,t,()=>{tab=i;render();scrollTo(0,0)},i===tab?'on':''))
  el(nav,'div',null,'spacer')
@@ -128,10 +160,10 @@ function render(){
  el(foot,'div',null,'spacer');btn(foot,'Сохранить',()=>submit(false))
  if(!tab)btn(foot,'К сценам',()=>{tab=1;render();scrollTo(0,0)})
  const label=el(foot,'label','Начать с')
- const start=opts(el(label,'select'),data.pages.map((p,i)=>[String(i),(i+1)+' · '+p.name]),String(startAt))
+ const start=opts(el(label,'select'),names.map((p,i)=>[String(i),(i+1)+' · '+p]),String(startAt))
  start.style.maxWidth='180px'
  start.onchange=()=>{startAt=Number(start.value);render()}
- btn(foot,'Раскрасить · '+(data.pages.length-startAt),()=>submit(true),'primary')
+ btn(foot,'Раскрасить · '+(names.length-startAt),()=>submit(true),'primary')
  scrollTo(0,top)
 }
 function newCard(){
@@ -139,8 +171,11 @@ function newCard(){
  form.chars.push({key,name:'Персонаж '+key.slice(1),person:'unknown'});mark();return key
 }
 function cast(){
+ const uncertain=form.links.filter(x=>!x).length
+ el(V,'h2','Получилось '+form.chars.length+' карточек. Все герои на месте?')
+ if(uncertain)el(V,'p','Без привязки осталось '+uncertain+' фрагментов. Проверьте их внизу, если кого-то не хватает. В этой группе могут быть детали без лица.')
  el(V,'p','Если это одно лицо, объедините карточки. Если похожих людей перепутали, перенесите отдельный портрет. Чтобы добавить пропущенное лицо, создайте карточку и обведите его на вкладке «Сцены».')
- for(const ch of [...form.chars,{key:'',name:'Исключённые портреты'}]){
+ for(const ch of [...form.chars,{key:'',name:'Проверить отдельно · без привязки'}]){
   const ids=form.links.flatMap((v,i)=>v===ch.key?[i]:[]),extras=form.extra.filter(e=>e.key===ch.key)
   if(!ch.key&&!ids.length)continue
   const c=box(V,'card');c.id=ch.key
@@ -182,7 +217,7 @@ function scenes(){
   const c=box(V,'card story'+(reasons.length?' transition':'')),left=box(c,'preview'),canvas=el(left,'canvas'),im=new Image()
   im.onload=()=>{canvas.width=im.width;canvas.height=im.height;draw()};im.src='page/'+i
   btn(left,'Увеличить / уменьшить',()=>left.classList.toggle('large'),'ghost')
-  const [w,h]=page.size,areas=formrow.areas??=[]
+  const [w,h]=page.size,areas=formrow.areas??=[],zones=formrow.zones??=[]
   function draw(rect){
    const ctx=canvas.getContext('2d');ctx.drawImage(im,0,0)
    function markRect(b,text,color){
@@ -191,6 +226,7 @@ function scenes(){
     if(text){ctx.fillStyle=color;ctx.fillRect(l,t,53,31);ctx.fillStyle='#fff';ctx.font='bold 22px Segoe UI';ctx.fillText(text,l+3,t+23)}
    }
    page.panels.forEach((b,j)=>markRect(b,'F'+(j+1),'#286164aa'))
+   zones.forEach((z,j)=>markRect(z.rect,'L'+(j+1),'#7946b5'))
    form.extra.filter(q=>q.page===i).forEach(e=>markRect(e.face,e.key,'#bd5d17'))
    areas.forEach((a,j)=>markRect(a.rect,'M'+(j+1),a.kind==='skin'?'#a74768':'#34539a'))
    if(rect)markRect(rect,'','#c44c12')
@@ -208,18 +244,25 @@ function scenes(){
    const kind=$('#kind');kind.value='face'
    kind.onchange=()=>{
     target.hidden=kind.value!=='face'
-    $('#why').textContent={face:'Кому принадлежит лицо?',skin:'Модель проверит цвет по двум крупным вариантам. Выделяйте только видимую кожу, без одежды и волос.',keep:'Запрещает проверке кожи перекрашивать предмет в этой рамке. Для цвета одежды используйте карточку героя.'}[kind.value]
+    $('#why').textContent={face:'Кому принадлежит лицо?',skin:'Модель проверит цвет по двум крупным вариантам. Выделяйте только видимую кожу, без одежды и волос.',keep:'Запрещает проверке кожи перекрашивать предмет в этой рамке. Для цвета одежды используйте карточку героя.'}[kind.value]||'Местный свет для этой части страницы. При пересечении рамок важнее последняя.'
    }
    kind.onchange()
    $('#attach').onclick=()=>{
      if(kind.value==='face')form.extra.push({face,page:i,key:target.value==='+'?newCard():target.value})
-     else areas.push({rect:face,kind:kind.value})
+     else if(['skin','keep'].includes(kind.value))areas.push({rect:face,kind:kind.value})
+     else zones.push({rect:face,light:kind.value})
      mark();$('#add').close();render()
    }
    $('#add').onclose=()=>draw();$('#add').showModal()
   }
   const info=box(c),head=box(info,'row')
   el(head,'h2',(i+1)+' · '+page.name)
+  if(formrow.boundary){
+    const b=formrow.boundary
+    el(info,'p','На участке от '+Math.round(b[1]/h*100)+' до '+Math.round(b[3]/h*100)+'% высоты листа меняется оформление полей. Здесь другое время или место?')
+    btn(info,'Отметить этот участок как ночь',()=>{zones.push({rect:b,light:'night'});delete formrow.boundary;mark();render()},'ghost')
+    btn(info,'Пропустить',()=>{delete formrow.boundary;mark();render()},'ghost')
+  }
   if(reasons.length)el(head,'span','Проверить · '+reasons.join(', '),'chip warn')
   el(info,'p','Версия модели · '+[scene.place,scene.site,scene.light].map(x=>phrases[x]).filter(Boolean).join(' · ')+(scene.event?' — '+scene.event:''))
   if(i && reasons.length){
@@ -236,6 +279,8 @@ function scenes(){
   check(flags,'Новая сцена',formrow,'cut');check(flags,'Тёплое воспоминание',formrow,'warm');check(flags,'Массовка',formrow,'crowd')
   if(page.repeat!=null)check(flags,'Вернуть цвета повторного рисунка с '+data.pages[page.repeat].name,formrow,'reuse')
   field(info,'Уточнение для всей страницы',formrow,'note','Что изменилось и что важно сохранить?')
+  el(info,'small','Обведите часть страницы, чтобы задать отдельный свет, даже если кадр пропущен.')
+  zones.forEach((z,j)=>{const r=box(info,'row');select(r,'L'+(j+1),['daylight','night','artificial','sunset'].map(k=>[k,phrases[k]]),z,'light');btn(r,'Убрать',()=>{zones.splice(j,1);mark();render()},'ghost')})
   areas.forEach((a,j)=>{const r=box(info,'row');el(r,'span','M'+(j+1)+' · '+(a.kind==='skin'?'Открытая кожа':'Ткань или предмет'));btn(r,'Убрать',()=>{areas.splice(j,1);mark();render()},'ghost')})
   const details=el(info,'details');el(details,'summary','Отдельные кадры · '+page.panels.length)
   formrow.frames??={};page.panels.forEach((_,j)=>field(details,'F'+(j+1),formrow.frames,String(j),'Цвет или предмет на этом кадре'))

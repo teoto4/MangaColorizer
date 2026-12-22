@@ -64,10 +64,11 @@ def serve(folder,launch=True):
     lock=Lock()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
-        def send(self,data,kind='application/json',code=200):
+        def send(self,data,kind='application/json',code=200,extra=None):
             if kind=='application/json':data=json.dumps(data,ensure_ascii=False).encode()
             self.send_response(code)
             self.send_header('Content-Type',kind)
+            for name,value in (extra or {}).items():self.send_header(name,value)
             self.send_header('Cache-Control','no-store')
             self.send_header('Referrer-Policy','no-referrer')
             self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
@@ -115,7 +116,17 @@ def serve(folder,launch=True):
                         result,meta=repair.suggest(gray,rgba[:,:,:3].copy(),rgba[:,:,3]>0,cache['boxes'],job,attempt,guide)
                     except ValueError as exc:
                         return self.send({'error':str(exc)},code=422)
-                    return self.send(result.tobytes(),'application/octet-stream')
+                    import object_mask as om
+                    changed=np.any(result!=rgba[:,:,:3],axis=2)
+                    label=meta.get('kind') or om.kind(meta.get('object',''))
+                    if not label and '_labels' in job:label=om.classify(job['_labels'],changed)
+                    previews=cache.setdefault('previews',{})
+                    preview=secrets.token_hex(8)
+                    if len(previews)>=40:previews.pop(next(iter(previews)))
+                    previews[preview]=(label,np.packbits(changed))
+                    return self.send(result.tobytes(),'application/octet-stream',extra={
+                        'X-Preview':preview,'X-Route':meta.get('donor','model'),
+                        'X-Changed':str(int(changed.sum()))})
                 if op=='anchor':
                     if not job:return self.send({'error':'Не удалось проверить оригинал в Input. Верните его в папку.'},code=409)
                     dest=ROOT/'Logs'/'anchors'/(job['source_hash']+'.png')
@@ -157,7 +168,30 @@ def serve(folder,launch=True):
                             json.dump(record,f,ensure_ascii=False,indent=2)
                     except OSError as e:
                         print('Не удалось записать журнал',e,flush=True)
-                    return self.send({'name':str(dest.relative_to(folder))})
+                    learned=0
+                    warning=''
+                    if self.headers.get('X-Remember')=='yes' and job:
+                        try:
+                            import lessons
+                            entries=[]
+                            covered=np.zeros_like(gray,bool)
+                            for key in self.headers.get('X-Examples','').split(',')[-40:]:
+                                row=cache.get('previews',{}).get(key)
+                                if row:
+                                    label,bits=row
+                                    region=np.unpackbits(bits,count=gray.size).reshape(gray.shape).astype(bool)
+                                    entries.append((label,region))
+                                    covered|=region
+                            if '_labels' in job:
+                                manual=np.any(rgb!=pixels,axis=2)&~covered
+                                for cls in (1,2,3):
+                                    region=manual&(job['_labels']==cls)
+                                    if region.sum()>=48:entries.append((cls,region))
+                            learned=lessons.learn(job,gray,rgb,pixels,hashlib.sha256(data).hexdigest(),entries)
+                        except Exception as exc:
+                            print('Память Fix',exc,flush=True)
+                            warning='Ошибка записи памяти'
+                    return self.send({'name':str(dest.relative_to(folder)),'learned':learned,'warning':warning})
                 raise ValueError('Нужно новое имя файла')
             if op=='page':return self.send(png(rgb),'image/png')
             if op=='frames':return self.send(cache['boxes'])

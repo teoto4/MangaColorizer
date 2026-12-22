@@ -160,5 +160,23 @@
     "url": "https://huggingface.co/deepghs/manga109_yolo/resolve/6b5730a9f1f34581b87468f2c609e3269a9faccf/v2023.12.07_s_yv11/model.onnx",
     "sha256": "e8665cb3468aa8651c3bf3c42f5727def68df1bd6b708f5e9e19ccd6357594f8",
     "kind": "model"
+  },
+  {
+    "name": "sam2.1_hiera_tiny.encoder.onnx",
+    "url": "https://huggingface.co/akiyamanx/sam2.1-hiera-tiny-onnx/resolve/aa11669045f8d82c74e46f8f77c9b56792c90ebb/sam2.1_hiera_tiny.encoder.onnx",
+    "sha256": "667384d1e686de6828b841ac8a24db0fafa2b3452494225f82eeedac56141230",
+    "kind": "model"
+  },
+  {
+    "name": "sam2.1_hiera_tiny.decoder.onnx",
+    "url": "https://huggingface.co/akiyamanx/sam2.1-hiera-tiny-onnx/resolve/aa11669045f8d82c74e46f8f77c9b56792c90ebb/sam2.1_hiera_tiny.decoder.onnx",
+    "sha256": "c40f5aa7d37b681cd500481a85d44839fd81c93dce1e86271a2c866470d22105",
+    "kind": "model"
+  },
+  {
+    "name": "rtmpose_m_256x192.onnx",
+    "url": "https://huggingface.co/AXERA-TECH/RTMPose/resolve/726c3acf17cff3a13958bc30da0aa6bf125312b1/rtmpose_m_256x192.onnx",
+    "sha256": "3f0bbe036e98aa62913e8b2b1e523cb7d614e1be3255fe9cf22df3c4a8342bd3",
+    "kind": "model"
   }
 ]

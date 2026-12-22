@@ -68,6 +68,17 @@ def compile_plan(data,answers):
         if form.get('reuse') and 'repeat' in page:
             scene['reuse']=pages[page['repeat']]['sha']
         plan[page['name']]=dict(sha=page['sha'],scene=scene,cast=[],frames={},areas=[],single=len(page['panels'])==1)
+        if len(form.get('zones',[]))>64:raise ValueError('Слишком много зон света')
+        zones=[]
+        for area in form.get('zones',[]):
+            w,h=page['size']
+            l,t,r,b=map(int,area['rect'])
+            if not (0<=l<r<=w and 0<=t<b<=h and min(r-l,b-t)>=12):
+                raise ValueError('Уточните границы сцены')
+            value=area['light']
+            if value not in ('daylight','night','artificial','sunset'):raise ValueError('Уточните свет')
+            zones.append(dict(light=value,rect=[l,t,r,b]))
+        if zones:plan[page['name']]['zones']=zones
         for area in form.get('areas',[]):
             kind=area['kind']
             if kind not in ('skin','keep'):raise ValueError('Неизвестный материал')
@@ -115,6 +126,43 @@ def describe(card):
     role=ROLES.get(card['name'].lower(),card['person'] if card['person']!='unknown' else 'person')
     return role.capitalize()+' with '+', '.join(fields)+'.'
 
+def local_light(page,rect):
+    for zone in reversed(page.get('zones',[])):
+        if s.intersection(rect,zone['rect'])>.6*s.area(rect):
+            return zone['light']
+    return page['scene'].get('light','')
+
+def grade(g,a,mask,page,state):
+    """Local reflected light only. Do not copy shapes, replace values or tint paper."""
+    zones=list(page.get('zones',[]))
+    if page['scene'].get('light')=='night':
+        zones.insert(0,dict(light='night',rect=[0,0,g.shape[1],g.shape[0]]))
+    if not zones:return a
+    protect=mask.copy()
+    for area in page.get('areas',[]):
+        if area['kind']=='keep':s.crop(protect,area['rect'])[:]=True
+    tone=np.zeros_like(g,'uint8')
+    for j,z in enumerate(zones,1):s.crop(tone,z['rect'])[:]=j
+    delta=np.zeros((*g.shape,2),'f')
+    chroma=lab(a)
+    stats=state['lighting']=[]
+    strength=np.clip((g.astype('f')-38)/65,0,1)*np.clip((248.-g)/65,0,1)
+    strength*=np.clip((48-unit(chroma))/28,.18,1)
+    for j,z in enumerate(zones,1):
+        q=(tone==j)&~protect
+        if not q.any():continue
+        if z['light']=='night':
+            # Avoid a second blue cast when the model already rendered cool shadows.
+            cold=np.clip((chroma[:,:,1]+16)/16,0,1)
+            delta[q]=np.float32([1,-12])*cold[q,None]
+        elif z['light']=='sunset':delta[q]=np.float32([4,8])
+        elif z['light']=='daylight':delta[q]=np.float32([-1,-3])
+        else:delta[q]=np.float32([1,3])
+        stats.append(dict(**z,eligible=int(q.sum())))
+    weight=cv2.GaussianBlur(delta,(0,0),2.5)
+    use=(tone>0)&~protect
+    return bounded(a,protect,strength*use,chroma+weight)
+
 def prompt(page,panel=None):
     if not page:return ''
     hints=[]
@@ -135,7 +183,9 @@ def prompt(page,panel=None):
         hints.append(cue)
     scene=page['scene']
     if scene['place'] in ('indoor','outdoor'):hints.append(scene['place'].capitalize()+' scene.')
-    tone={'daylight':'natural daylight','artificial':'soft artificial lighting','night':'night light','sunset':'sunset lighting'}.get(scene['light'])
+    light=scene['light']
+    if panel is not None:light=page.get('panel_light',{}).get(str(panel),light)
+    tone={'daylight':'natural daylight','artificial':'soft artificial lighting','night':'night light','sunset':'sunset lighting'}.get(light)
     if tone:hints.append(tone.capitalize()+'.')
     if scene['warm']:hints.append('Warm memories, soft amber background light. Keep object colors.')
     if scene['crowd']:hints.append('Background people are distinct extras with independent clothing colors.')
@@ -156,6 +206,11 @@ def frame_overrides(state,panels):
             if scene[key] and scene[key]!='unknown':
                 row[key]=scene[key]
                 row['guided']=True
+        if page.get('zones'):
+            value=local_light(page,panels[idx])
+            if value:
+                row.update(light=value,guided=True)
+                page.setdefault('panel_light',{})[str(idx)]=value
 
 def face_key(state,rect):
     links={x['card']['key'] for x in state.get('guide',{}).get('cast',[])

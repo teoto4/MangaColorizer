@@ -120,7 +120,7 @@ def finish(g,rgb,boxes,fast=False):
     return a,mask,dict(protected=int(mask.sum()),mean_luma_error=float(err.mean()),
         changed_over_24=int((err>24).sum()),ink_errors=int(np.any(a[g<=32]!=g[g<=32,None],axis=1).sum()))
 
-def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None):
+def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None,independent=False):
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'-'+str(time.time_ns()%1000000))
     log.mkdir(parents=True)
     if pages is None:
@@ -128,10 +128,11 @@ def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=Fal
         if not recursive and pages and pages[0].parent==folder and any(i.is_dir() for i in folder.iterdir()):
             print('Обрабатываю файлы из корня Input. Для выбора подпапки откройте Guide.cmd.')
     with batch.Stop(log) as stop:
-        return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress)
+        return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress,independent)
 
-def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None):
+def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=False):
     cfg=json.loads((ROOT/'Config/settings.json').read_text(encoding='utf-8-sig'))
+    if independent:cfg['fix_memory']=False
     fast=fast or cfg['mode']=='fast'
     jpg=jpg or cfg['format'].lower() in ('jpg','jpeg')
     side=int(cfg['long_side'])
@@ -164,7 +165,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None):
                 boxes=layout(g)
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='1.9',
+                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='2.0',independent=independent,
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
@@ -195,7 +196,9 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None):
                             import direction
                             state['guide']=page
                             state['segment']=segments.get(p.parent,0)
-                            palette=direction.prompt(page) or palette
+                            hints=direction.prompt(page)
+                            palette=' '.join(filter(None,[hints,palette]))[:950] if hints and not any(
+                                direction.describe(item['card']) for item in page['cast']) else hints or palette
                         pin=ROOT/'Logs'/'anchors'/(info['source_hash']+'.png')
                         if pin.exists():
                             with Image.open(pin) as im:
