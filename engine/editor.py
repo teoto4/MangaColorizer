@@ -120,13 +120,16 @@ def serve(folder,launch=True):
                     changed=np.any(result!=rgba[:,:,:3],axis=2)
                     label=meta.get('kind') or om.kind(meta.get('object',''))
                     if not label and '_labels' in job:label=om.classify(job['_labels'],changed)
+                    part=meta.get('part',{}).get('profile','')
+                    # Do not train the general skin palette on nail or other accent colours.
+                    if part in ('nail','detail'):label=0
                     previews=cache.setdefault('previews',{})
                     preview=secrets.token_hex(8)
                     if len(previews)>=40:previews.pop(next(iter(previews)))
                     previews[preview]=(label,np.packbits(changed))
                     return self.send(result.tobytes(),'application/octet-stream',extra={
                         'X-Preview':preview,'X-Route':meta.get('donor','model'),
-                        'X-Selection':'garment' if meta.get('route')=='garment' else '',
+                        'X-Selection':'garment' if meta.get('route')=='garment' else part,
                         'X-Changed':str(int(changed.sum()))})
                 if op=='anchor':
                     if not job:return self.send({'error':'Не удалось проверить оригинал в Input. Верните его в папку.'},code=409)

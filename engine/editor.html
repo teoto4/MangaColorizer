@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<title>MangaColorizer 2.0 · Локальная правка</title>
+<title>MangaColorizer · Локальная правка</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 *{box-sizing:border-box}
@@ -95,9 +95,11 @@ canvas{width:100%;height:100%;touch-action:none;cursor:crosshair}
   <details id="guidance" open>
     <summary>Подсказать предмет и цвет</summary>
     <label for="objectName">Что здесь изображено?</label>
-    <input id="objectName" type="text" list="objects" maxlength="64" autocomplete="off" placeholder="Например, рукав или металл">
+    <input id="objectName" type="text" list="objects" maxlength="64" autocomplete="off" placeholder="Например, кисть или ноготь">
+    <small>Для точечной правки уточните, что выделить целиком. «Кисть», «палец» и «ноготь» дают разные границы.</small>
     <datalist id="objects">
       <option value="Кожа"><option value="Волосы"><option value="Глаза"><option value="Ткань">
+      <option value="Кисть"><option value="Палец"><option value="Ноготь"><option value="Сосок"><option value="Ареола">
       <option value="Рукав"><option value="Плащ"><option value="Металл"><option value="Доспехи">
       <option value="Дерево"><option value="Вода"><option value="Небо">
     </datalist>
@@ -594,8 +596,9 @@ $('repair').onclick=()=>task('Готовлю предпросмотр выдел
   for(let i=0;i<mask.length;i++)input[4*i+3]=mask[i]
   const response=await localPost('repair',{'X-Attempt':String(hints.mode==='auto'?attempt++:0),'X-Guide':encodeURIComponent(JSON.stringify(hints))},input)
   previewId=response.headers.get('X-Preview')
-  const garment=response.headers.get('X-Selection')==='garment'
-  route=({figure:'Полутона фигуры',limb:'Образец с той же конечности',sample:'Образец',parser:'Образец по материалу',color:'Указанный цвет','skin-default':'Базовый тон кожи',model:'Генерация с ИИ'})[response.headers.get('X-Route')]||'Образец по контуру'
+  const selection=response.headers.get('X-Selection')
+  const part=({skin:'Участок кожи',hand:'Кисть',finger:'Палец',nail:'Ноготь',detail:'Мелкая деталь'})[selection]
+  route=({card:'Палитра карточки',figure:'Полутона фигуры',limb:'Образец с той же конечности',sample:'Образец',parser:'Образец по материалу',color:'Указанный цвет','skin-default':'Базовый тон кожи',model:'Генерация с ИИ'})[response.headers.get('X-Route')]||'Образец по контуру'
   const rgb=new Uint8Array(await response.arrayBuffer())
   if(rgb.length!==w*h*3)throw Error('Размер ответа не совпал со страницей.')
   const next=base.slice()
@@ -604,7 +607,7 @@ $('repair').onclick=()=>task('Готовлю предпросмотр выдел
     for(let k=0;k<3;k++)next[4*i+k]=rgb[3*i+k]
   }
   showProposal(next)
-  statusText((garment?'Предложены части одежды. Проверьте границы. ':route+' · ')+
+  statusText((selection==='garment'?'Предложены части одежды. Проверьте границы. ':(part?part+' · ':'')+route+' · ')+
     'Изменено '+response.headers.get('X-Changed')+' px.')
 })
 function pin(active){

@@ -42,6 +42,8 @@ def kind(name):
     name=name.lower()
     if name in KINDS:return KINDS[name]
     if name.lower().startswith(('кожан','кожев','leather')):return 3
+    from mip.anatomy import profile
+    if profile(name):return 1
     for word in name.lower().split():
         key=tint.NAMES.get(word,word)
         if key in KINDS:return KINDS[key]
@@ -224,8 +226,29 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
             cv2.circle(spot,points[-1],6,1,-1)
             cls=classify(labels,(spot>0)&~protected)
         if not cls:cls=classify(labels,request)
+    evidence={}
     if hints.get('expand'):
-        region,via=outline(g,rgb,labels,protected,boxes,point,cls)
+        selected=None
+        if cls==1:
+            from mip import anatomy
+            import sqlite3
+            part=anatomy.profile(hints.get('name') or hints['material'])
+            if not hints['material'].strip() and np.mean(labels[request]==1) >= .85:
+                part='skin'
+            if part:
+                try:
+                    selected=anatomy.select(g,rgb,protected,frame(point,boxes,g.shape),point,part,job)
+                except (OSError,ValueError,RuntimeError,cv2.error,sqlite3.Error,
+                        rt.capi.onnxruntime_pybind11_state.NoSuchFile,
+                        rt.capi.onnxruntime_pybind11_state.RuntimeException) as error:
+                    print('Part selection unavailable',error,flush=True)
+                if selected is None and part in anatomy.FINE:
+                    raise ValueError('Граница мелкой детали неоднозначна. Укажите точку ближе к центру или выберите «Область».')
+        if selected is not None:
+            region,evidence=selected
+            via='anatomy'
+        else:
+            region,via=outline(g,rgb,labels,protected,boxes,point,cls)
         if cls==3:
             import garment
             try:whole=garment.selection(g,rgb,protected,boxes,point,region,job)
@@ -247,11 +270,18 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
     else:
         region,via=request.copy(),'exact'
     if hints['mode']=='sample':
-        donor,route=outline(g,rgb,labels,protected,boxes,points[1],cls,True)
+        if evidence.get('profile') in ('nail','detail'):
+            other=anatomy.select(g,rgb,protected,frame(points[1],boxes,g.shape),points[1],part,job)
+            if other is None:
+                raise ValueError('Не вижу границу детали в образце. Укажите её центр или выберите оттенок.')
+            donor,route=other[0],'sample'
+            evidence['reference']=other[1]['entity']
+        else:
+            donor,route=outline(g,rgb,labels,protected,boxes,points[1],cls,True)
         if np.count_nonzero(donor&region)>.45*donor.sum():
             raise ValueError('Образец совпал с исправляемым объектом. Выберите другой или включите точную маску.')
         donor&=~region
-        pal=palette(rgb,donor,cls)
+        pal=palette(rgb,donor,0 if evidence.get('profile') in ('nail','detail') else cls)
     elif hints['mode']=='color' or hints.get('requested_color'):
         code=hints.get('requested_color') or hints['color']
         color=np.array(list(bytes.fromhex(code[1:])),np.uint8)
@@ -264,6 +294,9 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
         scope=place(g,True,rect)
         rects=job.get('chapter',{}).get('rects',[])
         owners=[r for r in rects if r[0]<=point[0]<r[2] and r[1]<=point[1]<r[3]]
+        if evidence.get('actor'):
+            actor=anatomy.owner(job,point,rect)
+            scope&=place(g,True,actor['rect'])
         if owners:
             scope&=place(g,True,min(owners,key=s.area))
         for r in rects:
@@ -273,10 +306,10 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
         dist=cv2.distanceTransform((~region).astype('uint8'),cv2.DIST_L2,3)
         nearby=valid&(dist<max(65,.16*min(g.shape)))
         route='figure'
-        if len(owners)>1:
+        if len(owners)>1 and not evidence.get('actor'):
             raise ValueError('Здесь пересекаются фигуры. Укажите образец на нужном персонаже.')
         limb=None
-        if cls==1 and owners:
+        if cls==1 and len(owners)==1 and evidence.get('profile') not in ('nail','detail'):
             import pose
             try:limb=pose.limb_reference(g,point,owners[0],valid)
             except (OSError,ValueError,RuntimeError,cv2.error,
@@ -295,14 +328,26 @@ def contextual(g,rgb,request,boxes,job,hints,protected):
             try:pal=palette(rgb,valid,cls)
             except ValueError:
                 if cls!=1:raise
-                route='skin-default'
-                pal=dict(ab=[12,17],slope=[-6,-4])
+                if evidence.get('actor'):
+                    from direction import swatch
+                    code=swatch(actor['card'].get('skin',''))[1]
+                    if not code:raise ValueError('Не вижу образца кожи. Укажите образец на этом персонаже.')
+                    color=np.array(list(bytes.fromhex(code)),np.uint8)
+                    route='card'
+                    pal=dict(ab=lab(color.reshape(1,1,3))[0,0].tolist(),slope=[-5,-3])
+                else:
+                    route='skin-default'
+                    pal=dict(ab=[12,17],slope=[-6,-4])
+        if evidence.get('profile')=='detail':
+            pal=dict(pal,ab=[min(38,pal['ab'][0]+7),pal['ab'][1]*.78])
     else:
         return None,region,dict(route=via,kind=cls)
     if cls==1 and route!='color' and hints.get('expand'):
         # A click in one bad patch is not permission to normalize a whole body.
         bad=unit(lab(rgb)-np.array(pal['ab'],'f'))>13
-        if bad[point[1],point[0]] and via not in ('sam','consensus'):
+        if bad[point[1],point[0]] and via not in ('sam','consensus','anatomy'):
             focus=component(region&bad,*point,5)
             if focus.sum()>=12:region=focus
-    return blend(rgb,region,pal,cls),region,dict(route=via,donor=route,kind=cls,palette=pal)
+    meta=dict(route=via,donor=route,kind=cls,palette=pal)
+    if evidence:meta['part']=evidence
+    return blend(rgb,region,pal,cls),region,meta
