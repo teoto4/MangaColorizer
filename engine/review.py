@@ -415,6 +415,16 @@ def publish(entries,root,read,stop=lambda:False):
             duration=time.perf_counter()-t+page['duration']
             job.update(output=str(target.resolve()),output_hash=digest(target),review_seconds=duration,
                        seconds=job['seconds']+duration)
+            if (job['config'].get('understanding_graph',False)
+                    and min(a.shape[:2])>=320 and not stop() and 'review_error' not in job):
+                try:
+                    from mip import understanding
+                    print('Строю карту панелей и материалов для',target.name,flush=True)
+                    job['understanding']=understanding.record(read(src),a,job,record/'understanding',root)
+                    job['seconds']+=job['understanding']['seconds']
+                except Exception as exc:
+                    job['understanding_error']=str(exc)
+                    print('Карта материалов недоступна для',target.name,exc,flush=True)
             (record/'run.json').write_text(json.dumps(job,ensure_ascii=False,indent=2),encoding='utf8')
             print('Проверено',target.name,job.get('review',{}).get('changed',0),flush=True)
         except Exception as exc:

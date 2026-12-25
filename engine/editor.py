@@ -52,6 +52,25 @@ def png(arr):
     Image.fromarray(arr).save(buf,format='PNG')
     return buf.getvalue()
 
+
+def graph_mapping(graph,labels):
+    frames={p['id']:p['reading_order'] for p in graph['panels']}
+    owners={p['id']:p['guide_key'] for p in graph['appearances']}
+    name={'skin':'Кожа','hair':'Волосы','cloth':'Одежда','object':'Предмет','accessory':'Аксессуар'}
+    rows=sorted(graph['regions'],key=lambda r:(not r['owner'], -r['pixels']))[:255]
+    codes={}
+    details={}
+    table=np.zeros(max(1,int(labels.max())+1),'uint8')
+    for i,region in enumerate(rows,1):
+        table[region['label']]=i
+        owner=owners.get(region['owner'],'не определён')
+        codes[i]=f"F{frames[region['panel']]:02}-R{i:03} · {name[region['material']]} · владелец: {owner}"
+        if 'owner_revision' in region and region['material'] in ('skin','hair','cloth'):
+            details[i]=dict(id=region['id'],owner=region['owner'],revision=region['owner_revision'],
+                            choices={a['id']:a['guide_key'] for a in graph['appearances']
+                                     if a['panel']==region['panel']})
+    return table[labels],codes,details
+
 def serve(folder,launch=True):
     folder=folder.resolve()
     files=sorted((f for f in folder.rglob('*') if f.is_file() and f.suffix.lower() in ('.png','.jpg','.jpeg')
@@ -97,13 +116,29 @@ def serve(folder,launch=True):
             if cache.get('file')!=file:
                 cache.clear()
                 with Image.open(file) as im:rgb=np.array(im.convert('RGB'))
-                g=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
-                cache.update(file=file,rgb=rgb,boxes=frames(g))
+                import repair
+                context=repair.context(file,folder,rgb)
+                graph=context[1].get('_understanding')
+                boxes=[p['rect'] for p in graph[0]['panels']] if graph else frames(context[0])
+                cache.update(file=file,rgb=rgb,boxes=boxes,context=context)
             rgb=cache['rgb']
             if write:
                 import repair
                 if 'context' not in cache:cache['context']=repair.context(file,folder,rgb)
                 gray,job=cache['context']
+                if op=='graph-owner' and job.get('_understanding'):
+                    from mip.understanding import decisions,owner_decision
+                    length=int(self.headers['Content-Length'])
+                    if not 0<length<4096:return self.send({},code=400)
+                    form=json.loads(self.rfile.read(length))
+                    graph,labels=job['_understanding']
+                    try:
+                        owner_decision(ROOT,job,graph,form['id'],form.get('owner'),form['revision'])
+                    except ValueError as exc:
+                        return self.send({'error':str(exc)},code=409)
+                    job['_understanding']=decisions(ROOT,job,graph),labels
+                    cache.pop('graph-map',None)
+                    return self.send({})
                 if op=='repair':
                     length=int(self.headers['Content-Length'])
                     if length!=gray.size*4:return self.send({},code=400)
@@ -199,6 +234,13 @@ def serve(folder,launch=True):
                 raise ValueError('Нужно новое имя файла')
             if op=='page':return self.send(png(rgb),'image/png')
             if op=='frames':return self.send(cache['boxes'])
+            if op in ('graph-parts','graph-mask'):
+                evidence=cache['context'][1].get('_understanding')
+                if evidence is None:
+                    return self.send({'codes':{},'details':{}}) if op=='graph-parts' else self.send({},code=404)
+                if 'graph-map' not in cache:cache['graph-map']=graph_mapping(*evidence)
+                m,names,details=cache['graph-map']
+                return self.send(dict(codes=names,details=details)) if op=='graph-parts' else self.send(png(m),'image/png')
             if op in ('parts','mask'):
                 if 'map' not in cache:cache['map']=mapping(rgb,cache['boxes'])
                 m,names=cache['map']

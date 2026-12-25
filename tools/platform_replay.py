@@ -49,6 +49,7 @@ def replay(folder, temp):
                 scope["frames"] = {int(k): v for k, v in scope["frames"].items()}
         record = temp / item.name
         record.mkdir()
+        job["config"]["understanding_graph"] = False
         entries.append((record, job, temp / "outputs"))
         targets.append(Path(previous["output"]))
     if review.publish(entries, ROOT, paint.read):

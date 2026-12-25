@@ -41,6 +41,18 @@ def owner(job, point, frame):
     chapter = job.get("chapter", {})
     rects = [r for r in chapter.get("rects", []) if contains(r, point)]
     cast = chapter.get("guide", {}).get("cast", [])
+    if job.get("_understanding"):
+        graph,labels=job["_understanding"]
+        x,y=point
+        if 0<=y<labels.shape[0] and 0<=x<labels.shape[1]:
+            value=int(labels[y,x])
+            region=next((r for r in graph["regions"] if r["label"]==value and r["material"]=="skin"
+                         and r.get("owner_status")=="confirmed"),None)
+            if region is not None:
+                appearance=next((a for a in graph["appearances"] if a["id"]==region["owner"]),None)
+                if appearance is None:return None
+                return next((item for item in cast if item["card"]["key"]==appearance["guide_key"]
+                             and item["face"]==appearance["face"]),None)
     matches = []
     for item in cast:
         x, y, u, v = item["face"]

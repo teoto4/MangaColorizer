@@ -44,6 +44,13 @@ def context(file,folder,rgb):
                     if source.is_file():
                         labels=np.array(Image.open(source))
                         if labels.shape==g.shape:job['_labels']=labels
+                    if job.get('understanding'):
+                        from mip.understanding import decisions,read_graph
+                        try:
+                            graph,labels=read_graph(path.parent,job)
+                            job['_understanding']=decisions(ROOT,job,graph),labels
+                        except (OSError,ValueError,KeyError) as exc:
+                            print('Карта материалов недоступна',exc,flush=True)
                     return g,job
         except (OSError,ValueError,KeyError):continue
     return cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),{}
@@ -72,7 +79,7 @@ def suggest(g,rgb,requested,boxes,job,attempt=0,guide_hint=None):
     if guide_hint and guide_hint.get('contextual'):
         import object_mask as om
         hints['expand']=bool(guide_hint.get('expand'))
-        panels=job.get('boxes',[boxes])[0] or boxes
+        panels=boxes if job.get('_understanding') else job.get('boxes',[boxes])[0] or boxes
         output,mask,details=om.contextual(g,rgb,mask,panels,job,hints,protected)
         frame_id=guide_hint.get('frame',-1)
         if type(frame_id)==int and 0<=frame_id<len(boxes):
