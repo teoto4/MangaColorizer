@@ -38,8 +38,11 @@ details{margin-top:11px}summary{cursor:pointer;color:var(--green);font-weight:60
 dialog::backdrop{background:#00131d90}.notice{font-size:14px;color:var(--green)}#msg{color:#923e1a;overflow-wrap:anywhere}
 progress{width:100%;height:8px;accent-color:var(--green)}.waiting{max-width:680px;margin:8vh auto}
 @media(max-width:780px){.story,.story:has(.large){display:block}main,header>div,.bar>div{padding-inline:15px}.row{gap:7px}.card{padding:14px}.preview{max-width:290px}.nav{position:static}main{padding-bottom:185px}}
+:root{color-scheme:dark}body{--ink:#f0ede6;--muted:#a8b2af;--green:#bfe7ce;--paper:#141618;--line:#343a3d}header{background:#191c1e;border-bottom:1px solid var(--line)}header a{color:var(--green)}header span{color:var(--muted)}
+button,input,select,textarea,dialog{background:#272c2e;border-color:#485154}button:hover,.ghost:hover{background:#35413b}button.primary,.on{background:#bfe7ce;color:#182a1f}button.primary:hover,.on:hover{background:#d6f1dc}.card{background:#1d2123}.bar{background:#191c1ef7}.chip{background:#2b493a;color:#c7ebd8}.warn{background:#483524;color:#ffddab}#msg{color:#f4bca1}
+.picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px}.picker select{width:100%}.choice-bar input.choice-search{width:min(330px,100%)}.files{border:1px solid var(--line);border-radius:10px;padding:8px;max-height:min(47vh,500px);margin:10px 0 15px}.files label{border-color:#3c4748}.files label:has(:checked){background:#2b4237;border-color:#6b9980}.files label:hover{border-color:#91aa9e}.choice-bar{margin-top:11px}.file-help{margin:8px 0 3px}
 </style>
-<header><div><i class="logo"></i><b>MangaColorizer</b><span>1.8</span><div class="spacer"></div><span>● Локально на этом ПК</span><button id="close">Закрыть</button></div></header>
+<header><div><i class="logo"></i><b>MangaColorizer</b><div class="spacer"></div><a href="studio" target="_blank" rel="noopener">Character Studio</a><button id="close">Закрыть</button></div></header>
 <main><div id="view">Загрузка…</div><p id="msg" role="alert"></p></main>
 <div class="bar" hidden><div id="bar"></div></div>
 <datalist id="colors"></datalist>
@@ -76,42 +79,47 @@ function mark(){dirty=true;if($('#saved'))$('#saved').textContent='Есть не
 function step(t,title,hint){el(V,'div',t,'step');el(V,'h1',title);el(V,'p',hint)}
 async function pick(){
  clear();const {groups,preset}=await api('pick'),names=Object.keys(groups)
- step('01 / Подготовка','Какие страницы раскрасить?','Выберите одну папку. Для части главы можно взять ответы из её сохранённой анкеты.')
+ step('Подготовка','Какие страницы раскрасить?','Выберите папку из Input. Сохранённые ответы главы доступны и при раскраске отдельных страниц.')
  if(!names.length){el(V,'p','Добавьте страницы в Input и заново откройте Guide.cmd.');return}
- const card=box(V,'card'),row=box(card,'row'),chooser=opts(el(row,'select'),names.map(n=>[n,(n==='.'?'Input':'Input / '+n)+' · '+groups[n].length]),preset?.group||names[0])
- el(row,'div',null,'spacer');const files=box(card,'files'),settings={}
- const mode=opts(el(card,'select'),[['auto','Определить автоматически'],['chapter','Одна глава · общая анкета'],['single','Разные страницы · отдельные анкеты']],'auto')
- const explain=el(card,'p','')
+ const card=box(V,'card'),picker=box(card,'picker')
+ const chooser=opts(el(el(picker,'label','Папка в Input','field'),'select'),names.map(n=>[n,(n==='.'?'Input':n)+' · '+groups[n].length]),preset?.group||names[0])
+ const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],'auto')
+ const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
+ search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
+ el(row,'div',null,'spacer')
+ const files=box(card,'files'),settings={}
+ const explain=el(card,'p','','file-help')
  const selected=()=>[...files.querySelectorAll('input:checked')].map(i=>i.value)
  const foot=bar(),count=el(foot,'strong');el(foot,'div',null,'spacer')
- const skip=btn(foot,'Раскрасить без новых вопросов',async()=>{
+ const skip=btn(foot,'Раскрасить',async()=>{
   skip.disabled=run.disabled=true
   try{await api('automatic',{group:chooser.value,names:selected(),mode:mode.value,force:settings.force});await poll()}
   catch(e){sync();trouble(e)}
- })
+ },'primary')
  const run=btn(foot,'Найти героев и сцены →',async()=>{
   run.disabled=true
   try{await api('scan',{group:chooser.value,names:selected(),mode:mode.value,force:settings.force});await poll()}
   catch(e){run.disabled=false;trouble(e)}
- },'primary')
+ })
  function sync(){
    const list=selected(),n=list.length
    count.textContent='Отмечено '+n+' из '+groups[chooser.value].length
    run.disabled=skip.disabled=!n
    const parts=list.map(v=>v.replace(/\.[^.]+$/,'').toLowerCase().match(/^(.*?)(\d+)([^\d]*)$/))
    const chain=n>1&&parts.every((p,i)=>p&&p[1]===parts[0][1]&&p[3]===parts[0][3]&&(!i||+p[2]===+parts[i-1][2]+1))
-   const chapter=/^(full[ _-]?manga|chapter|глава|манга)([ _-]*\d+)?$/i.test(chooser.value.split(/[\\/]/).pop())
+   const chapter=/^(full[ _-]?manga(?:[ _-]+original)?|chapter|глава|манга)([ _-]*\d+)?$/i.test(chooser.value.split(/[\\/]/).pop())
    const split=mode.value==='single'||(mode.value==='auto'&&!chain&&!chapter)
    explain.textContent=n<2?'Одна страница. Вопросы о героях и сцене.':split?'Отдельные анкеты. Герои и палитры между листами не переносятся.':'Общая анкета главы. Герои и сцены сопоставляются между страницами.'
  }
  mode.onchange=sync
+ const filter=()=>{for(const label of files.children)label.hidden=!label.querySelector('input').value.toLowerCase().includes(search.value.trim().toLowerCase())}
  function show(){
   files.replaceChildren()
   for(let f of groups[chooser.value]){const a=check(files,f,{x:!preset||preset.group!==chooser.value||preset.names.includes(f)},'x',sync);a.value=f}
-  sync()
+  filter();sync()
  }
- chooser.onchange=show;show()
- for(let c of [true,false])btn(row,c?'Все':'Снять выбор',()=>{files.querySelectorAll('input').forEach(i=>i.checked=c);sync()},'ghost')
+ chooser.onchange=()=>{search.value='';show()};search.oninput=filter;show()
+ for(let c of [true,false])btn(row,c?'Отметить видимые':'Снять отметки',()=>{files.querySelectorAll('input').forEach(i=>{if(!i.parentElement.hidden)i.checked=c});sync()},'ghost')
  check(card,'Начать без сохранённых ответов',settings,'force',()=>{})
  el(card,'small',preset?'Восстановлен последний выбор. При совпадении исходников загрузятся сохранённые ответы.':'Анализ и ответы останутся в папке Logs на этом ПК.')
 }

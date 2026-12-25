@@ -9,10 +9,11 @@ import re
 import threading
 import time
 import json
+import sqlite3
 import webbrowser
 import traceback
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs,urlsplit
 from PIL import Image
 import paint
 import batch
@@ -43,6 +44,7 @@ class Session:
         self.form_source=''
         self.current=0
         self.status=dict(phase='pick')
+        self.studio=None
         self.preset=None
         last=cache/'last.json'
         if last.is_file():
@@ -106,7 +108,8 @@ class Session:
                 if saved and (saved[1].get('saved_selection') or guide_selection.has_answers(saved[1])):
                     data,form,_,_=saved
                     plan=direction.compile_plan(data,form)
-        self.process(plan)
+        if blank:self.process(plan,use_studio=False)
+        else:self.process(plan)
 
     def active(self):
         return self.singles[self.current] if self.singles else self
@@ -166,11 +169,18 @@ class Session:
         write(self.cache/'last.json',self.selection)
         self.answers=form
         return plan
-    def process(self,plan,first=0):
+    def process(self,plan,first=0,*,use_studio=True):
         config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
         if plan and config['mode']!='chapter':raise ValueError('Для подсказок нужен режим chapter в Config/settings.json')
         if type(first)!=int or not 0<=first<len(self.files):raise ValueError('Выберите начальную страницу')
         pages=self.files[first:]
+        if (use_studio and not self.singles and self.selection['mode']=='chapter'
+                and config['mode']=='chapter' and config.get('character_studio',True)
+                and (ROOT/'Logs/platform/knowledge.sqlite3').is_file()):
+            from mip.studio_cards import Studio
+            try:plan=Studio(ROOT,self.src).enrich(self.folder,pages,plan)
+            except (OSError,ValueError,sqlite3.Error) as exc:
+                print('Карточки Studio недоступны. Использую прежние подсказки.',exc,flush=True)
         if self.singles:
             result=0
             completed=0
@@ -206,7 +216,11 @@ class Session:
     def start(self,phase,fn,*args):
         self.status=dict(phase=phase,message='Подготовка…')
         def work():
-            try:fn(*args)
+            try:
+                if phase=='scan':
+                    from mip.runtime import local_gpu_job
+                    with local_gpu_job(ROOT):fn(*args)
+                else:fn(*args)
             except Exception as exc:
                 traceback.print_exc()
                 self.status=dict(phase='error',message=str(exc)[:280])
@@ -214,14 +228,14 @@ class Session:
 
 def suggest_mode(group,names):
     if len(names)<2:return 'chapter'
-    if re.fullmatch(r'(full[ _-]?manga|chapter|глава|манга)([ _-]*\d+)?',Path(group).name,re.I):
+    if re.fullmatch(r'(full[ _-]?manga(?:[ _-]+original)?|chapter|глава|манга)([ _-]*\d+)?',Path(group).name,re.I):
         return 'chapter'
     keys=[re.fullmatch(r'(.*?)(\d+)([^\d]*)',Path(n).stem.casefold()) for n in names]
     if not all(keys) or len({(m[1],m[3]) for m in keys})!=1:return 'single'
     numbers=sorted(int(m[2]) for m in keys)
     return 'chapter' if all(b==a+1 for a,b in zip(numbers,numbers[1:])) else 'single'
 
-def serve(session,launch=True):
+def serve(session,launch=True,start_page=''):
     token='/'+secrets.token_urlsafe(24)+'/'
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -237,7 +251,8 @@ def serve(session,launch=True):
             self.end_headers()
             self.wfile.write(raw)
         def dispatch(self,post):
-            path=urlsplit(self.path).path
+            uri=urlsplit(self.path)
+            path=uri.path
             if self.headers.get('Host')!=host or not path.startswith(token):return self.reply({},404)
             key=path[len(token):]
             if post:
@@ -247,6 +262,11 @@ def serve(session,launch=True):
                 body=json.loads(self.rfile.read(length))
             with session.lock:
                 phase=session.status['phase']
+                if key=='studio' and not post:
+                    return self.reply((ROOT/'engine/studio.html').read_bytes(),kind='text/html; charset=utf-8')
+                if key.startswith('studio/'):
+                    data=body if post else {k:v[0] for k,v in parse_qs(uri.query).items()}
+                    return self.studio_route(key.split('/',1)[1],data,post,phase)
                 if not post:
                     if not key:return self.reply((ROOT/'engine/guide.html').read_bytes(),kind='text/html; charset=utf-8')
                     if key=='status':return self.reply(session.status)
@@ -261,6 +281,8 @@ def serve(session,launch=True):
                         if op in ('face','page') and i.isdecimal():
                             return self.reply(session.active().picture(int(i),op=='face'),kind='image/jpeg')
                 elif key in ('scan','automatic') and phase in ('pick','ready','done','error'):
+                    if session.studio and session.studio.status['phase']=='generating':
+                        raise ValueError('Дождитесь генерации вариантов в Character Studio.')
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
@@ -274,15 +296,51 @@ def serve(session,launch=True):
                     session.current=k
                     return self.reply({})
                 elif phase=='ready' and key in ('save','paint'):
+                    if key=='paint' and session.studio and session.studio.status['phase']=='generating':
+                        raise ValueError('Дождитесь генерации вариантов в Character Studio.')
                     first=body.pop('startAt',0)
                     plan=session.save(body)
                     if key=='paint':session.start('paint',session.process,plan,first)
                     return self.reply({})
                 elif key=='close' and phase not in ('scan','paint'):
+                    if session.studio and session.studio.status['phase']=='generating':
+                        raise ValueError('Дождитесь генерации вариантов в Character Studio.')
                     self.reply({})
                     threading.Thread(target=self.server.shutdown,daemon=True).start()
                     return
             return self.reply(dict(error='Эта команда сейчас недоступна'),409)
+
+        def studio_route(self,key,data,post,phase):
+            if session.studio is None:
+                from mip.studio_service import Controller
+                session.studio=Controller(ROOT,session)
+            ctl=session.studio
+            if not post:
+                if key=='groups':return self.reply(dict(groups=list(session.groups),active=session.selection['group'] if session.files else None))
+                group=data['group']
+                if key=='cards':return self.reply(ctl.collection(group))
+                if key=='ref':
+                    return self.reply(ctl.inspect_ref(group,data['id'],data['ref'],data['part']),kind='image/jpeg')
+                if key=='asset':
+                    return self.reply(ctl.asset(group,data['id'],data['candidate']),kind='image/png')
+            elif ctl.status['phase']!='generating' and phase not in ('scan','paint'):
+                group=data['group']
+                if key=='import':
+                    return self.reply(ctl.import_saved(group,bool(data.get('active')) and phase=='ready'))
+                if key=='update':
+                    _,work=ctl.work(group)
+                    ctl.repo.mutate(work,data['revision'],data)
+                    return self.reply({})
+                if key=='generate':
+                    ctl.status=dict(phase='generating',message='Проверяю референсы…',group=group)
+                    def work():
+                        try:ctl.generate(group,data)
+                        except Exception as exc:
+                            traceback.print_exc()
+                            ctl.status=dict(phase='error',message=str(exc)[:280])
+                    threading.Thread(target=work,daemon=False).start()
+                    return self.reply({})
+            return self.reply(dict(error='Команда недоступна во время обработки.'),409)
         def handle_request(self,post):
             try:self.dispatch(post)
             except (BrokenPipeError,ConnectionError):pass
@@ -292,11 +350,12 @@ def serve(session,launch=True):
 
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
         host='127.0.0.1:'+str(server.server_port)
-        url='http://'+host+token
+        url='http://'+host+token+start_page
         print(url,flush=True)
         if launch:webbrowser.open(url)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
 
 if __name__=='__main__':
-    serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv)
+    serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv,
+          'studio' if '--studio' in sys.argv else '')

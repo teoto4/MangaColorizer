@@ -127,7 +127,8 @@ def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=Fal
         pages=batch.inputs(folder,recursive)
         if not recursive and pages and pages[0].parent==folder and any(i.is_dir() for i in folder.iterdir()):
             print('Обрабатываю файлы из корня Input. Для выбора подпапки откройте Guide.cmd.')
-    with batch.Stop(log) as stop:
+    from mip.runtime import local_gpu_job
+    with local_gpu_job(ROOT),batch.Stop(log) as stop:
         return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress,independent)
 
 def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=False):

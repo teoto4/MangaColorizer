@@ -31,6 +31,32 @@ def local(base: Path, path: Path) -> Path:
     return target
 
 
+@contextmanager
+def local_gpu_job(root):
+    """Keep long inference jobs on this installation from overlapping."""
+    flag=root/'Logs'/'local-gpu.lock'
+    flag.parent.mkdir(parents=True,exist_ok=True)
+    with flag.open('a+b') as handle:
+        handle.seek(0)
+        try:
+            import msvcrt
+            def lock():msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+            def unlock():msvcrt.locking(handle.fileno(),msvcrt.LK_UNLCK,1)
+        except ImportError:
+            import fcntl
+            def lock():fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            def unlock():fcntl.flock(handle,fcntl.LOCK_UN)
+        try:
+            lock()
+        except OSError as exc:
+            raise ValueError('Уже выполняется другая локальная задача на видеокарте.') from exc
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            unlock()
+
+
 @dataclass(frozen=True)
 class Weight:
     path: Path

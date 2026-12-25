@@ -5,6 +5,7 @@
   "material_checks": 3,
   "chapter_review": true,
   "understanding_graph": true,
+  "character_studio": true,
   "surface_check": true,
   "fix_memory": true,
   "skin_islands": true,

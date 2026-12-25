@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character Studio · MangaColorizer</title>
+<style>
+:root{color-scheme:dark;--page:#141618;--panel:#1d2123;--edge:#343a3d;--ink:#f0ede6;--muted:#a8b2af;--accent:#bfe7ce;--warn:#e8bc83}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 "Segoe UI",sans-serif}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.shell,header>div{max-width:1450px;margin:auto;padding:16px 27px}header{border-bottom:1px solid var(--edge);background:#191c1e}header>div{display:flex;align-items:center;gap:12px}.brand{font-weight:750;color:var(--ink)}.mark{width:17px;height:20px;border:2px solid var(--accent);display:inline-block;transform:skew(-10deg);border-radius:3px}.spacer{flex:1}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(30px,5vw,47px);letter-spacing:-.055em;font-weight:650}h2{font-size:24px;letter-spacing:-.025em}h3{font-size:16px}.sub,small{color:var(--muted)}small{display:block}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.top{margin:16px 0 24px}.top .row{margin-top:13px}.workspace{display:grid;grid-template-columns:235px minmax(0,1fr);gap:20px;align-items:start}.rail{position:sticky;top:15px}.panel{background:var(--panel);border:1px solid var(--edge);border-radius:13px;padding:17px;margin-bottom:12px}.rail .panel{padding:10px}.rail button{display:block;width:100%;text-align:left;margin-bottom:6px;overflow-wrap:anywhere}
+.tabs{margin:12px 0}.selected{background:#32473b;border-color:#629476}.primary{background:var(--accent);border-color:var(--accent);color:#182a1f}.primary:hover{background:#d6f1dc}button,input,textarea,select{font:inherit;color:inherit;background:#262b2e;border:1px solid #495154;border-radius:8px;padding:8px 11px;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#9bb3a6}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(166px,1fr));gap:12px}.field{display:grid;gap:5px;margin:6px 0;min-width:0}.field>input,.field>textarea,.field>select{width:100%;min-width:0}.filter{width:min(270px,100%)}.cols{display:grid;grid-template-columns:minmax(210px,1fr) minmax(250px,1.35fr);gap:17px;align-items:start}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:12px}
+figure{margin:0;background:#191c1e;border:1px solid var(--edge);border-radius:10px;overflow:hidden}figure img{display:block;width:100%;height:166px;object-fit:contain;background:#d7d4ca;cursor:zoom-in}.candidate img{height:248px}.hero img{height:min(58vh,540px)}figcaption{padding:9px;overflow-wrap:anywhere}figcaption .row{margin-top:6px}.literal{color:var(--accent)}.warn,#feedback{color:var(--warn)}#feedback{margin:10px 0;min-height:22px}details{margin-top:10px;border-top:1px solid var(--edge);padding-top:8px}summary{cursor:pointer;color:var(--accent)}.empty{padding:28px 20px;max-width:640px}dialog{max-width:95vw;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:15px;color:inherit}dialog::backdrop{background:#131516bb}dialog img{max-width:85vw;max-height:72vh;display:block;margin:auto;background:#ddd}[hidden]{display:none!important}
+@media(max-width:900px){.workspace{grid-template-columns:175px minmax(0,1fr);gap:12px}.shell{padding:12px 14px}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:660px){header>div{padding-inline:13px}.workspace{display:block}.rail{position:static}.rail .panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:5px}.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<header><div><i class="mark" aria-hidden="true"></i><a class="brand" href="./">MangaColorizer</a><span class="spacer"></span><a href="./">К раскраске</a></div></header>
+<main class="shell">
+<div class="top"><h1>Character Studio</h1>
+<div class="row"><label for="work">Оригиналы</label><select id="work"></select>
+<button id="import">Импорт из сохранённой анкеты</button><button id="active" hidden>Импорт открытой анкеты</button></div>
+<p id="feedback" role="status" aria-live="polite"></p></div>
+<div class="workspace"><aside id="rail" class="rail" aria-label="Персонажи"></aside><div id="view"></div></div>
+</main>
+<dialog id="picture"><form method="dialog"><button>Закрыть</button></form><img alt=""></dialog>
+<script>
+const $=q=>document.querySelector(q),view=$('#view'),rail=$('#rail'),feedback=$('#feedback')
+const categories={canonical:'Канон',confirmed:'Подтверждённые цвета',assumed:'Гипотеза',alternative:'Альтернативная палитра',lighting:'Поправки освещения'}
+const fields={hair:'Волосы',eyes:'Глаза',skin:'Кожа',clothes:'Одежда',accessories:'Аксессуары'}
+const views={front:'Спереди',side:'Сбоку',back:'Сзади',angle:'Три четверти',face:'Крупный портрет'}
+const poses={stand:'Стоя',step:'Шаг',reach:'Дотянуться',seat:'Сидя'}
+const expressions={neutral:'Нейтральное',smile:'Улыбка',concern:'Тревога',angry:'Злость',surprise:'Удивление'}
+const roles={unknown:'Не определено',woman:'Женщина',man:'Мужчина'}
+let group,activeGroup,record,selected,tab='refs',checked=new Set(),pending=false,timer,refFilter=''
+function el(parent,tag,text,kind){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(kind)n.className=kind;parent.append(n);return n}
+const box=(p,c)=>el(p,'div',null,c)
+function btn(p,text,fn,kind){const b=el(p,'button',text,kind);b.onclick=fn;return b}
+function field(p,label,value='',tag='input'){const a=el(el(p,'label',label,'field'),tag);a.value=value;return a}
+function choices(p,label,values,selected){const a=field(p,label,'','select');for(const [v,t] of Object.entries(values))a.add(new Option(t,v));a.value=selected??Object.keys(values)[0];return a}
+const link=(op,params={})=>'studio/'+op+'?'+new URLSearchParams({group,...params})
+async function api(op,data){
+ const req=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Guide':'1'},body:JSON.stringify({group,...data})}
+ const r=await fetch(link(op),req),body=await r.json();if(!r.ok)throw Error(body.error||'Запрос не выполнен.');return body
+}
+async function task(fn){if(pending)return;pending=true;feedback.textContent=''
+ try{await fn()}catch(err){feedback.textContent=err.message}finally{pending=false}
+}
+async function load(){
+ clearTimeout(timer);const current=group;const next=await api('cards');if(current!==group)return
+ record=next
+ if(!record.cards.some(c=>c.id===selected)){selected=record.cards[0]?.id;checked.clear()}
+ if(record.status.message)feedback.textContent=record.status.message
+ render()
+ if(record.status.phase==='generating')timer=setTimeout(()=>load().catch(err=>feedback.textContent=err.message),1300)
+}
+async function update(card,action,args={}){
+ await task(async()=>{await api('update',{id:card.id,revision:record.revision,action,...args});await load();feedback.textContent='Изменения сохранены.'})
+}
+function zoom(url,label){const dialog=$('#picture');dialog.querySelector('img').src=url;dialog.querySelector('img').alt=label;dialog.showModal()}
+function picture(parent,url,label,kind){
+ const fig=el(parent,'figure',null,kind),img=el(fig,'img')
+ img.src=url;img.loading='lazy';img.alt=label;img.onclick=()=>zoom(url,label)
+ const body=el(fig,'figcaption')
+ el(body,'strong',label);btn(box(body,'row'),'Увеличить',()=>zoom(url,label))
+ return body
+}
+function render(){
+ rail.replaceChildren();view.replaceChildren()
+ const controls=box(rail,'panel')
+ for(const card of record.cards){
+  const b=btn(controls,card.name,()=>{selected=card.id;checked.clear();refFilter='';render()},card.id===selected?'selected':'')
+  el(b,'small',Object.keys(card.refs).length+' оригинальных фрагментов')
+ }
+ if(!selected){
+   const empty=box(view,'panel empty');el(empty,'h2','Нет карточек');el(empty,'p','Импортируйте сохранённую анкету этой папки. Если анкеты нет, найдите героев в Guide и сохраните её.','sub');return
+ }
+ const card=record.cards.find(c=>c.id===selected),head=box(view,'panel')
+ el(head,'h2',card.name);el(head,'small','ID '+card.id+' · Версия '+record.revision+' · '+(card.approved?'Доступна автоматическому Start':'Ожидает подтверждения'))
+ const tabs=box(head,'row tabs')
+ for(const [key,text] of [['refs','Референсы'],['generate','Ракурсы'],['outfits','Одежда'],['palette','Палитра и история']])
+  btn(tabs,text,()=>{tab=key;render()},key===tab?'selected':'')
+ if(tab==='refs')refs(card)
+ if(tab==='generate')generate(card)
+ if(tab==='outfits')outfits(card)
+ if(tab==='palette')palettes(card)
+}
+function refs(card){
+ const top=box(view,'panel'),row=box(top,'row')
+ el(row,'strong','Оригинальные изображения')
+ const filter=el(row,'input');filter.type='search';filter.placeholder='Страница или глава';filter.className='filter';filter.value=refFilter
+ el(row,'small','Отметьте фрагменты для разделения героя или привязки костюма.')
+ const gallery=box(top,'gallery')
+ function list(){
+   gallery.replaceChildren()
+   for(const ref of Object.values(card.refs).filter(x=>(x.page+' '+x.chapter).toLowerCase().includes(refFilter.toLowerCase()))){
+     const caption=picture(gallery,link('ref',{id:card.id,ref:ref.id,part:'portrait'}),ref.page)
+     el(caption,'small',ref.chapter+(ref.panel>=0?' · кадр '+(ref.panel+1):''))
+     const label=el(caption,'label'),mark=el(label,'input');mark.type='checkbox';mark.checked=checked.has(ref.id)
+     el(label,'span','Отметить');mark.onchange=()=>{if(mark.checked)checked.add(ref.id);else checked.delete(ref.id)}
+     btn(caption,'Фигура',()=>zoom(link('ref',{id:card.id,ref:ref.id,part:'body'}),'Фигура · '+ref.page))
+     const m=el(caption,'details');el(m,'summary','Ракурс и выражение')
+     const angle=choices(m,'Ракурс',{'':'Не определён',front:views.front,side:views.side,back:views.back,angle:views.angle,detail:'Деталь'},ref.view)
+     const expression=choices(m,'Выражение',{'':'Не определено',...expressions},ref.expression)
+     const fav=choices(m,'Приоритет',{'none':'Обычный','face':'Лицо','body':'Фигура','both':'Лицо и фигура'},
+        ref.preferred.length===2?'both':ref.preferred.includes('portrait')?'face':ref.preferred.includes('body')?'body':'none')
+     btn(m,'Сохранить',()=>update(card,'reference',{ref:ref.id,view:angle.value,expression:expression.value,preferred:{none:[],face:['portrait'],body:['body'],both:['portrait','body']}[fav.value]}))
+   }
+ }
+ filter.oninput=()=>{refFilter=filter.value;list()};list()
+ const ops=box(view,'panel cols'),merge=box(ops),split=box(ops)
+ el(merge,'h3','Объединить карточки')
+ const other=choices(merge,'Перенести референсы в эту карточку',{'':'Выберите персонажа',...Object.fromEntries(record.cards.filter(x=>x.id!==card.id).map(x=>[x.id,x.name]))})
+ btn(merge,'Объединить',()=>{if(other.value)update(card,'merge',{source:other.value})})
+ el(split,'h3','Разделить персонажа')
+ const name=field(split,'Имя новой карточки')
+ btn(split,'Перенести отмеченные фрагменты',()=>update(card,'split',{name:name.value,refs:[...checked]}))
+}
+function generate(card){
+ const setup=box(view,'panel cols'),input=box(setup),preview=box(setup)
+ el(input,'h3','Создать варианты')
+ const grid=box(input,'grid')
+ const angle=choices(grid,'Ракурс',views),stance=choices(grid,'Поза',poses)
+ const expression=choices(grid,'Выражение',expressions)
+ const outfit=choices(grid,'Костюм',{'':'Основная одежда',...Object.fromEntries(Object.values(card.outfits).map(x=>[x.id,x.name]))})
+ const count=choices(grid,'Варианты',{'1':'1','2':'2','3':'3'},'2')
+ const seed=field(grid,'Seed','42');seed.type='number';seed.min='0'
+ const more=el(input,'details');el(more,'summary','Выбор оригинальных референсов')
+ const refs={'':'Подобрать автоматически',...Object.fromEntries(Object.values(card.refs).map((r,i)=>[r.id,r.page+' · '+(i+1)]))}
+ const face=choices(more,'Лицо',refs),body=choices(more,'Фигура',refs)
+ const create=series=>task(async()=>{
+  await api('generate',{id:card.id,revision:record.revision,view:angle.value,pose:stance.value,
+       expression:expression.value,outfit:outfit.value,count:+count.value,seed:+seed.value,face:face.value,body:body.value,series})
+  await load()
+ })
+ const buttons=box(input,'row')
+ const run=btn(buttons,'Создать варианты',()=>create(false),'primary')
+ const series=btn(buttons,'Собрать 4 ракурса',()=>create(true))
+ if(record.status.phase==='generating')run.disabled=series.disabled=true
+ el(preview,'h3','Основной образ')
+ if(card.main)picture(preview,link('asset',{id:card.id,candidate:card.main}),'Подтверждённая версия','hero')
+ else el(preview,'p','После сравнения с оригиналом подтвердите вариант и выберите его основным.','sub')
+ const panel=box(view,'panel');el(panel,'h3','Сгенерированные варианты')
+ if(!card.candidates.length){el(panel,'small','Пока нет вариантов.');return}
+ const gallery=box(panel,'gallery')
+ for(const item of card.candidates){
+  const decision=card.variant_decisions?.[item.id]
+  const label=[views[item.view],poses[item.pose],expressions[item.expression]].filter(Boolean).join(' · ')
+  const part=picture(gallery,link('asset',{id:card.id,candidate:item.id}),label,'candidate')
+  el(part,'small',decision==='confirmed'?'Подтверждён':decision==='rejected'?'Отклонён':'Гипотеза · seed '+item.recipe.seed,
+     decision==='confirmed'?'literal':'warn')
+  if(item.recommended&&decision!=='confirmed')el(part,'small','Предпочтительный по проверке лица')
+  const info=el(part,'details');el(info,'summary','Источники и проверка')
+  el(info,'small',item.generated_parts)
+  if(item.parent)el(info,'small','Уточнение предыдущего варианта')
+  for(const id of new Set(item.inputs||[])){const r=card.refs[id];if(r)el(info,'small','Оригинал · '+r.page)}
+  if(item.metrics?.face_distance!=null)el(info,'small','Расстояние признаков лица: '+item.metrics.face_distance.toFixed(3))
+  for(const message of item.metrics?.observations||[])el(info,'small',message)
+  const bar=box(part,'row')
+  if(decision==='confirmed')btn(bar,'Сделать основным',()=>update(card,'primary',{candidate:item.id}))
+  else btn(bar,'Подтвердить',()=>update(card,'approve',{candidate:item.id}))
+  if(decision!=='rejected')btn(bar,'Отклонить',()=>update(card,'reject',{candidate:item.id}))
+  const revise=el(part,'details');el(revise,'summary','Уточнить вариант')
+  const correction=field(revise,'Что изменить')
+  const retry=btn(revise,'Создать уточнение',()=>task(async()=>{
+   if(!correction.value.trim())throw Error('Опишите, что нужно изменить.')
+   await api('generate',{id:card.id,revision:record.revision,parent:item.id,correction:correction.value,
+        view:item.view,pose:item.pose,expression:item.expression,outfit:item.outfit,seed:item.recipe.seed,count:1,
+        face:card.refs[item.inputs?.[0]]?item.inputs[0]:'',
+        body:card.refs[item.inputs?.[1]]?item.inputs[1]:''})
+   await load()
+  }))
+  if(record.status.phase==='generating')retry.disabled=true
+ }
+}
+function colorFields(parent,values){
+ const inputs={},row=box(parent,'grid')
+ for(const [k,text] of Object.entries(fields))inputs[k]=field(row,text,values?.[k])
+ const read=()=>Object.fromEntries(Object.entries(inputs).map(([k,a])=>[k,a.value]))
+ read.fill=values=>{for(const [k,a] of Object.entries(inputs))a.value=values[k]||''}
+ return read
+}
+function outfits(card){
+ const area=box(view,'panel');el(area,'h3','Костюмы')
+ const selector=choices(area,'Профиль',{'':'Новый костюм',...Object.fromEntries(Object.values(card.outfits).map(o=>[o.id,o.name]))})
+ const edit=box(area)
+ function form(){
+  edit.replaceChildren()
+  const outfit=card.outfits[selector.value]
+  const name=field(edit,'Название',outfit?.name),text=field(edit,'Описание одежды',outfit?.description,'textarea')
+  const chapters=field(edit,'Главы через запятую',(outfit?.chapters||[]).join(', '))
+  const palette=colorFields(edit,outfit?.colors)
+  el(edit,'small','Сохраняются текущие привязки и отмеченные референсы на вкладке «Референсы».')
+  const check=el(edit,'label','Подтвердить одежду и её цвета для Start '),approve=el(check,'input')
+  approve.type='checkbox';approve.checked=!!outfit?.approved
+  btn(edit,'Сохранить костюм',()=>update(card,'outfit',{outfit:outfit?.id,name:name.value,description:text.value,
+    chapters:chapters.value.split(',').map(x=>x.trim()).filter(Boolean),refs:[...new Set([...(outfit?.refs||[]),...checked])],
+    colors:palette(),approve:approve.checked}),'primary')
+ }
+ selector.onchange=form;form()
+}
+function palettes(card){
+ const edit=box(view,'panel');el(edit,'h3','Карточка и палитры')
+ const row=box(edit,'grid'),name=field(row,'Имя',card.name),role=choices(row,'Персонаж',roles,card.person)
+ const features=field(edit,'Особенности внешности',card.features,'textarea')
+ const values={}
+ for(const [k,text] of Object.entries(categories)){
+  const fold=el(edit,'details');fold.open=k==='confirmed'
+  el(fold,'summary',text)
+  if(k==='assumed'&&card.palette_origin)el(fold,'small','Импортировано из анкеты Guide. Передавать в Start можно после подтверждения.')
+  values[k]=colorFields(fold,card.palettes[k])
+ }
+ if(Object.keys(card.palettes.assumed).length)btn(edit,'Взять предложенные цвета для подтверждения',()=>{
+  const confirmed=values.confirmed(),assumed=values.assumed()
+  for(const [k,v] of Object.entries(assumed))if(v&&!confirmed[k])confirmed[k]=v
+  values.confirmed.fill(confirmed)
+  feedback.textContent='Предложенные цвета перенесены в поля подтверждения. Проверьте и сохраните карточку.'
+ })
+ const label=el(edit,'label','Подтвердить карточку для Start '),approve=el(label,'input')
+ approve.type='checkbox';approve.checked=card.approved
+ btn(edit,'Сохранить карточку',()=>update(card,'edit',{name:name.value,person:role.value,features:features.value,
+  palettes:Object.fromEntries(Object.entries(values).map(([k,get])=>[k,get()])),approve:approve.checked}),'primary')
+ const alternatives=el(edit,'details');el(alternatives,'summary','Именованные варианты палитры')
+ for(const [title,colors] of Object.entries(card.alternative_profiles||{}))
+  el(alternatives,'p',title+' · '+Object.entries(colors).map(([k,v])=>fields[k]+': '+v).join(', '))
+ const altName=field(alternatives,'Название новой палитры'),altColors=colorFields(alternatives,{})
+ btn(alternatives,'Сохранить вариант палитры',()=>update(card,'palette-alternative',{name:altName.value,colors:altColors()}))
+ const changes=box(view,'panel');el(changes,'h3','Изменения по сюжету')
+ for(const item of card.changes)el(changes,'p',[item.chapter,item.note].filter(Boolean).join(' · '))
+ const chapter=field(changes,'Глава или сцена'),note=field(changes,'Что изменилось')
+ btn(changes,'Добавить запись',()=>update(card,'change',{chapter:chapter.value,note:note.value}))
+ const history=box(view,'panel');el(history,'h3','Версии коллекции')
+ const ver=choices(history,'Версия',Object.fromEntries(record.history.map(v=>[v.revision,'Версия '+v.revision+' · '+v.when])),String(record.revision))
+ btn(history,'Восстановить выбранную версию',()=>update(card,'restore',{version:+ver.value}))
+}
+async function start(){
+ const all=await api('groups')
+ activeGroup=all.active
+ for(const name of all.groups)$('#work').add(new Option(name==='.'?'Input':name,name))
+ if(!all.groups.length){feedback.textContent='В Input нет изображений.';return}
+ group=activeGroup||all.groups.find(x=>x.toLowerCase()==='full manga original')||all.groups[0]
+ $('#work').value=group
+ $('#active').hidden=group!==activeGroup
+ $('#work').onchange=()=>{group=$('#work').value;selected=null;checked.clear();refFilter='';$('#active').hidden=group!==activeGroup;load().catch(e=>feedback.textContent=e.message)}
+ for(const [id,active] of [['#import',false],['#active',true]])$(id).onclick=()=>task(async()=>{
+  const result=await api('import',{active});await load()
+  feedback.textContent='Страниц в анкете: '+result.pages+'. Новых фрагментов: '+result.imported+'. Конфликтов: '+result.conflicts+'.'
+ })
+ await load()
+}
+start().catch(e=>feedback.textContent=e.message)
+</script>
+</html>

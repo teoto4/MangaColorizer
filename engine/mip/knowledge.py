@@ -78,3 +78,21 @@ class Knowledge:
         if row is None or (confirmed_only and row[1] == "rejected"):
             return None
         return Revision(row[0], row[1], json.loads(row[2]), json.loads(row[3]))
+
+    def history(self,work,kind,entity):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows=db.execute("""SELECT revision,status,provenance,created_utc FROM revisions
+                               WHERE work=? AND kind=? AND entity=? ORDER BY revision DESC""",
+                            (work,kind,entity)).fetchall()
+        return [dict(revision=n,status=status,provenance=json.loads(source),when=when)
+                for n,status,source,when in rows]
+
+    def latest(self,work,kind):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows=db.execute("""SELECT r.revision,r.status,r.payload,r.provenance FROM revisions r
+                              JOIN (SELECT entity,MAX(revision) AS n FROM revisions
+                                    WHERE work=? AND kind=? GROUP BY entity) latest
+                              ON r.entity=latest.entity AND r.revision=latest.n
+                              WHERE r.work=? AND r.kind=? ORDER BY r.created_utc DESC,r.entity""",
+                            (work,kind,work,kind)).fetchall()
+        return [Revision(n,status,json.loads(value),json.loads(source)) for n,status,value,source in rows]

@@ -196,7 +196,7 @@ def subset(tmp):
         plan,=process.call_args.args
         assert list(plan)==['p2.png'] and plan['p2.png']['cast'][0]['card']['key']=='C7'
         s.automatic(blank=True)
-        process.assert_called_with(None)
+        process.assert_called_with(None,use_studio=False)
     s.save({**s.answers,'scenes':[{}]})
     s.prepare()
     assert s.answers['scenes']==[{}]
