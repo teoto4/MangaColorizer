@@ -8,6 +8,7 @@ import guide_selection
 
 from .studio_cards import KIND, Studio, clean, work_key
 from .runtime import digest
+from . import studio_library as library
 
 
 class Controller:
@@ -31,9 +32,11 @@ class Controller:
             candidates=[r for r in rows if r.get('label') not in ('text','refs')
                         or r['id'] in card.get('variant_decisions',{})]
             # A distance is not an identity verdict. Keep v1 for comparison, never recommend it.
-            cards.append(dict(card,candidates=[dict(v,recommended=False) for v in candidates]))
+            adapters = [{k: entry[k] for k in ('id','name','kind','strength','source')}
+                        for entry in library.catalog(self.repo,work,card).values()]
+            cards.append(dict(card,adapters=adapters,candidates=[dict(v,recommended=False) for v in candidates]))
         cards.sort(key=lambda card:(not card['approved'],-len(card['refs']),card['name'].casefold()))
-        return dict(studio_version=2,revision=revision,cards=cards,history=self.repo.db.history(work,KIND,'roster'),status=self.status)
+        return dict(studio_version=3,revision=revision,cards=cards,history=self.repo.db.history(work,KIND,'roster'),status=self.status)
 
     def import_saved(self,group,active=False):
         folder,_=self.work(group)
@@ -192,8 +195,20 @@ class Controller:
         if not refs or layer not in layers.LAYERS or engine not in layers.ENGINES:
             raise ValueError('Проверьте режим и оригиналы.')
         outfit=card['outfits'][request['outfit']] if request.get('outfit') else None
-        if layer in ('base','wardrobe') and (request.get('adult') is not True or card['person']=='unknown'):
-            raise ValueError('Для анатомической основы нужен взрослый персонаж и подтверждение возраста.')
+        camera = request.get('camera','level')
+        adapters = library.resolve(self.repo,work,card,request)
+        if camera not in layers.CAMERAS or (camera!='level' and layer!='base'):
+            raise ValueError('Этот режим камеры доступен для анатомической основы.')
+        if (adapters or camera!='level') and (engine=='ink' or layer=='portrait'):
+            raise ValueError('Для адаптеров и камеры выберите Anima.')
+        if camera in layers.DETAILS or camera=='pose':
+            view='back' if camera=='rear' else 'front'
+            stance='seat' if camera=='pose' else 'stand'
+        if camera!='level' and (request.get('series') or request.get('pin')):
+            raise ValueError('Для новой камеры выберите одиночный ракурс без фиксации головы.')
+        crops = []
+        if layer=='base' and engine in ('snap2','snap3') and not request.get('body'):
+            crops = library.original_crops(self.repo,adapters)
         if layer=='portrait':
             view,stance,expression,count,engine='face','stand','neutral',1,'ink'
         elif view=='face':
@@ -214,6 +229,8 @@ class Controller:
             basis=next((v for v in rows if v['id']==base_id and v.get('layer')=='base'),None)
             if not basis or card.get('variant_decisions',{}).get(base_id)!='confirmed':
                 raise ValueError('Сначала подтвердите базу этого персонажа.')
+            if basis.get('camera','level')!='level':
+                raise ValueError('Для примерки и поворота нужна основа с обычной камерой.')
             for ref_id in basis['inputs']:
                 self.repo.source_file(refs[ref_id])
             if layer=='wardrobe':
@@ -263,13 +280,18 @@ class Controller:
                 folder=self.repo.root/'Logs'/'character-studio'/key
                 recipe,text,warnings=layers.draw(self.repo.root,folder,card,layer,engine,view,stance,
                       expression,outfit,seed+i,face_image,body_image,basis=origin,
-                      correction=correction,color=request.get('color',True),head=head)
-                used=list(dict.fromkeys([face['id'],body['id']]+(basis['inputs'] if basis else [])))
+                      correction=correction,color=request.get('color',True),head=head,
+                      adapters=adapters,camera=camera,crops=crops)
+                own_inputs=[face['id']] if crops else [face['id'],body['id']]
+                used=list(dict.fromkeys(own_inputs+(basis['inputs'] if basis else [])))
                 pages={refs[k]['page_sha'] for k in used}
-                holdout=max((r for r in refs.values() if r['page_sha'] not in pages),
+                training_pages = {h for a in adapters for h in a['pages']}
+                if basis:
+                    training_pages.update(basis.get('training_pages',[]))
+                holdout=max((r for r in refs.values() if r['page_sha'] not in pages | training_pages),
                             key=lambda r:rank(r,'portrait'),default=None)
                 metrics=dict(observations=[])
-                if layer!='portrait':
+                if layer!='portrait' and camera not in layers.DETAILS:
                     try:
                         others=[self.repo.image(max(c['refs'].values(),key=lambda r:rank(r,'portrait')),'portrait')
                                 for c in state['cards'].values() if c['id']!=card['id'] and c['refs']][:3]
@@ -289,7 +311,7 @@ class Controller:
                 else:
                     holdout=None
                 if layer=='base':
-                    if basis and basis['view']=='front' and stance==basis['pose']=='stand' and view in ('angle','side'):
+                    if camera=='level' and basis and basis['view']=='front' and stance==basis['pose']=='stand' and view in ('angle','side'):
                         with Image.open(folder/'candidate.png') as result:
                             turn=layers.turn_check(origin,result,view)
                         metrics['turn']=turn
@@ -301,16 +323,17 @@ class Controller:
                 metrics['observations']+=warnings
                 outfit_id=outfit['id'] if outfit else None
                 row=dict(id=key,character=card['id'],view=view,pose=stance,expression=expression,
-                         layer=layer,engine=engine,basis=base_id,outfit=outfit_id,inputs=used,body_crop=rect,
+                         layer=layer,engine=engine,camera=camera,basis=base_id,outfit=outfit_id,inputs=used,
+                         body_crop=None if crops else rect, training_pages=sorted(training_pages),
                          original_hashes=sorted(pages),pin=pin,revision=revision,recipe=recipe,prompt=text,
                          holdout=holdout['id'] if holdout else None,metrics=metrics,
-                         slot='/'.join([layer,view,stance,expression,outfit_id or 'default']),
+                         slot='/'.join([layer,view,stance,expression,outfit_id or 'default']+([camera] if camera!='level' else [])),
                          generated_parts=('Линии оригинала. Цвет предложен моделью.' if layer=='portrait' else
                          'Голова взята из оригинала. Поза, тело и цвет реконструированы.' if pin else
                          'Реконструкция. Лицо, пропорции, невидимые детали и цвета требуют сверки.'),
                          seconds=round(time.perf_counter()-begin,1))
                 (folder/'candidate.json').write_text(json.dumps(row,ensure_ascii=False,indent=2),encoding='utf8')
-                self.repo.db.append(work,'character.candidate',key,row,dict(source='character-studio',implementation='studio-layers-v2'))
+                self.repo.db.append(work,'character.candidate',key,row,dict(source='character-studio',implementation='studio-layers-v3'))
         self.status=dict(phase='done',message=f'Сохранено вариантов: {len(angles)}.')
 
     def asset(self,group,card_id,key):

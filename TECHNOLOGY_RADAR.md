@@ -1,5 +1,11 @@
 # Manga Intelligence Platform
 
+## Character Studio 3 · проверенные варианты
+
+- [Anima](https://huggingface.co/circlestone-labs/Anima) в существующем изолированном окружении приняла локальные LoRA и стороннюю LoHa. Для обучения исследована [реализация sd-scripts](https://github.com/kohya-ss/sd-scripts/blob/main/anima_train_network.py). В проекте собственный небольшой цикл для уже установленного ядра ComfyUI. Дополнительная установка тренера не нужна.
+- [Neromashin Style LoHa](https://huggingface.co/jk348/neromashin-style-loha) опубликована jk348 как модель стиля для Anima с триггером `@jk348`. В описании указаны веса 0,7–1,0 и исследовательское назначение. Ревизия `aabd36a579aea8ced49c8d4597d35642d0f27489`, SHA-256 `97d53dda495f3368677bc3d5875384693bddbb32ccdbcecea4de9464601e2a2d`. Проверены контрольный рисунок и перенос на конкретного персонажа. При сильном воздействии смещает геометрию даже с тремя исходными опорами. Оставлена явная настройка для сравнений. В Git хранится только описание загрузки. Условия дальнейшего использования и распространения отдельно не подтверждены.
+- Веса стиля для другого семейства моделей не проверялись на Anima. Подобранный набор внешности и стиля главы требует новой проверки для другого произведения.
+
 ### Character Studio
 
 **Проверены на этой машине.** [Anima](https://huggingface.co/circlestone-labs/Anima) в изолированном ядре ComfyUI, [SnapRef v2a](https://huggingface.co/0ppxnhximxr/snapref-v2a), [v3](https://huggingface.co/0ppxnhximxr/snapref-v3) через [SnapRef](https://github.com/ArcAnima/SnapRef) и [Anima Reference Adapter v2](https://huggingface.co/ElectronGirl/anima-ref-adapter). Условия [CircleStone Labs](https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md) ограничивают использование модели некоммерческим и непроизводственным режимом. SnapRef v3 выбран для испытания нескольких источников с отдельными весами. Выигрыш по всем персонажам не доказан. Основное видимое улучшение анфаса даёт сохранение исходной головы. Сравнение и ограничения приведены в EXPERIMENTS.md.

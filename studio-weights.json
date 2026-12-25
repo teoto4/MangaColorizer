@@ -34,5 +34,11 @@
     "path": "loras/snapref_v3.safetensors",
     "sha256": "bb386052eb97e8339c26711c05d297fbd5e7e555dedf29ab2f01542b62bbc655",
     "bytes": 763737160
+  },
+  {
+    "path": "loras/neromashin_v1.safetensors",
+    "url": "https://huggingface.co/jk348/neromashin-style-loha/resolve/aabd36a579aea8ced49c8d4597d35642d0f27489/neromashin_v1.safetensors",
+    "sha256": "97d53dda495f3368677bc3d5875384693bddbb32ccdbcecea4de9464601e2a2d",
+    "bytes": 185190496
   }
 ]

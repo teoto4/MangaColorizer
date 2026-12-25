@@ -331,10 +331,15 @@ def serve(session,launch=True,start_page=''):
                     _,work=ctl.work(group)
                     ctl.repo.mutate(work,data['revision'],data)
                     return self.reply({})
-                if key=='generate':
+                if key in ('generate','train'):
                     ctl.status=dict(phase='generating',message='Проверяю референсы…',group=group)
                     def work():
-                        try:ctl.generate(group,data)
+                        try:
+                            if key=='train':
+                                from mip import studio_library
+                                studio_library.train(ctl, group, data)
+                            else:
+                                ctl.generate(group,data)
                         except Exception as exc:
                             traceback.print_exc()
                             ctl.status=dict(phase='error',message=str(exc)[:280])

@@ -162,9 +162,9 @@ class StudioTest(unittest.TestCase):
             studio_render,'evaluate',return_value={'faces':0,'bodies':1,'observations':[]}
         ):
             with self.assertRaises(ValueError):
-                generate('base',adult='false')
-            base=generate('base',adult=True)
-            opts=dict(adult=True,basis=base['id'],outfit=outfit)
+                generate('base',camera='high',pin=True)
+            base=generate('base')
+            opts=dict(basis=base['id'],outfit=outfit)
             with self.assertRaises(ValueError):
                 generate('wardrobe',**opts)
             self.change('approve',candidate=base['id'])
@@ -237,6 +237,53 @@ class StudioTest(unittest.TestCase):
         _,base,pose=studio_layers.describe(card,'base','angle','stand','neutral',None)
         self.assertNotIn('sweater',base)
         self.assertIn('front of torso clearly visible',pose)
+
+    def test_adapter_scope_and_holdout(self):
+        from mip import studio_library as library
+        import json
+        card=self.repo.load(self.work)[1]['cards'][self.first]
+        ref=next(iter(card['refs'].values()))
+        entry=dict(id='sample',kind='character',owner=card['id'],anchors=[ref['id']],
+                   book_pages=[ref['page_sha']],strength=.8)
+        self.repo.db.append(self.work,library.KIND,'sample',entry,dict(source='test'))
+        request=dict(character_adapter='sample')
+        self.assertEqual(library.resolve(self.repo,self.work,card,request)[0]['strength'],.8)
+        for work,other in [('other',card),(self.work,dict(card,id='another')),
+                          (self.work,dict(card,refs={}))]:
+            with self.assertRaises(ValueError):
+                library.resolve(self.repo,work,other,request)
+        with self.assertRaises(ValueError):
+            library.resolve(self.repo,self.work,card,dict(style_adapter='sample'))
+        for i in range(4):
+            path=self.folder/f'big{i}.png'
+            Image.new('L',(180,300),i+34).save(path)
+            key='big'+str(i)
+            card['refs'][key]=dict(ref,id=key,page_sha=digest(path),
+                     path='Chapter/'+path.name,portrait=[20,20,115,125],body=[0,0,180,300])
+        folder=self.root/'corpus'
+        folder.mkdir()
+        data=json.loads(library.prepare(self.repo,card,card['refs'],'character',folder,[]).read_text('utf8'))
+        self.assertTrue(data['holdout'])
+        self.assertFalse(set(data['holdout']).intersection(s['page_sha256'] for s in data['samples']))
+
+    def test_move_training_evidence_revokes_candidate(self):
+        card=self.repo.load(self.work)[1]['cards'][self.first]
+        face,other=card['refs']
+        key='b'*32
+        image=self.root/'Logs'/'character-studio'/key/'candidate.png'
+        image.parent.mkdir(parents=True)
+        Image.new('L',(80,80),120).save(image)
+        self.repo.db.append(self.work,'studio.adapter','test',
+                            dict(id='test',kind='character',anchors=[other]),dict(source='test'))
+        self.repo.db.append(self.work,'character.candidate',key,
+            dict(id=key,character=self.first,inputs=[face],slot='front',
+                 recipe=dict(profiles=[dict(id='test')],image_sha256=digest(image))),dict(source='test'))
+        self.change('approve',candidate=key)
+        self.change('split',refs=[other],name='Other')
+        card=self.repo.load(self.work)[1]['cards'][self.first]
+        self.assertNotIn(key,card['variant_decisions'])
+        with self.assertRaises(ValueError):
+            self.change('approve',candidate=key)
 
     def test_turn_advisory(self):
         import numpy as np

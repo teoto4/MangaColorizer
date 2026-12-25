@@ -46,7 +46,7 @@ async function task(fn){if(pending)return;pending=true;feedback.textContent=''
 }
 async function load(){
  clearTimeout(timer);const current=group;const next=await api('cards');if(current!==group)return
- if(next.studio_version!==2)throw Error('Это старый процесс Studio. Запустите Studio.cmd заново.')
+ if(next.studio_version!==3)throw Error('Это старый процесс Studio. Запустите Studio.cmd заново.')
  record=next
  if(!record.cards.some(c=>c.id===selected)){selected=record.cards[0]?.id;checked.clear()}
  if(record.status.message)feedback.textContent=record.status.message
@@ -77,10 +77,11 @@ function render(){
  const card=record.cards.find(c=>c.id===selected),head=box(view,'panel')
  el(head,'h2',card.name);el(head,'small','ID '+card.id+' · Версия '+record.revision+' · '+(card.approved?'Доступна автоматическому Start':'Ожидает подтверждения'))
  const tabs=box(head,'row tabs')
- for(const [key,text] of [['refs','Референсы'],['generate','Ракурсы'],['outfits','Одежда'],['palette','Палитра и история']])
+ for(const [key,text] of [['refs','Референсы'],['generate','Ракурсы'],['train','Обучение'],['outfits','Одежда'],['palette','Палитра и история']])
   btn(tabs,text,()=>{tab=key;render()},key===tab?'selected':'')
  if(tab==='refs')refs(card)
  if(tab==='generate')generate(card)
+ if(tab==='train')training(card)
  if(tab==='outfits')outfits(card)
  if(tab==='palette')palettes(card)
 }
@@ -88,7 +89,7 @@ function refs(card){
  const top=box(view,'panel'),row=box(top,'row')
  el(row,'strong','Оригинальные изображения')
  const filter=el(row,'input');filter.type='search';filter.placeholder='Страница или глава';filter.className='filter';filter.value=refFilter
- el(row,'small','Отметьте фрагменты для разделения героя или привязки костюма.')
+ el(row,'small','Отметьте фрагменты для обучения, разделения героя или привязки костюма.')
  const gallery=box(top,'gallery')
  function list(){
    gallery.replaceChildren()
@@ -115,6 +116,30 @@ function refs(card){
  const name=field(split,'Имя новой карточки')
  btn(split,'Перенести отмеченные фрагменты',()=>update(card,'split',{name:name.value,refs:[...checked]}))
 }
+function training(card){
+ const top=box(view,'panel')
+ el(top,'h3','Обучение по оригиналам')
+ const refs=[...checked].map(id=>card.refs[id]).filter(Boolean)
+ const pages=new Set(refs.map(r=>r.page_sha)).size
+ el(top,'p','Выбрано фрагментов · '+refs.length+'   /   Страниц · '+pages)
+ el(top,'p','На вкладке «Референсы» отметьте кадры минимум с четырёх страниц. Часть страниц останется для проверки. Перед запуском сверьте лицо и фигуру в каждом кадре.','sub')
+ const row=box(top,'row')
+ for(const [kind,label] of [['character','Внешность · 240 шагов'],['style','Стиль · 160 шагов']]){
+   const run=btn(row,label,()=>task(async()=>{
+     await api('train',{id:card.id,revision:record.revision,kind,refs:refs.map(r=>r.id)})
+     await load()
+   }),'primary')
+   run.disabled=pages<4||record.status.phase==='generating'
+ }
+ const local=card.adapters.filter(a=>a.source==='trained')
+ if(local.length){
+   el(top,'h3','Библиотека этой карточки')
+   for(const a of local)el(top,'p',a.name+' · '+(a.kind==='style'?'стиль произведения':'внешность героя'))
+ }
+ const gallery=box(top,'gallery')
+ for(const ref of refs)picture(gallery,link('ref',{id:card.id,ref:ref.id,part:'body'}),ref.page)
+}
+const cameras={level:'Обычный вид',high:'Сверху',low:'Снизу',tilt:'Наклон камеры',pelvis:'Таз спереди · деталь',rear:'Таз сзади · деталь',pose:'Сидя · руки на бёдрах'}
 const layers={portrait:'Портрет по оригиналу',drawing:'Фигура в одежде',base:'Анатомическая основа 18+',wardrobe:'Примерка на основе'}
 const engines={snap3:'Anima · SnapRef v3',snap2:'Anima · SnapRef v2a',ink:'FLUX · тушь и цвет',ref2:'Anima · Ref Adapter v2'}
 function generate(card){
@@ -123,28 +148,53 @@ function generate(card){
  const layer=choices(input,'Задача',layers)
  const grid=box(input,'grid')
  const engine=choices(grid,'Модель',engines)
- const bases=card.candidates.filter(c=>c.layer==='base'&&card.variant_decisions?.[c.id]==='confirmed')
+ const camera=choices(grid,'Камера',cameras)
+ const profiles=box(input,'grid')
+ const adapterFields={}
+ for(const [kind,label] of [['style','Стиль рисунка'],['character','Внешность героя']]){
+   const list=card.adapters.filter(a=>a.kind===kind)
+   if(!list.length)continue
+   const selector=choices(profiles,label,{'':'Без адаптера',...Object.fromEntries(list.map(a=>[a.id,a.name]))})
+   const weight=field(profiles,'Вес','0.7')
+   weight.type='number';weight.min='0';weight.max='1.3';weight.step='0.01';weight.disabled=true
+   selector.onchange=()=>{
+     weight.disabled=!selector.value
+     weight.value=list.find(a=>a.id===selector.value)?.strength??0
+   }
+   const trained=list.filter(a=>a.source==='trained')
+   if(trained.length===1){
+     selector.value=trained[0].id
+     selector.onchange()
+   }
+   adapterFields[kind]={selector,weight}
+ }
+ const bases=card.candidates.filter(c=>c.layer==='base'&&(!c.camera||c.camera==='level')&&card.variant_decisions?.[c.id]==='confirmed')
  const basis=choices(grid,'Утверждённая основа',{'':'Без основы',...Object.fromEntries(bases.map(c=>[c.id,views[c.view]+' · '+poses[c.pose]+' · '+c.id.slice(0,6)]))})
  const angle=choices(grid,'Ракурс',{front:views.front,side:views.side,back:views.back,angle:views.angle}),stance=choices(grid,'Поза',poses)
  const expression=choices(grid,'Выражение',expressions)
  const outfit=choices(grid,'Костюм',{'':'Как в оригинале',...Object.fromEntries(Object.values(card.outfits).map(x=>[x.id,x.name]))})
  const count=choices(grid,'Варианты',{'1':'1','2':'2','3':'3'},'1')
- const seed=field(grid,'Seed','41');seed.type='number';seed.min='0'
- const palette=choices(grid,'Вывод',{color:'Цвет',bw:'Тушь'})
+ const seed=field(grid,'Seed',adapterFields.character?.selector.value?'177':'41');seed.type='number';seed.min='0'
+ const palette=choices(grid,'Вывод',{bw:'Тушь',color:'Цвет'})
  const refs={'':'Подобрать автоматически',...Object.fromEntries(Object.values(card.refs).map((r,i)=>[r.id,r.page+' · '+(i+1)]))}
  const face=choices(grid,'Лицо из оригинала',refs),body=choices(grid,'Фигура из оригинала',refs)
  const notes=field(input,'Дополнительные указания для рисунка','', 'textarea')
  const pinLabel=el(input,'label','', 'row'),pin=el(pinLabel,'input')
- pin.type='checkbox';pin.checked=true
+ pin.type='checkbox';pin.checked=!adapterFields.character?.selector.value
  el(pinLabel,'span','Зафиксировать голову из кадра')
- const adult=el(input,'label'),check=el(adult,'input');check.type='checkbox'
- el(adult,'span',' Это совершеннолетний вымышленный персонаж')
  const hint=el(input,'p','','sub')
  const create=series=>task(async()=>{
-  if(!adult.hidden&&!check.checked)throw Error('Для основы подтвердите возраст персонажа.')
+  const options={}
+  if(!profiles.hidden)for(const [kind,{selector,weight}] of Object.entries(adapterFields)){
+    if(selector.value){
+      options[kind+'_adapter']=selector.value
+      options[kind+'_weight']=Number(weight.value)
+    }
+  }
   if(layer.value==='wardrobe'&&(!basis.value||!outfit.value))throw Error('Нужны утверждённая основа и костюм.')
   await api('generate',{id:card.id,revision:record.revision,view:angle.value,pose:stance.value,
-       layer:layer.value,engine:engine.value,pin:!series&&!pinLabel.hidden&&pin.checked,adult:check.checked,basis:basis.parentElement.hidden?'':basis.value,
+       layer:layer.value,engine:engine.value,pin:!series&&!pinLabel.hidden&&pin.checked,...options,
+       camera:camera.parentElement.hidden?'level':camera.value,basis:basis.parentElement.hidden?'':basis.value,
        color:palette.value==='color',correction:notes.value,expression:expression.value,outfit:outfit.value,
        count:+count.value,seed:+seed.value,face:face.value,body:body.value,series})
   await load()
@@ -155,22 +205,26 @@ function generate(card){
  if(record.status.phase==='generating')run.disabled=series.disabled=true
  function sync(){
   const p=layer.value==='portrait',w=layer.value==='wardrobe',b=layer.value==='base'
+  profiles.hidden=p||engine.value==='ink'
+  camera.parentElement.hidden=!b||engine.value==='ink'
+  const special=!camera.parentElement.hidden&&camera.value!=='level'
   for(const a of [angle,stance,expression])a.parentElement.hidden=p||w
   for(const a of [engine,count,palette,body,notes])a.parentElement.hidden=p
   face.parentElement.hidden=!p&&!w&&engine.value==='ink'
   body.parentElement.hidden=p||(!w&&engine.value==='ref2')||(w&&['ref2','ink'].includes(engine.value))
   outfit.parentElement.hidden=b||p
   basis.parentElement.hidden=!w&&(!b||!engine.value.startsWith('snap'))
-  series.hidden=p||w
-  pinLabel.hidden=w||p||angle.value!=='front'||stance.value!=='stand'||!engine.value.startsWith('snap')
-  expression.parentElement.hidden=p||w||(!pinLabel.hidden&&pin.checked)
+  series.hidden=p||w||special
+  if(special&&['pelvis','rear','pose'].includes(camera.value))angle.parentElement.hidden=stance.parentElement.hidden=true
+  pinLabel.hidden=w||p||special||angle.value!=='front'||stance.value!=='stand'||!engine.value.startsWith('snap')
+  expression.parentElement.hidden=p||w||special||(!pinLabel.hidden&&pin.checked)
   if(!pinLabel.hidden&&pin.checked)expression.value='neutral'
-  adult.hidden=!b&&!w
   hint.textContent=p?'Линии и выражение лица берутся с исходной страницы. Если цвет сильно сместился, сохранится оригинальная тушь.':
    w?'Сначала утвердите основу. Ракурс и поза наследуются от неё. Выше воротника сохраняется исходное изображение.':
    b?'Для взрослого героя. Сначала проверьте вид спереди. Сохраните удачный вариант и выберите его основой для остальных видов.':
    'Новый рисунок по оригиналам. Для сохранения головы и позы при смене костюма используйте примерку.'
   if(!pinLabel.hidden&&pin.checked)hint.textContent+=' Для одного вида выберите кадр с целой головой. Сохраняется поворот головы из кадра. Для серии фиксация отключена.'
+  if(special)hint.textContent='Выберите утверждённую основу, чтобы передать её пропорции. Скрытые в оригинале детали реконструирует модель.'
   preview.replaceChildren()
   el(preview,'h3','Референсы')
   const sources=box(preview,'gallery')
@@ -182,7 +236,11 @@ function generate(card){
   if(!sources.children.length)el(preview,'p','Выберите оригиналы, чтобы проверить кадрирование, или оставьте автоматический подбор.','sub')
   if(card.main)picture(preview,link('asset',{id:card.id,candidate:card.main}),'Основной образ','hero')
  }
- for(const a of [layer,engine,face,body,basis,pin,angle,stance])a.onchange=sync
+ layer.onchange=()=>{
+   palette.value=layer.value==='base'?'bw':'color'
+   sync()
+ }
+ for(const a of [engine,face,body,basis,pin,angle,stance,camera])a.onchange=sync
  sync()
  const panel=box(view,'panel');el(panel,'h3','Сравнение с оригиналами')
  if(!card.candidates.length){el(panel,'small','Пока нет вариантов.');return}
@@ -193,8 +251,9 @@ function generate(card){
   const decision=card.variant_decisions?.[item.id]
   const label=[views[item.view],poses[item.pose],expressions[item.expression]].filter(Boolean).join(' · ')
   const part=picture(item.layer?gallery:archive,link('asset',{id:card.id,candidate:item.id}),item.layer?layers[item.layer]:label,'candidate')
-  if(item.layer)el(part,'small',(item.layer==='portrait'?card.refs[item.inputs[0]]?.page:label)+' · '+engines[item.engine])
+  if(item.layer)el(part,'small',(item.layer==='portrait'?card.refs[item.inputs[0]]?.page:item.camera&&item.camera!=='level'?cameras[item.camera]:label)+' · '+engines[item.engine])
   if(item.pin)el(part,'small','Голова из оригинала','literal')
+  for(const a of item.recipe.profiles||[])el(part,'small',a.name+' × '+a.weight)
   if(item.layer==='base')el(part,'small','Основа · '+item.id.slice(0,6))
   if(item.basis)el(part,'small','По основе · '+item.basis.slice(0,6))
   if(item.recipe.fit)el(part,'small','Вне маски изменено пикселей · '+item.recipe.fit.outside_changed)
@@ -208,7 +267,7 @@ function generate(card){
   for(const id of new Set(item.inputs||[])){const r=card.refs[id];if(r)btn(info,'Оригинал · '+r.page,()=>zoom(link('ref',{id:card.id,ref:r.id,part:'portrait'}),r.page))}
   if(!item.pin&&item.layer!=='wardrobe'&&item.metrics?.face_distance!=null)el(info,'small','Расстояние признаков лица: '+item.metrics.face_distance.toFixed(3))
   if(item.holdout&&card.refs[item.holdout])el(info,'small','Контроль · '+card.refs[item.holdout].page)
-  if(!item.inputs.every(id=>card.refs[id])){el(part,'small','Исходники перенесены в другую карточку.','warn');continue}
+  if(!item.inputs.concat(item.training_inputs||[]).every(id=>card.refs[id])){el(part,'small','Исходники или учебные кадры перенесены в другую карточку.','warn');continue}
   const bar=box(part,'row')
   if(decision==='confirmed'){if(item.layer!=='base')btn(bar,'Сделать основным',()=>update(card,'primary',{candidate:item.id}))}
   else btn(bar,'Подтвердить',()=>update(card,'approve',{candidate:item.id}))

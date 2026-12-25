@@ -17,6 +17,16 @@ from .runtime import digest
 
 ENGINES = {'ink', 'snap3', 'snap2', 'ref2'}
 LAYERS = {'portrait', 'drawing', 'base', 'wardrobe'}
+CAMERAS = {
+    'level': '',
+    'high': 'from above, high angle, foreshortening, looking up at viewer',
+    'low': 'from below, low angle, foreshortening, looking down at viewer',
+    'tilt': 'dutch angle, tilted camera, dynamic diagonal framing',
+    'pelvis': 'anatomical detail, lower abdomen and pelvis, front view, thighs apart, pubic region',
+    'rear': 'anatomical detail, rear view, pelvis, buttocks, thighs apart, bending forward slightly',
+    'pose': 'seated facing viewer, knees apart, resting hands on thighs, foreshortening',
+}
+DETAILS = {'pelvis','rear'}
 ADAPTERS = {'snap3':'snapref_v3.safetensors', 'snap2':'snapref_v2a.safetensors',
             'ref2':'anima_ref_adapter_v2_r64.safetensors'}
 
@@ -207,7 +217,7 @@ def fitted(base,new,mask,collar):
                           np.asarray(final)!=np.asarray(base.convert('RGB')),axis=2)[np.asarray(mask)==0].sum()))
 
 
-def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pin=False):
+def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pin=False,adapters=(),camera='level'):
     rt=root/'engine/studio_runtime'
     py=rt/'py/python.exe'
     if not py.is_file():
@@ -232,9 +242,16 @@ def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pi
     job=dict(engine=engine,refs=names,output=str(folder/'candidate.png'),text=text,seed=seed,
              width=w,height=h,steps=26,cfg=4.5,sampler='er_sde' if engine=='ref2' else 'euler',
              negative='worst quality, low quality, score_1, score_2, artist name, blurry, jpeg artifacts, chromatic aberration, signature, text, multiple people, speech bubble, comic panels, cropped, 3d, extra fingers, deformed hands, photo, realistic, photorealistic, '+negative)
+    if adapters:
+        job['adapters'] = [{k: entry[k] for k in ('file','strength','sha256')} for entry in adapters]
     if len(names)==3:
         # The confirmed body deserves more weight than the third (clothed) crop.
         job['weight_2']=.87
+    if adapters and len(names)==3:
+        job.update(weight_2=.79,weight_3=.55)
+    if camera in DETAILS:
+        job.update(width=832,height=768,strength=-.6)
+        job['negative']=job['negative'].replace(', cropped','')+', face, eyes, full body, head'
     if base:
         base.save(folder/'basis.png')
         mask.save(folder/'edit-mask.png')
@@ -254,6 +271,11 @@ def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pi
     finally:
         stop.set()
         thread.join(5)
+    if adapters:
+        receipt = json.loads((folder/'candidate.adapters.json').read_text('utf8'))
+        if receipt['sha256'] != digest(folder/'candidate.png'):
+            raise ValueError('Контрольная сумма изображения изменилась.')
+        job['applied'] = receipt['adapters']
     return dict(job=job,models=versions,peak_total_vram_mib=max(usage,default=None),
                 image_sha256=digest(folder/'candidate.png'),worker_sha256=digest(root/'engine/studio_anima.py'),
                 references=[dict(file=Path(x).name,sha256=digest(Path(x))) for x in names])
@@ -285,7 +307,7 @@ def describe(card,layer,view,stance,expression,outfit):
 
 
 def draw(root,folder,card,layer,engine,view,stance,expression,outfit,seed,face,body,
-         *,basis=None,correction='',color=True,head=None):
+         *,basis=None,correction='',color=True,head=None,adapters=(),camera='level',crops=()):
     """One local draft. All passes and sources stay available for visual review."""
     folder.mkdir(parents=True,exist_ok=False)
     role,garments,frame=describe(card,layer,view,stance,expression,outfit)
@@ -297,6 +319,10 @@ def draw(root,folder,card,layer,engine,view,stance,expression,outfit,seed,face,b
                  'Ink hatching is shadow on skin. No fabric, pants, stockings or shoes')
     warnings=[]
     recipe=dict(seed=seed,engine=engine,layer=layer,passes={})
+    recipe['camera'] = camera
+    recipe['profiles'] = [{'id':a['id'], 'name':a['name'], 'weight':a['strength'],
+                           'source':a['source'], 'trigger':a['trigger'], 'crops':a.get('crops',[])}
+                          for a in adapters]
     passes=recipe['passes']
     face.save(folder/'source-face.png')
     if body is not None:
@@ -338,16 +364,40 @@ def draw(root,folder,card,layer,engine,view,stance,expression,outfit,seed,face,b
             refs=[face,body]
             if layer!='wardrobe' and basis is not None:
                 refs=[face,basis,body]
+            if crops:
+                refs = [face,basis,crops[0]] if basis is not None else [face,*crops[:2]]
+            if layer=='base' and adapters and not head:
+                text=', '.join(filter(None,['monochrome, greyscale, manga, soft grey shading, detailed fine lineart',
+                      'solo',role,card['features'], 'full body',frame,'white background, feet visible',
+                      garments,correction]))
+            if camera != 'level':
+                text = text.replace(frame, CAMERAS[camera])
+                if camera in DETAILS:
+                    text = ', '.join(filter(None,['monochrome, greyscale, manga, soft grey shading, detailed fine lineart',
+                         'solo',role,'nude, lower body focus',CAMERAS[camera],'white background',correction]))
+                    if engine in ('snap2','snap3'):
+                        refs = [basis if basis is not None else (crops[0] if crops else body), crops[-1] if crops else body]
+                        if refs[0] is refs[1]:
+                            refs=refs[:1]
+                    text += ', vulva, labia' if camera=='pelvis' and card['person']=='woman' else ''
+                    if camera=='rear':
+                        text += ', from behind, anus'
+                elif camera in ('low','high','tilt'):
+                    text += ', '+frame
+            if adapters:
+                text = ', '.join([*(a['trigger'] for a in adapters),text])
             negative=('clothing, underwear, bikini, censored, child, teen, young, chibi, skeleton, x-ray, body armor' if layer=='base' else 'nude, naked, transparent fabric, see-through, nipples, navel, skin tight')
+            if layer=='base':
+                negative+=', mosaic, choker, collar, blindfold, multiple views, sweat'
             if head:
                 text=text.replace('front view, relaxed standing, neutral expression',
                                   'straight-on, front view, standing, relaxed arms at sides')
-            if view=='back':
-                negative+=', front view, eyes, looking at viewer'
-            elif view=='angle' and stance=='stand':
+            if view=='back' or camera=='rear':
+                negative+=', front view, eyes, looking at viewer, looking back, over shoulder, profile, face'
+            elif view=='angle' and stance=='stand' and camera=='level':
                 negative+=', straight-on, profile, back view, from behind, looking back, back, facing away'
             passes['drawing']=anima(root,stage,engine,refs,text,seed,
-                                     base=guide if mask is not None else None,mask=mask,negative=negative,pin=bool(head))
+                                     base=guide if mask is not None else None,mask=mask,negative=negative,pin=bool(head),adapters=adapters,camera=camera)
         with Image.open(stage/'candidate.png') as im:
             ink=im.convert('L')
         if head:

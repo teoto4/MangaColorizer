@@ -164,8 +164,15 @@ class Studio:
 
     def generation_rows(self,work,card):
         ids={card['id'],*card.get('aliases',[])}
-        return [r.value for r in self.db.latest(work,'character.candidate')
-                if r.value['character'] in ids]
+        rows=[r.value for r in self.db.latest(work,'character.candidate')
+              if r.value['character'] in ids]
+        # A split can invalidate a learned identity even if the portrait stayed.
+        anchors={r.value['id']:r.value['anchors'] for r in self.db.latest(work,'studio.adapter')
+                 if r.value['kind']=='character'}
+        for row in rows:
+            row['training_inputs']=sorted({ref for a in row.get('recipe',{}).get('profiles',[])
+                                            for ref in anchors.get(a['id'],())})
+        return rows
 
     @staticmethod
     def invalidate(card, rows, affected):
@@ -256,7 +263,8 @@ class Studio:
             for key in card['refs'].keys() & keys:source['refs'][key]=card['refs'][key]
             for key in keys:del card['refs'][key]
             rows=self.generation_rows(work,card)
-            self.invalidate(card,rows,{v['id'] for v in rows if keys.intersection(v['inputs'])})
+            self.invalidate(card,rows,{v['id'] for v in rows
+                                       if keys.intersection(v['inputs']+v['training_inputs'])})
             for old in card['outfits'].values():
                 subset=[ref for ref in old['refs'] if ref in keys]
                 if subset:
@@ -272,9 +280,10 @@ class Studio:
                 self.invalidate(card,candidates.values(),{candidate['id']})
                 decision[candidate['id']]='rejected'
             elif action=='approve':
-                if not set(candidate['inputs'])<=card['refs'].keys():
+                required=set(candidate['inputs']+candidate['training_inputs'])
+                if not required<=card['refs'].keys():
                     raise ValueError('Оригиналы этого варианта перенесены в другую карточку.')
-                for ref_id in candidate['inputs']:
+                for ref_id in required:
                     self.source_file(card['refs'][ref_id])
                 if candidate.get('basis'):
                     base=candidates.get(candidate['basis'])

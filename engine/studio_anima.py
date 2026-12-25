@@ -1,4 +1,5 @@
 """One-shot private Comfy backend for Studio. No HTTP, network models or custom-node discovery."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,33 @@ def pixels(path):
         return torch.from_numpy(np.array(im.convert('RGB'), dtype='float32') / 255.)[None]
 
 
+def apply_adapters(model, adapters):
+    """Apply one job's vetted Anima style and/or character weights to a fresh clone."""
+    records = []
+    for spec in adapters:
+        path = (MODELS / 'loras' / spec['file']).resolve()
+        if not path.is_relative_to((MODELS / 'loras').resolve()) or path.suffix != '.safetensors':
+            raise ValueError('Invalid Studio adapter path')
+        with path.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if digest != spec['sha256']:
+            raise ValueError('Studio adapter changed')
+        strength = float(spec['strength'])
+        if not 0 < strength <= 1.5:
+            raise ValueError('Invalid adapter strength')
+        state = comfy.utils.load_torch_file(str(path), safe_load=True)
+        keys = comfy.lora.model_lora_keys_unet(model.model, {})
+        patches = comfy.lora.load_lora(comfy.lora_convert.convert_lora(state), keys)
+        clone = model.clone()
+        applied = clone.add_patches(patches, strength)
+        expected = len({key.split('.')[0] for key in state})
+        if not applied or len(applied) != expected:
+            raise ValueError(f'Adapter mismatch: {len(applied)}/{expected} layers')
+        records.append(dict(spec, layers=len(applied), tensors=len(state)))
+        model = clone
+    return model, records
+
+
 def condition(model, clip, vae, job):
     references = [pixels(name) for name in job['refs']]
     if job['engine']=='anima':
@@ -35,7 +63,7 @@ def condition(model, clip, vae, job):
     adapter={'snap2':'snapref_v2a.safetensors','snap3':'snapref_v3.safetensors'}[job['engine']]
     extra={'image_'+str(i): ref for i,ref in enumerate(references[1:],2)}
     return SnapRef().apply(model, clip, vae, references[0], adapter, 'cs', False, 1.,
-                           weight_2=job.get('weight_2',.55), weight_3=.4,
+                           weight_2=job.get('weight_2',.55), weight_3=job.get('weight_3',.4),
                            strength=job.get('strength',0.), **extra)[0]
 
 
@@ -56,7 +84,9 @@ def run(jobs):
         start=time.perf_counter()
         torch.manual_seed(job['seed'])
         print('Rendering',path,flush=True)
-        patched=condition(model,clip,vae,job)
+        weighted, records = apply_adapters(model, job.get('adapters', []))
+        print('Adapters', records, flush=True)
+        patched=condition(weighted,clip,vae,job)
         pos,neg=encode(job['text']),encode(job['negative'])
         if job.get('init'):
             latent=vae.encode(pixels(job['init']))
@@ -76,7 +106,10 @@ def run(jobs):
         Image.fromarray(rgb).save(path)
         print(json.dumps({'peak_torch_mib':torch.cuda.max_memory_allocated()//2**20,
                          'sampling_seconds':round(time.perf_counter()-start,2)}),flush=True)
-        del patched,result,latent,noise,image
+        if records:
+            receipt = dict(adapters=records, seed=job["seed"], sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            path.with_suffix('.adapters.json').write_text(json.dumps(receipt, indent=2), encoding='utf8')
+        del weighted,patched,result,latent,noise,image
 
 
 if __name__=='__main__':
