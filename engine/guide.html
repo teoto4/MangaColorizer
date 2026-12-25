@@ -76,7 +76,7 @@ function mark(){dirty=true;if($('#saved'))$('#saved').textContent='Есть не
 function step(t,title,hint){el(V,'div',t,'step');el(V,'h1',title);el(V,'p',hint)}
 async function pick(){
  clear();const {groups,preset}=await api('pick'),names=Object.keys(groups)
- step('01 / Подготовка','Какие страницы раскрасить?','Выберите одну папку. Проверка персонажей и сцен начнётся только на отмеченных страницах. Ответы можно пропустить.')
+ step('01 / Подготовка','Какие страницы раскрасить?','Выберите одну папку. Для части главы можно взять ответы из её сохранённой анкеты.')
  if(!names.length){el(V,'p','Добавьте страницы в Input и заново откройте Guide.cmd.');return}
  const card=box(V,'card'),row=box(card,'row'),chooser=opts(el(row,'select'),names.map(n=>[n,(n==='.'?'Input':'Input / '+n)+' · '+groups[n].length]),preset?.group||names[0])
  el(row,'div',null,'spacer');const files=box(card,'files'),settings={}
@@ -84,9 +84,9 @@ async function pick(){
  const explain=el(card,'p','')
  const selected=()=>[...files.querySelectorAll('input:checked')].map(i=>i.value)
  const foot=bar(),count=el(foot,'strong');el(foot,'div',null,'spacer')
- const skip=btn(foot,'Раскрасить без вопросов',async()=>{
+ const skip=btn(foot,'Раскрасить без новых вопросов',async()=>{
   skip.disabled=run.disabled=true
-  try{await api('automatic',{group:chooser.value,names:selected(),mode:mode.value});await poll()}
+  try{await api('automatic',{group:chooser.value,names:selected(),mode:mode.value,force:settings.force});await poll()}
   catch(e){sync();trouble(e)}
  })
  const run=btn(foot,'Найти героев и сцены →',async()=>{
@@ -112,7 +112,7 @@ async function pick(){
  }
  chooser.onchange=show;show()
  for(let c of [true,false])btn(row,c?'Все':'Снять выбор',()=>{files.querySelectorAll('input').forEach(i=>i.checked=c);sync()},'ghost')
- check(card,'Повторить анализ и начать с пустой анкеты',settings,'force',()=>{})
+ check(card,'Начать без сохранённых ответов',settings,'force',()=>{})
  el(card,'small',preset?'Восстановлен последний выбор. При совпадении исходников загрузятся сохранённые ответы.':'Анализ и ответы останутся в папке Logs на этом ПК.')
 }
 async function poll(){
@@ -137,6 +137,7 @@ function render(){
  const top=scrollY;clear()
  const batch=data.individual.length>0, names=batch?data.individual:data.pages.map(p=>p.name)
  step('02 / Подсказки',batch?names[data.current]:'Проверка главы',batch?'Отдельные вопросы для каждого листа. При переходе ваши ответы сохранятся. Пустые поля заполняются автоматически.':'Все поля необязательны. Проверьте сначала повторяющихся героев, затем места смены сцены. Пустые цвета программа подберёт сама.')
+ if(data.form_source)el(V,'p',data.form_source)
  if(batch){
    const strip=box(V,'row')
    const go=async k=>{

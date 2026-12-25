@@ -126,11 +126,11 @@ def describe(card):
     role=ROLES.get(card['name'].lower(),card['person'] if card['person']!='unknown' else 'person')
     return role.capitalize()+' with '+', '.join(fields)+'.'
 
-def local_light(page,rect):
+def local_light(page,rect,*,fallback=True):
     for zone in reversed(page.get('zones',[])):
         if s.intersection(rect,zone['rect'])>.6*s.area(rect):
             return zone['light']
-    return page['scene'].get('light','')
+    return page['scene'].get('light','') if fallback else ''
 
 def grade(g,a,mask,page,state,palette_mask=None):
     """Local reflected light only. Do not copy shapes, replace values or tint paper."""
@@ -206,12 +206,15 @@ def frame_overrides(state,panels):
     scene=page['scene']
     for idx in range(len(panels)):
         row=frames.setdefault(idx,dict(tracks=[],place='unknown',light='unknown',site='other'))
-        for key in ('place','light'):
-            if scene[key] and scene[key]!='unknown':
-                row[key]=scene[key]
-                row['guided']=True
+        if scene['place'] in ('indoor','outdoor'):
+            row.update(place=scene['place'],guided=True)
+            compatible={'indoor':{'room','entry','other'},'outdoor':{'entry','street','park','other'}}
+            if row.get('site') not in compatible[scene['place']]:
+                row['site']='other'
+        if scene['light'] in storyboard.LIGHT and scene['place']!='mixed':
+            row.update(light=scene['light'],guided=True)
         if page.get('zones'):
-            value=local_light(page,panels[idx])
+            value=local_light(page,panels[idx],fallback=scene['place']!='mixed')
             if value:
                 row.update(light=value,guided=True)
                 page.setdefault('panel_light',{})[str(idx)]=value

@@ -155,8 +155,8 @@ def stop_test(tmp):
     else:raise AssertionError('Accepted unlisted source')
     session.choose('.',['p2.png','p1.png'])
     assert [p.name for p in session.files]==['p1.png','p2.png']
-    def partial(*args,pages,guide,progress):
-        assert [p.name for p in pages]==['p2.png'] and 'p1.png' in guide
+    def partial(*args,pages,guide,progress,independent):
+        assert [p.name for p in pages]==['p2.png'] and 'p1.png' in guide and not independent
         progress(done=1,stopped=False)
         return 0
     with patch.object(guide,'ROOT',tmp),patch.object(paint,'run',partial):
@@ -166,9 +166,76 @@ def stop_test(tmp):
     im.transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(src/'p1.png')
     assert pre!=guide.signature(session.files)
 
+def subset(tmp):
+    source=tmp/'Input'/'Chapter'
+    source.mkdir(parents=True)
+    paths=[source/f'p{k}.png' for k in range(3)]
+    for k,path in enumerate(paths):Image.new('L',(100,100),50*k).save(path)
+    pages=[dict(name=p.name,sha=storyboard.digest(p),size=[100,100],
+                panels=[[0,0,100,100]],scene={}) for p in paths]
+    pages[2]['repeat']=0
+    faces=[dict(page=k,panel=0,tag=['woman'],face=[0,0,20,20],
+                rect=[0,0,30,40],view=[0,0,30,30]) for k in range(3)]
+    scan=dict(pages=pages,faces=faces,distances=[[0,.2,.2],[.2,0,.2],[.2,.2,0]])
+    form=dict(chars=[dict(key='C7',person='woman',hair='каштановые')],
+              links=['C7','','C7'],scenes=[{}, {}, dict(place='mixed',reuse=True,
+                zones=[dict(rect=[0,0,100,100],light='night')],frames={'0':'at night'})],
+              extra=[dict(page=2,face=[40,30,75,60],key='C7')],outfits={'2':'белая рубашка'})
+    s=guide.Session(source.parent,tmp/'Result',tmp/'cache')
+    store=s.cache/guide.signature(paths)
+    store.mkdir(parents=True)
+    guide.write(store/'scan.json',scan)
+    guide.write(store/'answers.json',form)
+    s.choose('Chapter',['p2.png'],'chapter')
+    s.prepare()
+    assert s.data['faces'][0]['page']==0 and 'repeat' not in s.data['pages'][0]
+    assert s.answers['links']==['C7'] and s.answers['outfits']=={'0':'белая рубашка'}
+    assert s.answers['extra'][0]['page']==0
+    with patch.object(s,'process') as process:
+        s.automatic()
+        plan,=process.call_args.args
+        assert list(plan)==['p2.png'] and plan['p2.png']['cast'][0]['card']['key']=='C7'
+        s.automatic(blank=True)
+        process.assert_called_with(None)
+    s.save({**s.answers,'scenes':[{}]})
+    s.prepare()
+    assert s.answers['scenes']==[{}]
+    assert json.loads((store/'answers.json').read_text('utf8'))==form
+    s.choose('Chapter',[p.name for p in paths],'chapter')
+    with patch.object(storyboard,'scan',return_value=dict(pages=pages,faces=[],distances=[])):
+        s.prepare(force=True)
+    assert not s.answers['links']
+    s.prepare()
+    assert s.data==scan and s.answers==form
+    s.choose('Chapter',['p0.png'],'single')
+    assert s.saved_selection() is None
+    s.choose('Chapter',['p0.png','p1.png'],'single')
+    assert all(child.saved_selection() is None for child in s.singles)
+    Image.new('L',(100,100),200).save(paths[2])
+    s.choose('Chapter',['p2.png'],'chapter')
+    assert s.saved_selection() is None
+
+
+def frame_context():
+    panels=[[0,0,100,100],[0,110,100,210]]
+    state={'guide':{'scene':{'place':'mixed','light':'night'},
+                    'zones':[dict(rect=panels[1],light='daylight')]},
+           'frames':{0:dict(place='outdoor',site='street',light='artificial'),
+                     1:dict(place='indoor',site='room',light='unknown')}}
+    director.frame_overrides(state,panels)
+    assert state['frames'][0]['light']=='artificial'
+    assert state['frames'][1]['place']=='indoor' and state['frames'][1]['light']=='daylight'
+    state['guide']['scene']['place']='outdoor'
+    director.frame_overrides(state,panels)
+    assert state['frames'][1]['site']=='other'
+
+
 if __name__=='__main__':
     grouping()
     eyes()
     material()
-    with tempfile.TemporaryDirectory(dir=ROOT/'Logs') as temp:stop_test(Path(temp))
+    with tempfile.TemporaryDirectory(dir=ROOT/'Logs') as temp:
+        stop_test(Path(temp))
+        subset(Path(temp))
+    frame_context()
     print('Guide checks passed.')

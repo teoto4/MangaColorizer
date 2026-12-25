@@ -18,6 +18,7 @@ import paint
 import batch
 import storyboard
 import direction
+import guide_selection
 
 ROOT=Path(__file__).resolve().parents[1]
 def write(path,value):
@@ -39,6 +40,7 @@ class Session:
             self.groups.setdefault(str(path.parent.relative_to(self.src)),[]).append(path.name)
         self.files=[]
         self.singles=[]
+        self.form_source=''
         self.current=0
         self.status=dict(phase='pick')
         self.preset=None
@@ -74,8 +76,38 @@ class Session:
             for f in files:
                 import copy
                 child=copy.copy(self)
-                child.choose(group,[f.name])
+                child.choose(group,[f.name],mode='single')
                 self.singles.append(child)
+
+    def saved_selection(self):
+        """Only inherit from a matching complete chapter in the same folder."""
+        selected=self.cache/signature(self.files)
+        exact=guide_selection.load(selected)
+        if exact and (exact[1].get('saved_selection') or guide_selection.has_answers(exact[1])):
+            return *exact,selected,'Сохранённая анкета выбранных страниц.'
+        group=self.selection['group']
+        names=self.groups[group]
+        if self.selection['mode']=='chapter' and len(names)>len(self.files):
+            full=self.cache/signature([self.folder/name for name in names])
+            parent=guide_selection.load(full)
+            if parent and (parent[1].get('saved_selection') or guide_selection.has_answers(parent[1])):
+                data,form=guide_selection.select(*parent,self.selection['names'])
+                return data,form,selected,'Ответы загружены из анкеты полной главы.'
+        if exact:
+            return *exact,selected,'Сохранённая анкета выбранных страниц.'
+        return None
+
+    def automatic(self,blank=False):
+        plan=None
+        if not blank and not self.singles and self.selection['mode']=='chapter':
+            config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
+            if config['mode']=='chapter':
+                saved=self.saved_selection()
+                if saved and (saved[1].get('saved_selection') or guide_selection.has_answers(saved[1])):
+                    data,form,_,_=saved
+                    plan=direction.compile_plan(data,form)
+        self.process(plan)
+
     def active(self):
         return self.singles[self.current] if self.singles else self
     def prepare(self,force=False):
@@ -86,36 +118,36 @@ class Session:
                 child.prepare(force)
             self.status=dict(phase='ready')
             return
+        self.form_source=''
+        if not force:
+            saved=self.saved_selection()
+            if saved:
+                self.data,self.answers,self.store,self.form_source=saved
+                self.status=dict(phase='ready',message=self.form_source)
+                return
         self.store=self.cache/signature(self.files)
         self.store.mkdir(exist_ok=True,parents=True)
         index=self.store/'scan.json'
         cached=index.exists() and not force
+        # Older answers refer to the legacy scan array. A cancelled rescan
+        # must leave that pair readable.
+        keep_legacy=(self.store/'answers.json').exists()
         if cached:
             data=json.loads(index.read_text('utf8'))
         else:
             data=storyboard.scan(self.files,self.store/str(time.time_ns()),paint.read,paint.layout,
                                  lambda text:self.status.update(message=text))
-            write(index,data)
-        saved=self.store/'answers.json'
-        if (len(data['pages'])>1 and not data.get('roster_version')
-                and (not saved.exists() or not cached) and data['faces']):
+            if not keep_legacy:write(index,data)
+        if len(data['pages'])>1 and not data.get('roster_version') and data['faces']:
             import cast_review
             try:
                 cast_review.enrich(data,lambda k:paint.read(self.files[k]),
                                    lambda text:self.status.update(message=text))
-                write(index,data)
+                if not keep_legacy:write(index,data)
             except Exception as exc:
                 print('Дополнительная сверка лиц недоступна',exc,flush=True)
         self.data=data
         self.answers=storyboard.defaults(data)
-        if saved.exists() and cached:
-            form=json.loads(saved.read_text('utf8'))
-            direction.compile_plan(data,form)
-            self.answers=form
-        elif saved.exists():
-            # A rescan may have a different face order. Keep the prior form in
-            # its versioned file, never silently attach it to the new indices.
-            write(self.store/'answers.json',self.answers)
         self.status=dict(phase='ready',message='Можно начать с пустыми полями')
     def save(self,form):
         if self.singles:
@@ -124,8 +156,13 @@ class Session:
             return [direction.compile_plan(item.data,item.answers) for item in self.singles]
         plan=direction.compile_plan(self.data,form)
         if self.store.name!=signature(self.files):raise ValueError('Состав главы изменился. Повторите анализ.')
-        write(self.store/f'answers-{time.time_ns()}.json',form)
-        write(self.store/'answers.json',form)
+        self.store.mkdir(exist_ok=True,parents=True)
+        form={**form,'saved_selection':True}
+        # The answers use positional indices. Publish them together with the
+        # exact scan so reopening after a rescan cannot relink old answers.
+        snapshot=dict(scan=self.data,answers=form)
+        write(self.store/f'selection-{time.time_ns()}.json',snapshot)
+        write(self.store/'selection.json',snapshot)
         write(self.cache/'last.json',self.selection)
         self.answers=form
         return plan
@@ -146,7 +183,8 @@ class Session:
                 if self.status.get('stopped'):break
             self.status['done']=completed
         else:
-            result=paint.run(self.folder,self.result,pages=pages,guide=plan,progress=self.status.update)
+            result=paint.run(self.folder,self.result,pages=pages,guide=plan,progress=self.status.update,
+                             independent=self.selection['mode']=='single')
         done=self.status.get('done',0)
         msg='Есть ошибки, проверьте Logs. ' if result else ''
         if self.status.get('stopped'):
@@ -215,7 +253,7 @@ def serve(session,launch=True):
                     if key=='pick':return self.reply(dict(groups=session.groups,preset=session.preset))
                     if key=='data' and phase=='ready':
                         active=session.active()
-                        return self.reply(dict(pages=active.data['pages'],faces=active.data['faces'],
+                        return self.reply(dict(pages=active.data['pages'],faces=active.data['faces'],form_source=active.form_source,
                                                form=active.answers,swatches=list(direction.SWATCHES),
                                                current=session.current,individual=[f.name for f in session.files] if session.singles else []))
                     if phase=='ready' and key.count('/')==1:
@@ -225,7 +263,7 @@ def serve(session,launch=True):
                 elif key in ('scan','automatic') and phase in ('pick','ready','done','error'):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     if key=='automatic':
-                        session.start('paint',session.process,None)
+                        session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})
                     session.start('scan',session.prepare,bool(body.get('force')))
                     return self.reply({})
