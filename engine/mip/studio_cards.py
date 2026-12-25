@@ -167,6 +167,22 @@ class Studio:
         return [r.value for r in self.db.latest(work,'character.candidate')
                 if r.value['character'] in ids]
 
+    @staticmethod
+    def invalidate(card, rows, affected):
+        """A missing source or revoked base cancels all dependent approvals."""
+        affected=set(affected)
+        while True:
+            children={v['id'] for v in rows if any(v.get(k) in affected
+                      for k in ('basis','parent','approved_reference'))}
+            if children<=affected:
+                break
+            affected.update(children)
+        for key in affected:
+            card.setdefault('variant_decisions',{}).pop(key,None)
+        card['views']={slot:key for slot,key in card['views'].items() if key not in affected}
+        if card['main'] in affected:
+            card['main']=None
+
     def mutate(self,work,revision,request):
         current,state=self.load(work)
         if type(revision) is not int or current!=revision:
@@ -239,11 +255,8 @@ class Studio:
             source['collection']=card['collection']
             for key in card['refs'].keys() & keys:source['refs'][key]=card['refs'][key]
             for key in keys:del card['refs'][key]
-            affected={v['id'] for v in self.generation_rows(work,card) if keys.intersection(v['inputs'])}
-            for candidate in affected:
-                card.setdefault('variant_decisions',{}).pop(candidate,None)
-            card['views']={k:v for k,v in card['views'].items() if v not in affected}
-            if card['main'] in affected:card['main']=None
+            rows=self.generation_rows(work,card)
+            self.invalidate(card,rows,{v['id'] for v in rows if keys.intersection(v['inputs'])})
             for old in card['outfits'].values():
                 subset=[ref for ref in old['refs'] if ref in keys]
                 if subset:
@@ -256,16 +269,27 @@ class Studio:
             candidate=candidates[request['candidate']]
             decision=card.setdefault('variant_decisions',{})
             if action=='reject':
+                self.invalidate(card,candidates.values(),{candidate['id']})
                 decision[candidate['id']]='rejected'
-                card['views']={k:v for k,v in card['views'].items() if v!=candidate['id']}
-                if card['main']==candidate['id']:card['main']=None
             elif action=='approve':
+                if not set(candidate['inputs'])<=card['refs'].keys():
+                    raise ValueError('Оригиналы этого варианта перенесены в другую карточку.')
+                for ref_id in candidate['inputs']:
+                    self.source_file(card['refs'][ref_id])
+                if candidate.get('basis'):
+                    base=candidates.get(candidate['basis'])
+                    if not base or base.get('layer')!='base' or decision.get(base['id'])!='confirmed':
+                        raise ValueError('Сначала подтвердите связанную базовую фигуру.')
+                    self.candidate_file(base)
                 self.candidate_file(candidate)
                 decision[candidate['id']]='confirmed'
                 card['views'][candidate['slot']]=candidate['id']
             else:
+                if candidate.get('layer')=='base':
+                    raise ValueError('Для основного образа используйте портрет или вариант в одежде.')
                 if decision.get(candidate['id'])!='confirmed':
                     raise ValueError('Сначала подтвердите вариант.')
+                self.candidate_file(candidate)
                 card['main']=candidate['id']
                 card['approved']=True
         else:

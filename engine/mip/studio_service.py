@@ -30,23 +30,10 @@ class Controller:
             rows=self.repo.generation_rows(work,card)
             candidates=[r for r in rows if r.get('label') not in ('text','refs')
                         or r['id'] in card.get('variant_decisions',{})]
-            ranked={}
-            for item in candidates:
-                metrics=item['metrics']
-                dist=metrics.get('face_distance')
-                neighbor=metrics.get('other_distance')
-                if (dist is None or item.get('holdout') is None or
-                        card.get('variant_decisions',{}).get(item['id'])=='rejected' or
-                        item['view']!='face' and not metrics.get('full_body_joints') or
-                        neighbor is None or neighbor-dist<.015):
-                    continue
-                slot=item['slot']
-                if slot not in ranked or dist<ranked[slot]['metrics']['face_distance']:
-                    ranked[slot]=item
-            recommended={r['id'] for r in ranked.values()}
-            cards.append(dict(card,candidates=[dict(item,recommended=item['id'] in recommended) for item in candidates]))
+            # A distance is not an identity verdict. Keep v1 for comparison, never recommend it.
+            cards.append(dict(card,candidates=[dict(v,recommended=False) for v in candidates]))
         cards.sort(key=lambda card:(not card['approved'],-len(card['refs']),card['name'].casefold()))
-        return dict(revision=revision,cards=cards,history=self.repo.db.history(work,KIND,'roster'),status=self.status)
+        return dict(studio_version=2,revision=revision,cards=cards,history=self.repo.db.history(work,KIND,'roster'),status=self.status)
 
     def import_saved(self,group,active=False):
         folder,_=self.work(group)
@@ -111,6 +98,12 @@ class Controller:
         seed=request.get('seed',42)
         if type(count) is not int or count not in (1,2,3) or type(seed) is not int or not 0<=seed<=2**31-4:
             raise ValueError('Укажите от одного до трёх вариантов и допустимый seed.')
+        if request.get('layer'):
+            try:
+                return self.layered(group,request,work,revision,state,card,view,stance,expression,seed,count)
+            except Exception:
+                self.status=dict(phase='error',message='Вариант не создан. Предыдущие результаты сохранены.')
+                raise
         outfit=card['outfits'][request['outfit']] if request.get('outfit') else None
         if outfit is None and len(card['outfits'])==1:
             outfit=next(iter(card['outfits'].values()))
@@ -188,6 +181,137 @@ class Controller:
             except Exception:
                 self.status=dict(phase='error',message='Генерация остановилась. Уже готовые варианты сохранены.')
                 raise
+
+    def layered(self,group,request,work,revision,state,card,view,stance,expression,seed,count):
+        from PIL import Image
+        from . import studio_layers as layers, studio_render as render
+        from .runtime import local_gpu_job
+        layer=request['layer']
+        engine=request.get('engine','ink')
+        refs=card['refs']
+        if not refs or layer not in layers.LAYERS or engine not in layers.ENGINES:
+            raise ValueError('Проверьте режим и оригиналы.')
+        outfit=card['outfits'][request['outfit']] if request.get('outfit') else None
+        if layer in ('base','wardrobe') and (request.get('adult') is not True or card['person']=='unknown'):
+            raise ValueError('Для анатомической основы нужен взрослый персонаж и подтверждение возраста.')
+        if layer=='portrait':
+            view,stance,expression,count,engine='face','stand','neutral',1,'ink'
+        elif view=='face':
+            raise ValueError('Выберите ракурс в полный рост.')
+        if layer in ('base','portrait'):
+            outfit=None
+        if layer=='wardrobe' and not outfit:
+            raise ValueError('Выберите костюм для примерки.')
+        series=bool(request.get('series')) and layer in ('base','drawing')
+        pin=request.get('pin') is True
+        if pin and (series or layer not in ('base','drawing') or view!='front' or stance!='stand'
+                    or engine not in ('snap2','snap3')):
+            raise ValueError('Для фиксации головы выберите SnapRef, одиночный вид спереди и позу стоя.')
+        rows=self.repo.generation_rows(work,card)
+        basis=None
+        base_id=request.get('basis') if layer in ('base','wardrobe') else None
+        if base_id or layer=='wardrobe':
+            basis=next((v for v in rows if v['id']==base_id and v.get('layer')=='base'),None)
+            if not basis or card.get('variant_decisions',{}).get(base_id)!='confirmed':
+                raise ValueError('Сначала подтвердите базу этого персонажа.')
+            for ref_id in basis['inputs']:
+                self.repo.source_file(refs[ref_id])
+            if layer=='wardrobe':
+                view,stance,expression=(basis[k] for k in ('view','pose','expression'))
+            elif engine not in ('snap2','snap3'):
+                raise ValueError('Для связанного ракурса нужен SnapRef.')
+        correction=clean(request.get('correction',''),280)
+        crowd=[r for c in state['cards'].values() for r in c['refs'].values()]
+        scores={}
+        def rank(r,part):
+            l,t,u,b=r['body']
+            x,y,a,c=r['face']
+            # Favour a well-resolved head in the upper part of a vertical source.
+            if r['id'] not in scores:
+                scores[r['id']]=layers.evidence_score(self.repo,r)
+            quality=scores[r['id']]
+            if part=='body':
+                quality*=min(1.,.53+(b-t)/max(c-y,1)/8)
+            return (part in r['preferred'],r['view']==view, bool(outfit and r['id'] in outfit['refs']),
+                    quality)
+        angles=['front','side','back','angle'] if series else [view]*count
+        with local_gpu_job(self.repo.root):
+            for i,view in enumerate(angles):
+                begin=time.perf_counter()
+                self.status=dict(phase='generating',message=f'Вариант {i+1} из {len(angles)} · {engine}',group=group)
+                face=refs[request['face']] if request.get('face') else max(refs.values(),key=lambda r:rank(r,'portrait'))
+                body=refs[request['body']] if request.get('body') else max(refs.values(),key=lambda r:rank(r,'body'))
+                if layer=='portrait':
+                    body=face
+                elif engine=='ref2':
+                    body=face
+                elif layer!='wardrobe' and engine=='ink':
+                    face=body
+                elif layer=='wardrobe' and engine=='ink':
+                    body=face
+                face_image=self.repo.image(face,'portrait')
+                body_image,rect=layers.isolate(self.repo,body,crowd) if layer!='portrait' else (None,None)
+                head=None
+                if pin:
+                    source,box=layers.isolate(self.repo,face,crowd)
+                    head=(source,[p-box[k%2] for k,p in enumerate(face['face'])])
+                origin=None
+                if basis:
+                    with Image.open(self.repo.candidate_file(basis)) as image:
+                        origin=image.convert('RGB')
+                key=uuid4().hex
+                folder=self.repo.root/'Logs'/'character-studio'/key
+                recipe,text,warnings=layers.draw(self.repo.root,folder,card,layer,engine,view,stance,
+                      expression,outfit,seed+i,face_image,body_image,basis=origin,
+                      correction=correction,color=request.get('color',True),head=head)
+                used=list(dict.fromkeys([face['id'],body['id']]+(basis['inputs'] if basis else [])))
+                pages={refs[k]['page_sha'] for k in used}
+                holdout=max((r for r in refs.values() if r['page_sha'] not in pages),
+                            key=lambda r:rank(r,'portrait'),default=None)
+                metrics=dict(observations=[])
+                if layer!='portrait':
+                    try:
+                        others=[self.repo.image(max(c['refs'].values(),key=lambda r:rank(r,'portrait')),'portrait')
+                                for c in state['cards'].values() if c['id']!=card['id'] and c['refs']][:3]
+                        metrics=render.evaluate(folder/'candidate.png',self.repo.image(holdout or face,'portrait'),view,others)
+                        if metrics['faces']>1 or metrics['bodies']>1:
+                            warnings.append('Распознано несколько лиц или фигур.')
+                        if pin or layer=='wardrobe':
+                            metrics['face_distance']=metrics['other_distance']=None
+                            metrics['face_method']='locked'
+                            holdout=None
+                        elif not holdout:
+                            warnings.append('Нет независимой страницы для проверки.')
+                        elif metrics.get('face_distance') is not None and metrics.get('other_distance') is not None and metrics['other_distance']<=metrics['face_distance']:
+                            warnings.append('Признаки ближе к другой карточке. Сверьте лицо.')
+                    except (OSError,ValueError,RuntimeError) as exc:
+                        warnings.append('Автопроверка недоступна · '+type(exc).__name__)
+                else:
+                    holdout=None
+                if layer=='base':
+                    if basis and basis['view']=='front' and stance==basis['pose']=='stand' and view in ('angle','side'):
+                        with Image.open(folder/'candidate.png') as result:
+                            turn=layers.turn_check(origin,result,view)
+                        metrics['turn']=turn
+                        if turn and turn['possible_front']:
+                            warnings.append('Ширина плеч и бёдер близка к виду спереди. Проверьте поворот корпуса.')
+                        elif not turn:
+                            warnings.append('Угол поворота корпуса требует проверки.')
+                    warnings.append('Полнота анатомии не проверяется автоматически.')
+                metrics['observations']+=warnings
+                outfit_id=outfit['id'] if outfit else None
+                row=dict(id=key,character=card['id'],view=view,pose=stance,expression=expression,
+                         layer=layer,engine=engine,basis=base_id,outfit=outfit_id,inputs=used,body_crop=rect,
+                         original_hashes=sorted(pages),pin=pin,revision=revision,recipe=recipe,prompt=text,
+                         holdout=holdout['id'] if holdout else None,metrics=metrics,
+                         slot='/'.join([layer,view,stance,expression,outfit_id or 'default']),
+                         generated_parts=('Линии оригинала. Цвет предложен моделью.' if layer=='portrait' else
+                         'Голова взята из оригинала. Поза, тело и цвет реконструированы.' if pin else
+                         'Реконструкция. Лицо, пропорции, невидимые детали и цвета требуют сверки.'),
+                         seconds=round(time.perf_counter()-begin,1))
+                (folder/'candidate.json').write_text(json.dumps(row,ensure_ascii=False,indent=2),encoding='utf8')
+                self.repo.db.append(work,'character.candidate',key,row,dict(source='character-studio',implementation='studio-layers-v2'))
+        self.status=dict(phase='done',message=f'Сохранено вариантов: {len(angles)}.')
 
     def asset(self,group,card_id,key):
         _,work=self.work(group)

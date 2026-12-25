@@ -1,0 +1,38 @@
+[
+  {
+    "path": "diffusion_models/anima-base-v1.0.safetensors",
+    "url": "https://huggingface.co/circlestone-labs/Anima/resolve/1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101/split_files/diffusion_models/anima-base-v1.0.safetensors",
+    "sha256": "bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e",
+    "bytes": 4182218328
+  },
+  {
+    "path": "text_encoders/qwen_3_06b_base.safetensors",
+    "url": "https://huggingface.co/circlestone-labs/Anima/resolve/1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101/split_files/text_encoders/qwen_3_06b_base.safetensors",
+    "sha256": "cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba",
+    "bytes": 1192135096
+  },
+  {
+    "path": "vae/qwen_image_vae.safetensors",
+    "url": "https://huggingface.co/circlestone-labs/Anima/resolve/1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101/split_files/vae/qwen_image_vae.safetensors",
+    "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f",
+    "bytes": 253806246
+  },
+  {
+    "path": "loras/anima_ref_adapter_v2_r64.safetensors",
+    "url": "https://huggingface.co/ElectronGirl/anima-ref-adapter/resolve/b729afd0c3307f27438df42697ccafaecf051d26/anima_ref_adapter_v2_r64.safetensors",
+    "sha256": "71dda6079e18d354e16e3347bc49a9b710afd9495c378efbb833d30cac9cb81b",
+    "bytes": 183605032
+  },
+  {
+    "url": "https://huggingface.co/0ppxnhximxr/snapref-v2a/resolve/51312bf2e33cc4a7691892a8c61de94ecd9921f2/snapref_v2a.safetensors",
+    "sha256": "8a22fc28d060447544eda283b36efe2dcdbad7422cbc0b8d42828d55a8a61ab4",
+    "path": "loras/snapref_v2a.safetensors",
+    "bytes": 381821960
+  },
+  {
+    "url": "https://huggingface.co/0ppxnhximxr/snapref-v3/resolve/b956e7786a0fe55ce3f02178dcb75015c2369932/snapref_v3.safetensors",
+    "path": "loras/snapref_v3.safetensors",
+    "sha256": "bb386052eb97e8339c26711c05d297fbd5e7e555dedf29ab2f01542b62bbc655",
+    "bytes": 763737160
+  }
+]

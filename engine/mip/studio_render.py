@@ -121,9 +121,9 @@ def model_versions(root):
     return {f:result.get(f) or digest(root/'models'/f) for f in MODEL}
 
 
-def render(root, folder, references, text, view, stance, seed, *, guide_image=True):
+def render(root, folder, references, text, view, stance, seed, *, guide_image=True, resolution=None, ref_size=(560,600)):
     folder.mkdir(parents=True,exist_ok=False)
-    size=(640,896) if view!='face' else (640,640)
+    size=resolution or ((640,896) if view!='face' else (640,640))
     target=folder/'candidate.png'
     exe=root/'engine/flux/sd-cli.exe'
     cmd=[str(exe),'--diffusion-model',str(root/'models'/MODEL[0]),
@@ -134,7 +134,7 @@ def render(root, folder, references, text, view, stance, seed, *, guide_image=Tr
     for i,ref in enumerate(references):
         name=folder/f'reference-{i+1}.png'
         image=ref.convert('RGB')
-        image.thumbnail((560,600))
+        image.thumbnail(ref_size)
         image.save(name)
         cmd.extend(('-r',str(name)))
         inputs.append(dict(file=name.name,sha256=digest(name)))

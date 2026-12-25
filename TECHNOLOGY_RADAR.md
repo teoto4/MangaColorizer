@@ -2,6 +2,14 @@
 
 ### Character Studio
 
+**Проверены на этой машине.** [Anima](https://huggingface.co/circlestone-labs/Anima) в изолированном ядре ComfyUI, [SnapRef v2a](https://huggingface.co/0ppxnhximxr/snapref-v2a), [v3](https://huggingface.co/0ppxnhximxr/snapref-v3) через [SnapRef](https://github.com/ArcAnima/SnapRef) и [Anima Reference Adapter v2](https://huggingface.co/ElectronGirl/anima-ref-adapter). Условия [CircleStone Labs](https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md) ограничивают использование модели некоммерческим и непроизводственным режимом. SnapRef v3 выбран для испытания нескольких источников с отдельными весами. Выигрыш по всем персонажам не доказан. Основное видимое улучшение анфаса даёт сохранение исходной головы. Сравнение и ограничения приведены в EXPERIMENTS.md.
+
+**Только изучены.** [Illustrious XL](https://huggingface.co/OnomaAIResearch/Illustrious-xl-early-release-v0), [NoobAI-XL](https://huggingface.co/Laxhar/noobai-XL-1.0) и [Pony v6](https://huggingface.co/AstraliteHeart/pony-diffusion-v6) — кандидаты для иллюстраций и анатомии. Для воспроизведения конкретного героя по сканам им также нужен проверяемый способ привязки лица и стиля. Условия использования надо проверять для каждого веса отдельно. Тематика обучающих картинок не гарантирует правильные пропорции.
+
+[Qwen-Image-Edit-2511](https://huggingface.co/Qwen/Qwen-Image-Edit-2511), [InstantCharacter](https://github.com/Tencent-Hunyuan/InstantCharacter), [DiffSensei](https://github.com/jianzongwu/DiffSensei) и [CharacterSheet](https://huggingface.co/Alissonerdx/CharacterSheet) остаются вариантами для следующего сравнения. Полные веса Qwen превышают VRAM этого ПК, для DiffSensei авторы описывают экономичный режим с 24 ГБ, а адаптер CharacterSheet ориентирован на [FLUX.2 klein 9B](https://huggingface.co/black-forest-labs/FLUX.2-klein-9B). Их не подменяли конфигурацией установленного 4B и локальное качество не оценивали.
+
+**Предыдущая версия.**
+
 Испытан локальный [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) через [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp). У оригинальной модели Apache 2.0. В установленном CLI несколькими флагами `-r` передаются оригинальные кропы и, для нестандартного ракурса или позы, схема геометрии. Схема служит визуальным условием, степень её соблюдения проверяется на выходе. Кандидаты по выработанному протоколу сравниваются с исходными изображениями, а автоматическая оценка CCIP и RTMPose носит вспомогательный характер. [MangaNinja](https://github.com/ali-vilab/MangaNinjia) решает задачу переноса цвета на готовые линии и остаётся альтернативой для этапа раскраски. Character LoRA имеет смысл проверить на очищенных кропах одного героя и отдельной выборке; на этом этапе обучение не проводилось.
 
 ### Карта страницы

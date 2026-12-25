@@ -10,7 +10,7 @@ from PIL import Image
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'engine'))
 import guide
-from mip import studio_render
+from mip import studio_render, studio_layers
 from mip.runtime import digest,local_gpu_job
 from mip.studio_cards import Studio, work_key
 from mip.studio_service import Controller
@@ -138,6 +138,118 @@ class StudioTest(unittest.TestCase):
         self.change('reject',candidate=variant['id'])
         plan=self.repo.enrich(self.folder,self.pages,None)
         self.assertIsNone(plan[self.pages[0].name]['cast'][0]['studio']['asset'])
+
+    def test_layers_and_invalidation(self):
+        session=guide.Session(self.repo.source,self.root/'Result',self.root/'Logs/guides')
+        ctl=Controller(self.root,session)
+        def fake(root,folder,card,layer,engine,view,stance,expression,outfit,seed,face,body,**kw):
+            folder.mkdir(parents=True)
+            dest=folder/'candidate.png'
+            if layer=='wardrobe':
+                self.assertIsNotNone(kw['basis'])
+            studio_render.geometry(view,stance,(200,250)).save(dest)
+            return dict(image_sha256=digest(dest),seed=seed),'test',[]
+        def generate(layer,**params):
+            rev,state=self.repo.load(self.work)
+            card=state['cards'][self.first]
+            spec=dict(revision=rev,id=self.first,layer=layer,engine='snap3',pose='stand',
+                      expression='neutral',view='front',count=1)
+            ctl.generate('Chapter',{**spec,**params})
+            return next(c for c in self.repo.generation_rows(self.work,card) if c['layer']==layer)
+        card=self.repo.load(self.work)[1]['cards'][self.first]
+        outfit=next(iter(card['outfits']))
+        with patch.object(studio_layers,'draw',side_effect=fake),patch.object(
+            studio_render,'evaluate',return_value={'faces':0,'bodies':1,'observations':[]}
+        ):
+            with self.assertRaises(ValueError):
+                generate('base',adult='false')
+            base=generate('base',adult=True)
+            opts=dict(adult=True,basis=base['id'],outfit=outfit)
+            with self.assertRaises(ValueError):
+                generate('wardrobe',**opts)
+            self.change('approve',candidate=base['id'])
+            with self.assertRaises(ValueError):
+                self.change('primary',candidate=base['id'])
+            fitted=generate('wardrobe',view='back',**opts)
+            self.assertEqual(fitted['view'],'front')
+            self.assertEqual(fitted['basis'],base['id'])
+            self.change('approve',candidate=fitted['id'])
+            self.change('primary',candidate=fitted['id'])
+            self.change('reject',candidate=base['id'])
+            result=self.repo.load(self.work)[1]['cards'][self.first]
+            self.assertIsNone(result['main'])
+            self.assertNotIn(fitted['id'],result['variant_decisions'])
+            with self.assertRaises(ValueError):self.change('approve',candidate=fitted['id'])
+
+    def test_preserve_inks_and_mask(self):
+        import numpy as np
+        gray=np.tile(np.arange(256,dtype='uint8'),(240,1))
+        src=Image.fromarray(gray)
+        result,stats=studio_layers.lock_ink(src,Image.new('RGB',src.size,'#ffd3c5'))
+        self.assertTrue(np.all(np.asarray(result)[gray<=32]==gray[gray<=32,None]))
+        self.assertEqual(stats['protected_pixels'],33*240)
+        base=src.convert('RGB')
+        mask=Image.new('L',base.size,0)
+        mask.paste(255,(24,50,186,225))
+        points=np.ones((17,3))
+        with patch.object(studio_layers,'pose_points',return_value=points):
+            out,meta=studio_layers.fitted(base,Image.new('RGB',base.size,'#123456'),mask,50)
+        self.assertEqual(meta['outside_changed'],0)
+        self.assertFalse(np.array_equal(out,base))
+        shifted=points.copy()
+        shifted[:,0]+=100
+        with patch.object(studio_layers,'pose_points',side_effect=[points,shifted]):
+            with self.assertRaises(ValueError):studio_layers.fitted(base,base,mask,50)
+
+    def test_head_source_and_layer_guards(self):
+        import numpy as np
+        import surfaces
+        source=np.zeros((370,250),dtype='uint8')
+        alpha=np.zeros_like(source,dtype='float32')
+        alpha[24:355,53:192]=1
+        with patch.object(
+                surfaces,'foreground',return_value=alpha),patch('semantic.session',return_value=None):
+            guide,mask,matrix=studio_layers.source_head(Image.fromarray(source),[67,64,174,151])
+            self.assertEqual(guide.size,(640,960))
+            self.assertEqual(matrix[0][0],matrix[1][1])
+            self.assertEqual(mask.getpixel((320,90)),0)
+            self.assertEqual(mask.getpixel((320,600)),255)
+            with self.assertRaises(ValueError):
+                studio_layers.source_head(Image.fromarray(source),[67,0,174,151])
+        pieces=np.full((640,480),255,'uint8')
+        pieces[26:620,165:296]=12
+        self.assertTrue(studio_layers.single_figure(Image.fromarray(pieces)))
+        pieces[120:335,340:442]=21
+        self.assertFalse(studio_layers.single_figure(Image.fromarray(pieces)))
+        original=Image.fromarray(pieces).convert('RGB')
+        zone=Image.new('L',original.size,0)
+        zone.paste(255,(0,112,480,640))
+        converted=studio_layers.clothing_canvas(original,zone)
+        self.assertTrue(np.array_equal(np.array(original)[:112],np.array(converted)[:112]))
+        self.assertFalse(np.array_equal(original,converted))
+
+    def test_layer_prompts(self):
+        card={'person':'woman','guide_clothes':'red sweater'}
+        outfit={'name':'white short sleeve shirt','description':''}
+        _,clothes,_=studio_layers.describe(card,'wardrobe','front','stand','neutral',outfit)
+        self.assertIn('short sleeve',clothes)
+        self.assertNotIn('long sleeves',clothes)
+        _,base,pose=studio_layers.describe(card,'base','angle','stand','neutral',None)
+        self.assertNotIn('sweater',base)
+        self.assertIn('front of torso clearly visible',pose)
+
+    def test_turn_advisory(self):
+        import numpy as np
+        im=Image.new('L',(640,960))
+        front=np.ones((17,3))
+        front[[5,11],0]=[170,110]
+        side=front.copy()
+        side[:,0]*=.45
+        with patch.object(studio_layers,'pose_points',side_effect=[front,front,front,side,front,None]):
+            self.assertTrue(studio_layers.turn_check(im,im,'angle')['possible_front'])
+            self.assertFalse(studio_layers.turn_check(im,im,'side')['possible_front'])
+            self.assertIsNone(studio_layers.turn_check(im,im,'side'))
+        self.assertIsNone(studio_layers.turn_check(im,im,'back'))
 
     def test_gpu_job_excludes_competitor(self):
         with local_gpu_job(self.root):

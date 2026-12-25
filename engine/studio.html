@@ -46,6 +46,7 @@ async function task(fn){if(pending)return;pending=true;feedback.textContent=''
 }
 async function load(){
  clearTimeout(timer);const current=group;const next=await api('cards');if(current!==group)return
+ if(next.studio_version!==2)throw Error('Это старый процесс Studio. Запустите Studio.cmd заново.')
  record=next
  if(!record.cards.some(c=>c.id===selected)){selected=record.cards[0]?.id;checked.clear()}
  if(record.status.message)feedback.textContent=record.status.message
@@ -114,50 +115,105 @@ function refs(card){
  const name=field(split,'Имя новой карточки')
  btn(split,'Перенести отмеченные фрагменты',()=>update(card,'split',{name:name.value,refs:[...checked]}))
 }
+const layers={portrait:'Портрет по оригиналу',drawing:'Фигура в одежде',base:'Анатомическая основа 18+',wardrobe:'Примерка на основе'}
+const engines={snap3:'Anima · SnapRef v3',snap2:'Anima · SnapRef v2a',ink:'FLUX · тушь и цвет',ref2:'Anima · Ref Adapter v2'}
 function generate(card){
  const setup=box(view,'panel cols'),input=box(setup),preview=box(setup)
- el(input,'h3','Создать варианты')
+ el(input,'h3','Создать образ')
+ const layer=choices(input,'Задача',layers)
  const grid=box(input,'grid')
- const angle=choices(grid,'Ракурс',views),stance=choices(grid,'Поза',poses)
+ const engine=choices(grid,'Модель',engines)
+ const bases=card.candidates.filter(c=>c.layer==='base'&&card.variant_decisions?.[c.id]==='confirmed')
+ const basis=choices(grid,'Утверждённая основа',{'':'Без основы',...Object.fromEntries(bases.map(c=>[c.id,views[c.view]+' · '+poses[c.pose]+' · '+c.id.slice(0,6)]))})
+ const angle=choices(grid,'Ракурс',{front:views.front,side:views.side,back:views.back,angle:views.angle}),stance=choices(grid,'Поза',poses)
  const expression=choices(grid,'Выражение',expressions)
- const outfit=choices(grid,'Костюм',{'':'Основная одежда',...Object.fromEntries(Object.values(card.outfits).map(x=>[x.id,x.name]))})
- const count=choices(grid,'Варианты',{'1':'1','2':'2','3':'3'},'2')
- const seed=field(grid,'Seed','42');seed.type='number';seed.min='0'
- const more=el(input,'details');el(more,'summary','Выбор оригинальных референсов')
+ const outfit=choices(grid,'Костюм',{'':'Как в оригинале',...Object.fromEntries(Object.values(card.outfits).map(x=>[x.id,x.name]))})
+ const count=choices(grid,'Варианты',{'1':'1','2':'2','3':'3'},'1')
+ const seed=field(grid,'Seed','41');seed.type='number';seed.min='0'
+ const palette=choices(grid,'Вывод',{color:'Цвет',bw:'Тушь'})
  const refs={'':'Подобрать автоматически',...Object.fromEntries(Object.values(card.refs).map((r,i)=>[r.id,r.page+' · '+(i+1)]))}
- const face=choices(more,'Лицо',refs),body=choices(more,'Фигура',refs)
+ const face=choices(grid,'Лицо из оригинала',refs),body=choices(grid,'Фигура из оригинала',refs)
+ const notes=field(input,'Дополнительные указания для рисунка','', 'textarea')
+ const pinLabel=el(input,'label','', 'row'),pin=el(pinLabel,'input')
+ pin.type='checkbox';pin.checked=true
+ el(pinLabel,'span','Зафиксировать голову из кадра')
+ const adult=el(input,'label'),check=el(adult,'input');check.type='checkbox'
+ el(adult,'span',' Это совершеннолетний вымышленный персонаж')
+ const hint=el(input,'p','','sub')
  const create=series=>task(async()=>{
+  if(!adult.hidden&&!check.checked)throw Error('Для основы подтвердите возраст персонажа.')
+  if(layer.value==='wardrobe'&&(!basis.value||!outfit.value))throw Error('Нужны утверждённая основа и костюм.')
   await api('generate',{id:card.id,revision:record.revision,view:angle.value,pose:stance.value,
-       expression:expression.value,outfit:outfit.value,count:+count.value,seed:+seed.value,face:face.value,body:body.value,series})
+       layer:layer.value,engine:engine.value,pin:!series&&!pinLabel.hidden&&pin.checked,adult:check.checked,basis:basis.parentElement.hidden?'':basis.value,
+       color:palette.value==='color',correction:notes.value,expression:expression.value,outfit:outfit.value,
+       count:+count.value,seed:+seed.value,face:face.value,body:body.value,series})
   await load()
  })
  const buttons=box(input,'row')
- const run=btn(buttons,'Создать варианты',()=>create(false),'primary')
+ const run=btn(buttons,'Создать',()=>create(false),'primary')
  const series=btn(buttons,'Собрать 4 ракурса',()=>create(true))
  if(record.status.phase==='generating')run.disabled=series.disabled=true
- el(preview,'h3','Основной образ')
- if(card.main)picture(preview,link('asset',{id:card.id,candidate:card.main}),'Подтверждённая версия','hero')
- else el(preview,'p','После сравнения с оригиналом подтвердите вариант и выберите его основным.','sub')
- const panel=box(view,'panel');el(panel,'h3','Сгенерированные варианты')
+ function sync(){
+  const p=layer.value==='portrait',w=layer.value==='wardrobe',b=layer.value==='base'
+  for(const a of [angle,stance,expression])a.parentElement.hidden=p||w
+  for(const a of [engine,count,palette,body,notes])a.parentElement.hidden=p
+  face.parentElement.hidden=!p&&!w&&engine.value==='ink'
+  body.parentElement.hidden=p||(!w&&engine.value==='ref2')||(w&&['ref2','ink'].includes(engine.value))
+  outfit.parentElement.hidden=b||p
+  basis.parentElement.hidden=!w&&(!b||!engine.value.startsWith('snap'))
+  series.hidden=p||w
+  pinLabel.hidden=w||p||angle.value!=='front'||stance.value!=='stand'||!engine.value.startsWith('snap')
+  expression.parentElement.hidden=p||w||(!pinLabel.hidden&&pin.checked)
+  if(!pinLabel.hidden&&pin.checked)expression.value='neutral'
+  adult.hidden=!b&&!w
+  hint.textContent=p?'Линии и выражение лица берутся с исходной страницы. Если цвет сильно сместился, сохранится оригинальная тушь.':
+   w?'Сначала утвердите основу. Ракурс и поза наследуются от неё. Выше воротника сохраняется исходное изображение.':
+   b?'Для взрослого героя. Сначала проверьте вид спереди. Сохраните удачный вариант и выберите его основой для остальных видов.':
+   'Новый рисунок по оригиналам. Для сохранения головы и позы при смене костюма используйте примерку.'
+  if(!pinLabel.hidden&&pin.checked)hint.textContent+=' Для одного вида выберите кадр с целой головой. Сохраняется поворот головы из кадра. Для серии фиксация отключена.'
+  preview.replaceChildren()
+  el(preview,'h3','Референсы')
+  const sources=box(preview,'gallery')
+  for(const [select,part] of [[face,'portrait'],[body,'body']]){
+   const ref=card.refs[select.value]
+   if(ref&&!select.parentElement.hidden)picture(sources,link('ref',{id:card.id,ref:ref.id,part}),ref.page)
+  }
+  if(basis.value&&!basis.parentElement.hidden)picture(sources,link('asset',{id:card.id,candidate:basis.value}),'Основа','candidate')
+  if(!sources.children.length)el(preview,'p','Выберите оригиналы, чтобы проверить кадрирование, или оставьте автоматический подбор.','sub')
+  if(card.main)picture(preview,link('asset',{id:card.id,candidate:card.main}),'Основной образ','hero')
+ }
+ for(const a of [layer,engine,face,body,basis,pin,angle,stance])a.onchange=sync
+ sync()
+ const panel=box(view,'panel');el(panel,'h3','Сравнение с оригиналами')
  if(!card.candidates.length){el(panel,'small','Пока нет вариантов.');return}
  const gallery=box(panel,'gallery')
+ const old=el(panel,'details');el(old,'summary','Архив первой версии')
+ const archive=box(old,'gallery')
  for(const item of card.candidates){
   const decision=card.variant_decisions?.[item.id]
   const label=[views[item.view],poses[item.pose],expressions[item.expression]].filter(Boolean).join(' · ')
-  const part=picture(gallery,link('asset',{id:card.id,candidate:item.id}),label,'candidate')
+  const part=picture(item.layer?gallery:archive,link('asset',{id:card.id,candidate:item.id}),item.layer?layers[item.layer]:label,'candidate')
+  if(item.layer)el(part,'small',(item.layer==='portrait'?card.refs[item.inputs[0]]?.page:label)+' · '+engines[item.engine])
+  if(item.pin)el(part,'small','Голова из оригинала','literal')
+  if(item.layer==='base')el(part,'small','Основа · '+item.id.slice(0,6))
+  if(item.basis)el(part,'small','По основе · '+item.basis.slice(0,6))
+  if(item.recipe.fit)el(part,'small','Вне маски изменено пикселей · '+item.recipe.fit.outside_changed)
+  for(const message of item.metrics?.observations||[])el(part,'small',message,'warn')
   el(part,'small',decision==='confirmed'?'Подтверждён':decision==='rejected'?'Отклонён':'Гипотеза · seed '+item.recipe.seed,
      decision==='confirmed'?'literal':'warn')
-  if(item.recommended&&decision!=='confirmed')el(part,'small','Предпочтительный по проверке лица')
+
   const info=el(part,'details');el(info,'summary','Источники и проверка')
   el(info,'small',item.generated_parts)
   if(item.parent)el(info,'small','Уточнение предыдущего варианта')
-  for(const id of new Set(item.inputs||[])){const r=card.refs[id];if(r)el(info,'small','Оригинал · '+r.page)}
-  if(item.metrics?.face_distance!=null)el(info,'small','Расстояние признаков лица: '+item.metrics.face_distance.toFixed(3))
-  for(const message of item.metrics?.observations||[])el(info,'small',message)
+  for(const id of new Set(item.inputs||[])){const r=card.refs[id];if(r)btn(info,'Оригинал · '+r.page,()=>zoom(link('ref',{id:card.id,ref:r.id,part:'portrait'}),r.page))}
+  if(!item.pin&&item.layer!=='wardrobe'&&item.metrics?.face_distance!=null)el(info,'small','Расстояние признаков лица: '+item.metrics.face_distance.toFixed(3))
+  if(item.holdout&&card.refs[item.holdout])el(info,'small','Контроль · '+card.refs[item.holdout].page)
+  if(!item.inputs.every(id=>card.refs[id])){el(part,'small','Исходники перенесены в другую карточку.','warn');continue}
   const bar=box(part,'row')
-  if(decision==='confirmed')btn(bar,'Сделать основным',()=>update(card,'primary',{candidate:item.id}))
+  if(decision==='confirmed'){if(item.layer!=='base')btn(bar,'Сделать основным',()=>update(card,'primary',{candidate:item.id}))}
   else btn(bar,'Подтвердить',()=>update(card,'approve',{candidate:item.id}))
   if(decision!=='rejected')btn(bar,'Отклонить',()=>update(card,'reject',{candidate:item.id}))
+  if(item.layer)continue
   const revise=el(part,'details');el(revise,'summary','Уточнить вариант')
   const correction=field(revise,'Что изменить')
   const retry=btn(revise,'Создать уточнение',()=>task(async()=>{
