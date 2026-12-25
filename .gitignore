@@ -3,6 +3,8 @@
 !/Start.cmd
 !/engine/
 !/engine/*.py
+!/engine/mip/
+!/engine/mip/*.py
 !/engine/*.cmd
 !/Config/
 !/Config/*.json
