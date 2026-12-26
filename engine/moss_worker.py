@@ -8,6 +8,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'engine'))
 
+from mip import moss_resident
 from mip.runtime import digest,local
 
 
@@ -59,7 +60,6 @@ def generate(opts,weights, *, single=False,resident=False,second=False):
     clear()
     loaded = None
     if resident and single:
-        from mip import moss_resident
         loaded = moss_resident.load(weights,len(records),second=second)
     if second and loaded is None:
         raise RuntimeError('Insufficient memory for second pass')
@@ -98,15 +98,6 @@ def generate(opts,weights, *, single=False,resident=False,second=False):
     model.set_model_patch_replace(skip,'dit','single_block',22)
     results = []
     reference_shapes = []
-    if second:
-        dit = model.model.diffusion_model
-        preprocess = dit.preprocess_refs
-
-        def measured(*args,**kwargs):
-            result = preprocess(*args,**kwargs)
-            reference_shapes.append(list(result.shape))
-            return result
-        dit.preprocess_refs = measured
     for name,ref,sha in records:
         now = time.perf_counter()
         counts[:] = [0,0]
@@ -118,16 +109,19 @@ def generate(opts,weights, *, single=False,resident=False,second=False):
         latent = torch.zeros_like(ref)
         torch.manual_seed(7)
         noise = comfy.sample.prepare_noise(latent,7)
-        out = comfy.sample.sample(model,noise,steps,3.,'er_sde','simple',
-                                  add(positive),add(negative),latent,denoise=1.,seed=7)
+        reuse = run_mode['mode']==moss_resident.VERSION
+        with moss_resident.shared_reference(model.model.diffusion_model,torch,enabled=reuse) as tokens:
+            out = comfy.sample.sample(model,noise,steps,3.,'er_sde','simple',
+                                      add(positive),add(negative),latent,denoise=1.,seed=7)
+        reference_shapes.extend(tokens['shapes'])
+        if tokens['calls']:
+            run_mode.update(reference_calls=tokens['calls'],reference_hits=tokens['hits'],
+                            reference_mib=tokens['bytes_saved']//2**20)
         if counts[1]<steps-2:
             raise RuntimeError('Negative branch skip unsupported by this runtime')
         results.append((name,out.cpu(),sha,round(time.perf_counter()-now,3)))
-    if second:
-        dit.preprocess_refs = preprocess
-        del preprocess,dit,measured
-        if not reference_shapes:
-            raise RuntimeError('Missing reference tokens')
+    if second and not reference_shapes:
+        raise RuntimeError('Missing reference tokens')
     del model
     clear()
     for name,samples,sha,seconds in results:

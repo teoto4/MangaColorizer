@@ -11,6 +11,79 @@ sys.path.insert(0,str(ROOT/'engine'))
 from mip import moss_resident as mr, moss_color as mc
 
 
+class Tensor:
+    device = 'cuda'
+    dtype = 'mock'
+    shape = (1,9)
+
+    def __init__(self,id):
+        self.id = id
+
+    def detach(self):
+        return self
+
+    def clone(self):
+        return Tensor(self.id)
+
+    def numel(self):
+        return 9
+
+    def element_size(self):
+        return 2
+
+
+class Runtime:
+    @staticmethod
+    def equal(a,b):
+        return a.id==b.id
+
+    @staticmethod
+    def is_inference_mode_enabled():
+        return True
+
+
+class Block:
+    def preprocess_refs(self,latents,*unused,**kwargs):
+        return Tensor(latents[0].id)
+
+
+class Shared(unittest.TestCase):
+    def test_one_page_lifetime_and_equal_contents(self):
+        dit = Block()
+        with mr.shared_reference(dit,Runtime,enabled=True) as info:
+            a = Tensor(1)
+            first = dit.preprocess_refs([a])
+            self.assertIs(first,dit.preprocess_refs([Tensor(1)]))
+            a.id = 2
+            self.assertIsNot(first,dit.preprocess_refs([a]))
+        self.assertEqual((info['calls'],info['hits'],info['bytes_saved']),(3,1,18))
+        self.assertNotIn('preprocess_refs',vars(dit))
+        with mr.shared_reference(dit,Runtime,enabled=True):
+            self.assertIsNot(first,dit.preprocess_refs([Tensor(1)]))
+
+    def test_skip_options_several_and_non_resident(self):
+        dit = Block()
+        x = Tensor(1)
+        with mr.shared_reference(dit,Runtime,enabled=True) as info:
+            first = dit.preprocess_refs([x])
+            for args,kwargs in [(([x,x],),{}),(([x],{}),{}),(([x],),dict(transformer_options={}))]:
+                self.assertIsNot(first,dit.preprocess_refs(*args,**kwargs))
+        self.assertEqual(info['hits'],0)
+        with mr.shared_reference(dit,Runtime,enabled=False) as info:
+            self.assertIsNot(dit.preprocess_refs([x]),dit.preprocess_refs([x]))
+        self.assertEqual(info['calls'],0)
+
+    def test_restore_even_after_interruption(self):
+        dit = Block()
+        def override(ref):
+            raise InterruptedError()
+        dit.preprocess_refs = override
+        with self.assertRaises(InterruptedError):
+            with mr.shared_reference(dit,Runtime,enabled=True):
+                dit.preprocess_refs([Tensor(2)])
+        self.assertIs(dit.preprocess_refs,override)
+
+
 class Weights(unittest.TestCase):
     def test_limit_to_one_pinned_donor(self):
         names = dict(moss='moss_image_base_bf16.safetensors',mosslora='MOSS_MangaColorist_v1.safetensors')

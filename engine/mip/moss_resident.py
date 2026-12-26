@@ -3,6 +3,7 @@
 A dedicated worker owns this instance. Never use an in-place fold on a cached,
 shared or offloaded model. No persistent weights are modified.
 """
+from contextlib import contextmanager
 from pathlib import Path
 
 from .runtime import digest
@@ -12,6 +13,53 @@ BASE = 'cacd158728a1fb9e57c408a922b54752ec71fceb566b3821269927964e62b41f'
 ADAPTER = '610cf383d4d35a71200dae848e0a6ebfa554f7405ead59bc72cac8cc41c12082'
 MIN_FREE = 14 * 1024**3
 
+
+@contextmanager
+def shared_reference(dit,torch,*,enabled):
+    """Reuse the read-only reference K/V for identical branches of one sample.
+
+    This context belongs to a private inference worker. No reference or token
+    survives sampling. Never cache calls with extra options or several inputs.
+    """
+    info = dict(calls=0,hits=0,bytes_saved=0,shapes=[])
+    if not enabled:
+        yield info
+        return
+    original = dit.preprocess_refs
+    previous = vars(dit).get('preprocess_refs')
+    saved = result = None
+
+    def compute(latents,*args,**kwargs):
+        nonlocal saved,result
+        info['calls'] += 1
+        eligible = (not args and not kwargs and torch.is_inference_mode_enabled()
+                    and type(latents) in (tuple,list) and len(latents)==1)
+        if eligible and saved is not None:
+            v = latents[0]
+            if (v.device==saved.device and v.dtype==saved.dtype and v.shape==saved.shape
+                    and torch.equal(v,saved)):
+                info['hits'] += 1
+                info['bytes_saved'] += result.numel()*result.element_size()
+                info['shapes'].append(list(result.shape))
+                return result
+        data = original(latents,*args,**kwargs)
+        info['shapes'].append(list(data.shape))
+        if eligible and saved is None:
+            saved = latents[0].detach().clone()
+            result = data
+        elif not eligible:
+            saved = result = None
+        return data
+
+    dit.preprocess_refs = compute
+    try:
+        yield info
+    finally:
+        if previous is None:
+            del dit.preprocess_refs
+        else:
+            dit.preprocess_refs = previous
+        saved = result = None
 
 def eligible(weights, free, samples, *, second=False):
     adapter = 'moss_colorize_v5.safetensors' if second else 'MOSS_MangaColorist_v1.safetensors'
