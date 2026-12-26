@@ -94,6 +94,9 @@ async function pick(){
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],castChoice?.color_generator||color_generator)
  const colorHelp=el(card,'p','','file-help')
+ const bookBox=box(card,'book-choice')
+ const bookCheck=check(bookBox,'В конце сверить цвет волос по всей главе', {active:!!castChoice?.book_palette},'active',()=>{})
+ const bookInfo=el(bookBox,'p','','file-help')
  function colorChanged(){
    model.style.display=['legacy','context','moss','moss_plus'].includes(engine.value)?'none':''
    if(engine.value==='moss_plus'){
@@ -110,8 +113,8 @@ async function pick(){
    }
    colorHelp.textContent=engine.value==='legacy'?'Знакомая раскраска Start.':(engine.value==='precise'?'Ближе к яркости оригинала. На светлых участках цвет может быть мягче.':'Выразительнее свет и тени. Для проверки линий сравните с Precise.')+' Контрольный вариант сохраняется в Logs.'
  }
- engine.onchange=colorChanged;colorChanged()
- const setup=()=>({color_engine:engine.value,color_generator:['context','moss','moss_plus'].includes(engine.value)?'flux':generator.value})
+ engine.onchange=()=>{colorChanged();sync()};colorChanged()
+ const setup=()=>({color_engine:engine.value,book_palette:bookCheck.checked&&!bookCheck.disabled,color_generator:['context','moss','moss_plus'].includes(engine.value)?'flux':generator.value})
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
  el(row,'div',null,'spacer')
@@ -151,6 +154,11 @@ async function pick(){
    const chain=n>1&&parts.every((p,i)=>p&&p[1]===parts[0][1]&&p[3]===parts[0][3]&&(!i||+p[2]===+parts[i-1][2]+1))
    const chapter=/^(full[ _-]?manga(?:[ _-]+original)?|chapter|глава|манга)([ _-]*\d+)?$/i.test(chooser.value.split(/[\\/]/).pop())
    const split=mode.value==='single'||(mode.value==='auto'&&!chain&&!chapter)
+   const bookVisible=engine.value==='moss_plus'&&cast_ready&&!personal
+   bookBox.hidden=!bookVisible
+   bookCheck.disabled=!bookVisible||split||n<4
+   bookInfo.textContent=bookCheck.disabled?'Нужна одна глава из четырёх или более страниц.':
+      'Использует портреты из оригинала и учитывает освещение. Если цвет изменится, сохранит ещё одну версию в Result / Books. Страницы MOSS+ останутся на месте.'
    if(cast){
     cast.disabled=!n||(n>1&&split)
     cast.title=n>1&&split?'Выберите режим «Одна глава» или один лист':'Сопоставить оригинальные портреты без раскраски'

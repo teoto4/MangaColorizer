@@ -48,6 +48,8 @@ class Session:
         self.current=0
         self.status=dict(phase='pick')
         self.color_options={}
+        self.book_requested=False
+        self.records=[]
         self.gallery=None
         self.studio=None
         self.atelier=None
@@ -212,6 +214,8 @@ class Session:
         return plan
     def progress(self,*,record=None,**changes):
         self.status.update(**changes)
+        if record is not None and self.book_requested:
+            self.records.append(Path(record))
         if record is None or self.gallery is None:
             return
         # A missing optional preview must not turn a saved rendering into a failure.
@@ -222,9 +226,46 @@ class Session:
         except Exception as exc:
             print('Обработанная страница недоступна для сравнения.',exc,flush=True)
 
+    def request_book(self,requested,engine,config):
+        self.book_requested=False
+        if not requested:return
+        if (self.personal or engine!='moss_plus' or config['mode']!='chapter'
+                or config['format']!='PNG' or self.selection['mode']!='chapter' or len(self.files)<4):
+            raise ValueError('Для сверки выберите одну главу из четырёх или более страниц, чистый MOSS+ и PNG.')
+        self.book_requested=True
+
+    def review_book(self):
+        from mip import book_review
+        from mip.runtime import local_gpu_job
+        if len(self.records)!=len(self.files):
+            return 'Пропущена сверка палитры, глава неполная. '
+        def progress(i,n,title):
+            self.status.update(message=f'{title} · {i} из {n}')
+        log=self.records[0].parent
+        try:
+            with local_gpu_job(ROOT),batch.Stop(log) as stop:
+                folder,report=book_review.publish(ROOT,log,paths=self.files,expected=self.records,
+                                                 progress=progress,stop=stop)
+        except InterruptedError:
+            return 'Сверка палитры остановлена. '
+        except Exception as exc:
+            traceback.print_exc()
+            return f'Сверка палитры пропущена · {str(exc)[:155]}. '
+        if folder is None:
+            return 'Сверка по главе завершена. Для смены цвета недостаточно оснований. '
+        note=''
+        try:
+            with self.lock:
+                self.gallery.add_book(folder,report)
+        except Exception:
+            traceback.print_exc()
+            note='В окне сравнения доступна только первоначальная раскраска. '
+        return f"Уточнены оттенки волос на {report['changed']} стр. Вариант главы в {folder}. {note}"
+
     def process(self,plan,first=0,*,use_studio=True):
         from mip.color_compare import Gallery
         self.gallery=Gallery(ROOT)
+        self.records=[]
         config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
         if not self.personal:
             plan=None
@@ -260,6 +301,9 @@ class Session:
             msg+='Остановка по запросу. '
             if not result and done<len(pages):
                 msg+=f'Продолжить можно со страницы {pages[done].name}. '
+        if (self.book_requested and not result and not first and not self.status.get('stopped')
+                and done==len(self.files)):
+            msg+=self.review_book()
         changes=sum(bool(v.get('warning')) for v in self.gallery.pages)
         if changes:
             msg+=f'Резервный режим на {changes} стр. '
@@ -403,6 +447,7 @@ def serve(session,launch=True,start_page=''):
                     cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
                     engine,generator=options(cfg,body.get('color_engine'),body.get('color_generator'))
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
+                    session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))

@@ -135,6 +135,32 @@ class Gallery:
                        portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,
                        seconds=round(job.get('seconds',0),1) or None)))
 
+    def add_book(self,folder,report):
+        """Show the verified MOSS+ file and the chapter copy side by side."""
+        directory = local(self.root/'Result'/'Books',Path(folder))
+        if (report.get('status')!='hypothesis' or len(report['pages'])!=len(self.pages)
+                or not self.pages or report['count']!=len(self.pages)):
+            raise ValueError('Несовместимое сравнение главы.')
+        updated = []
+        additions = Gallery(self.root)
+        for page,out in zip(self.pages,report['pages']):
+            variants = page['variants'].copy()
+            current = variants['result']
+            if (page['title']!=out['name'] or out['source']['output']!=self.assets[current][2]
+                    or out['source']['page']!=self.assets[variants['scan']][2]
+                    or out['ink_errors'] or out['luma_errors'] or 'beforebook' in variants):
+                raise ValueError('Изменился порядок или версия результатов.')
+            variants['beforebook'] = current
+            variants['result'] = additions.image(directory,out['name'],out['sha256'])
+            labels = dict(page.get('labels',{}),beforebook=page['mode'])
+            n = out['changed']
+            note = (f'Сверка по всей главе · уточнены оттенки волос на {n:,} пикс.'.replace(',',' ')
+                    if n else 'Сверка по всей главе · оставлена исходная раскраска.')
+            updated.append(dict(page,variants=variants,mode='MOSS+ · по главе',
+                                labels=labels,notes=[*page['notes'],note]))
+        self.assets.update(additions.assets)
+        self.pages = updated
+
     def read(self,key):
         if key not in self.assets:
             raise ValueError('Нет такого изображения.')
