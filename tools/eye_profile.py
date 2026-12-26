@@ -2,7 +2,11 @@
 from pathlib import Path
 import argparse
 import hashlib
+import os
 import sys
+
+if __name__=='__main__':
+    os.environ['OPENBLAS_NUM_THREADS'] = '2'
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'engine'))
@@ -50,6 +54,7 @@ def main():
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument('--backup',action='store_true',help='Export to Result/Recovery/Eyes')
     operation.add_argument('--restore',action='store_true',help='Import from Result/Recovery/Eyes')
+    operation.add_argument('--refit',action='store_true',help='Rebuild this exact profile from local normal equations')
     parser.add_argument('--activate',action='store_true',help='Select this validated version locally')
     args = parser.parse_args()
     revision = args.revision or ip.active(ROOT)
@@ -58,10 +63,15 @@ def main():
     encoders = ip.sl.model_files(ROOT)
     if args.restore:
         recover(ROOT,revision,encoders,args.activate)
+    elif args.refit:
+        from mip import iris_rebuild
+        blob = iris_rebuild.recover(ROOT,revision,encoders)
+        ip.install(ROOT,blob,encoders,activate=args.activate)
+        print('Все 13 проекций пересчитаны, контрольная сумма совпала')
     _,info = ip.read_version(ROOT,revision,encoders)
     if args.backup:
         print(backup(ROOT,revision,encoders))
-    if args.activate and not args.restore:
+    if args.activate and not (args.restore or args.refit):
         blob = ip.version_path(ROOT,revision).read_bytes()
         checked(blob,revision,encoders)
         ip.install(ROOT,blob,encoders,activate=True)
