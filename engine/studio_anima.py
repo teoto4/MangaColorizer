@@ -1,4 +1,5 @@
 """One-shot private Comfy backend for Studio. No HTTP, network models or custom-node discovery."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -148,8 +149,15 @@ def run(jobs):
                 patched,torch.zeros((1,4,job['height']//8,job['width']//8)))
         noise=comfy.sample.prepare_noise(latent,job['seed'])
         mask=pixels(job['mask'])[...,0] if job.get('mask') else None
-        result=comfy.sample.sample(patched,noise,job['steps'],job['cfg'],job['sampler'],'simple',pos,neg,
-                                   latent,denoise=job.get('denoise',1.),noise_mask=mask,seed=job['seed'])
+        scope = nullcontext()
+        if job.get('sides'):
+            sys.path.insert(0,str(Path(__file__).resolve().parent))
+            from mip import atelier_space
+            from snap.comfyui_nodes import snapref
+            scope = atelier_space.route(snapref,job)
+        with scope as spatial:
+            result=comfy.sample.sample(patched,noise,job['steps'],job['cfg'],job['sampler'],'simple',pos,neg,
+                                       latent,denoise=job.get('denoise',1.),noise_mask=mask,seed=job['seed'])
         image=vae.decode(result)
         if image.ndim==5:
             image=image[:,0]
@@ -157,6 +165,8 @@ def run(jobs):
         if tuple(rgb.shape)!=(job['height'],job['width'],3) or np.std(rgb)<2:
             raise RuntimeError(f'Bad image: {rgb.shape}')
         Image.fromarray(rgb).save(path)
+        if spatial is not None:
+            atelier_space.receipt(path,job,spatial)
         if job['engine']=='role31':
             studio_role.receipt(path,job,role_stats)
         if job.get('body'):

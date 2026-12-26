@@ -319,7 +319,20 @@ def serve(session,launch=True,start_page=''):
             if self.headers.get('Host')!=host or not path.startswith(token):return self.reply({},404)
             key=path[len(token):]
             if post:
-                if self.headers.get('Origin')!='http://'+host or self.headers.get('X-Guide')!='1':return self.reply({},403)
+                if self.headers.get('Origin')!='http://'+host or self.headers.get('X-Guide')!='1':
+                    # Flush the refusal before closing. On Windows closing a socket
+                    # with a small unread POST body can reset it before the client
+                    # receives the 403. Never parse or dispatch the rejected body.
+                    self.reply({},403)
+                    self.close_connection=True
+                    try:
+                        size=int(self.headers.get('Content-Length','0'))
+                        if 0<size<=65536:
+                            self.connection.settimeout(.1)
+                            self.rfile.read(size)
+                    except (ValueError,OSError):
+                        pass
+                    return
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<4_000_000:return self.reply({},400)
                 body=json.loads(self.rfile.read(length))

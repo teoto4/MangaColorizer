@@ -70,6 +70,9 @@ def verify(root, jobs, cache):
     if any(job['refs'] and job['engine']!='role31' for job in jobs):
         keys.append('loras/snapref_v3.safetensors')
     for job in jobs:
+        if job.get('sides'):
+            from . import atelier_space
+            atelier_space.parameters(job)
         for record in job.get('adapters',[]):
             key = 'loras/'+record['file']
             sha = record['sha256']

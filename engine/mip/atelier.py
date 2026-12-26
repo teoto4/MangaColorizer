@@ -175,6 +175,13 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             except (OSError,ValueError,TypeError,KeyError) as exc:
                 receipt['frame_error'] = str(exc)[:200]
                 break
+        if job.get('sides'):
+            from . import atelier_space
+            try:
+                trace = atelier_space.verify(job,store.read(source.with_suffix('.spatial.json')),sha)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                receipt['frame_error'] = str(exc)[:200]
+                break
         if job['engine']=='moss4':
             try:
                 trace = store.read(source.with_suffix('.moss.json'))
@@ -207,6 +214,14 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             observations = reader.compare(scoring,result,expected=2 if layout['cast'] in plan.DUOS else 1)
         except Exception as exc:
             observations = dict(status='unavailable',reason=str(exc)[:200])
+        if reader is not None and layout['cast'] in plan.DUOS:
+            try:
+                from . import atelier_heads
+                observations['heads'] = atelier_heads.observe(reader.head,image)
+            except Exception as exc:
+                observations['heads'] = dict(status='unavailable',reason=str(exc)[:180])
+        if job.get('sides'):
+            observations['sides'] = atelier_space.observation(job,observations)
         if auditor is not None:
             try:
                 observations['appearance'] = auditor.inspect(scoring,image,observations,layout['mood'])

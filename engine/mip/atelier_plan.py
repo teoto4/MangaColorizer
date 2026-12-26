@@ -87,12 +87,13 @@ DUOS = ('couple','women','men')
 MODES = {'auto':('Автоматически',''),'char':('Только внешность',''),'cs':('Внешность и рисунок','')}
 BACKBONES = {'base':('Anima Base 1.0',''),'aesthetic':('Anima Aesthetic 1.1',''),
              'moss':('MOSS · SnapRef 4','')}
+SIDES = {'off':('Свободное расположение',''),'left':('Первый герой слева',''),'right':('Первый герой справа','')}
 MENU = dict(media=MEDIA,cast=CHARS,style=STYLES,setting=SETTINGS,outfit=WEAR,pose=POSES,angle=ANGLES,
-            light=LIGHTS,mood=MOODS,identity=MODES,backbone=BACKBONES)
+            light=LIGHTS,mood=MOODS,identity=MODES,backbone=BACKBONES,sides=SIDES)
 DEFAULTS = dict(media='scene',cast='woman',style='cel',setting='portrait',outfit='automatic',pose='head',
                 angle='free',light='auto',mood='free',identity='auto',backbone='base',size='portrait',
                 seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',gesture='',
-                profile='',body=None)
+                profile='',body=None,sides='off')
 NEGATIVE = ('worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, '
             'watermark, signature, photo, photorealistic, 3d, live action, young, child, teen, chibi, school uniform, '
             'deformed hands, extra fingers, extra arms, multiple views, speech bubble, text')
@@ -154,6 +155,9 @@ def validate(data):
         raise ValueError('Для двоих нужны разные образцы персонажей.')
     if duo and obj['first'] and not obj['second']:
         raise ValueError('Выберите второй портрет или создайте пару по описанию.')
+    if obj['sides']!='off':
+        if not duo or obj['backbone']=='moss' or not obj['second'] or obj['look']:
+            raise ValueError('Для расстановки выберите двух героев с портретами в Anima без отдельного стиля.')
     if not obj['first'] and obj['identity']!='auto':
         raise ValueError('Для переноса внешности нужен портрет.')
     if obj['look'] and obj['look'] in (obj['first'],obj['second']):
@@ -226,6 +230,8 @@ def recipe(layout,ref_paths):
                refs=[str(p) for p in ref_paths],reference_mode=mode,two_characters=duo and has_cast,
                weight_2=1.,fidelity=1.,text=prompt,negative=', '.join(avoid),width=width,height=height,
                seed=layout['seed'],steps=layout['steps'],cfg=4.5,sampler='euler')
+    if layout.get('sides','off')!='off':
+        job['sides'] = layout['sides']
     if layout['backbone']=='moss':
         job.update(engine='moss4',cfg=4.,slg=22,scheduler='simple')
     if layout.get('body'):

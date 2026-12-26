@@ -35,6 +35,8 @@ def observation(reader,im):
 
 def ownership(report,width):
     """Match by image evidence rather than by prompt order."""
+    if report.get('heads',{}).get('status') in ('extra','unavailable'):
+        return None
     expected = report.get('expected')
     faces = report.get('faces',[])
     if report.get('status')!='measured' or expected not in (1,2) or len(faces)!=expected:
