@@ -1,5 +1,5 @@
 # Optional local research runtime. Requires the original Restore.ps1 environment.
-param([switch]$VerifyOnly,[switch]$Atelier)
+param([switch]$VerifyOnly,[switch]$Atelier,[switch]$MossRef,[switch]$Pose)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $runtime = Join-Path $PSScriptRoot 'engine/studio_runtime'
@@ -55,6 +55,14 @@ if ($LASTEXITCODE) { throw 'Check isolated Studio landmarks runtime.' }
 $weights = @(Get-Content 'studio-weights.json' -Raw | ConvertFrom-Json)
 if ($Atelier) {
     $weights += @(Get-Content 'Config/atelier-weights.json' -Raw | ConvertFrom-Json)
+}
+if ($MossRef) {
+    $snapshot = Get-Content 'Config/atelier-moss.json' -Raw | ConvertFrom-Json
+    $weights += @($snapshot.adapter)
+}
+if ($Pose) {
+    $poseSnapshot = Get-Content 'Config/atelier-pose.json' -Raw | ConvertFrom-Json
+    $weights += @($poseSnapshot.adapter)
 }
 foreach ($row in $weights) {
     $dest = Join-Path "$runtime/comfy/models" $row.path

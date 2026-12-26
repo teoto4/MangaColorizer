@@ -89,6 +89,104 @@ class Atelier(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan.recipe(q,[])
 
+    def test_moss4_planning(self):
+        import studio_moss
+        for fields,mode,reserved in [({},'cs',1.35),({'first':'a'},'cs',1.35),
+            (dict(cast='men',first='a',second='b'),'cs',6.8),
+            (dict(cast='men',first='a',second='b',identity='char'),'char',5.6),
+            (dict(cast='couple',first='a',second='b',look='c'),'mix',5.6)]:
+            q = plan.validate(dict(backbone='moss',steps=28,**fields))
+            jobs,_ = atelier.plan_batch(self.root,q,self.root,fields)
+            self.assertEqual(atelier.worker_script(self.root,jobs).name,'studio_moss.py')
+            self.assertEqual(studio_moss.reserve(jobs),reserved)
+            j = jobs[0]
+            self.assertEqual((j['engine'],j['cfg'],j['slg'],j['scheduler']),('moss4',4.,22,'simple'))
+            self.assertEqual(j['reference_mode'],mode)
+        with self.assertRaises(ValueError):
+            plan.validate(dict(backbone='moss',style='nero'))
+
+    def test_moss4_proof(self):
+        (self.root/'engine/studio_moss.py').write_text('# test fixture')
+        def worker(root,folder,jobs,progress):
+            for job in jobs:
+                fixture(job)
+                path = Path(job['output'])
+                store.write(path.with_suffix('.moss.json'),dict(sha256=digest(path),slg=[28,28],
+                            read_count=28 if job['refs'] and active else 0))
+            return 0
+        active = True
+        data = dict(backbone='moss',media='acting',steps=28)
+        study = self.render(data,worker)
+        self.assertEqual([x['runtime']['read_count'] for x in study['frames']],[0,28,28,28])
+        active = False
+        key = atelier.new_run()
+        with self.assertRaises(ValueError):
+            self.render(data,worker,key)
+        receipt = store.find_receipt(self.root,key)
+        self.assertEqual(receipt['status'],'incomplete')
+        self.assertEqual([x['id'] for x in receipt['frames']],['anchor'])
+        self.assertIn('референса',receipt['frame_error'])
+
+    def test_geometry_plan_and_proof(self):
+        from mip import atelier_pose as geom
+        (self.root/'engine/studio_pose.py').write_text('# test fixture')
+        for name in geom.menu()['templates']:
+            pose = geom.validate(dict(source=name))
+            self.assertEqual(len(pose['points']),17)
+            pose['points'][0][0] = 0
+            self.assertNotEqual(geom.validate(dict(source=name))['points'][0][0],0)
+            self.assertEqual(geom.draw(pose).size,(1024,1024))
+        def worker(root,folder,jobs,progress):
+            for j in jobs:
+                self.assertEqual((j['width'],j['height']),(1024,1024))
+                self.assertNotIn('head and shoulders',j['text'])
+                self.assertEqual(j['body']['sha256'],digest(folder/'body.png'))
+                self.assertEqual(j['body']['strength'],.9)
+                fixture(j)
+                path = Path(j['output'])
+                store.write(path.with_suffix('.body.json'),dict(adapter=j['body']['model'],pose=j['body']['sha256'],
+                            sha256=digest(path),layers=508,projections=60,calls=60 if active else 59))
+            return 0
+        active = True
+        req = dict(count=2,body=dict(source='step',weight=90))
+        with patch.object(geom,'measure',return_value={'hits':8}):
+            study = self.render(req,worker)
+        self.assertEqual(study['request']['pose'],'free')
+        self.assertEqual(study['request']['size'],'square')
+        self.assertEqual([x['observations']['pose']['hits'] for x in study['frames']],[8,8])
+        active = False
+        with self.assertRaises(ValueError):
+            self.render(req,worker)
+
+    def test_geometry_invalid(self):
+        for body in (True,{},dict(source='step',weight=True),dict(source='step',weight=170),
+                     dict(points=[[100,100]]*17),dict(source='none'),dict(source='rise',stroke=[]),
+                     dict(source='step',points=[[10,20]]),dict(source='bound',points=[[100,1024]]*17),
+                     dict(source='dance',path='x')):
+            with self.subTest(data=str(body)[:30]),self.assertRaises(ValueError):
+                plan.validate({'body':body})
+        for row in [dict(media='looks'),dict(cast='couple'),dict(backbone='moss')]:
+            with self.assertRaises(ValueError):
+                plan.validate(dict(row,body=dict(source='chair')))
+
+    def test_geometry_observations(self):
+        from mip import atelier_pose as geom
+        import numpy as np
+        body = geom.validate(dict(source='side'))
+        scores = np.ones((17,3),'f')
+        scores[:,:2] = body['points']
+        scores[5,0] += 90
+        scores[6,2] = .12
+        picture = Image.new('RGB',(1024,1024))
+        with patch.object(geom,'detect',return_value=(-90,scores)):
+            m = geom.measure(picture,body)
+            self.assertEqual((m['hits'],m['visible'],m['estimate']),(10,11,-90))
+            self.assertEqual((m['limbs'].count('hit'),m['limbs'].count('miss'),m['limbs'].count('absent')),(10,1,1))
+            self.assertEqual(geom.transfer(picture)['uncertain'],[6])
+            scores[6:10,2] = .1
+            with self.assertRaises(ValueError):
+                geom.transfer(picture)
+
     def test_page_order_and_unconfirmed_history(self):
         entry = self.render(dict(media='triptych',text='wide\nreaction\nending',style='ink',seed=25))
         key = entry['run']
@@ -202,9 +300,11 @@ class Atelier(unittest.TestCase):
                 self.assertEqual(status('atelier/generate',{},False),403)
                 self.assertEqual(status('atelier/asset?id=../x.01'),400)
                 self.assertEqual(status('atelier/generate',{'pose':'bad'}),400)
+                self.assertEqual(status('atelier/pose',{'id':'x'},False),403)
+                self.assertEqual(status('atelier/pose',{'id':'../foo.01'}),400)
                 self.assertEqual(status('atelier/status'),200)
                 session.atelier.status = dict(phase='drawing',run=atelier.new_run())
-                for route in ['close','paint','automatic','studio/train','studio/generate','atelier/generate']:
+                for route in ['close','paint','automatic','studio/train','studio/generate','atelier/generate','atelier/pose']:
                     self.assertEqual(status(route,{}),409)
                 self.assertEqual(status('atelier/stop',{}),200)
                 self.assertTrue(session.atelier.status.get('stopping'))

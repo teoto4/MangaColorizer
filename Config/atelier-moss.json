@@ -1,0 +1,29 @@
+{
+  "adapter": {
+    "path": "loras/snapref_moss_v4.safetensors",
+    "bytes": 2906824000,
+    "sha256": "0246b96a35a138c0a989f8f4b0cc79a142fad9ba62fe57accea93444f209f33c",
+    "url": "https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4/resolve/05ca53f158e86d431da232d251ebda0e8f11b16b/snapref_moss_v4.safetensors"
+  },
+  "sources": {
+    "__init__.py": "8e5c63dd5bf3fc7c8138b8d392e6bae415ea9a6f7a3e0cad7fbcf399776dd37e",
+    "core/__init__.py": "197e3861ea14749d4436f4d9ed87cddaaf865d48669b339ab5cc8363c8c079b4",
+    "core/adapter.py": "367a00936acfcbc3e1e700d02c9a927ba56e4a03ee23fa0015b223fd635bf556",
+    "core/attn.py": "9465712fa7c56eb1916c8b093811086256bf0a6e65badd0ab479b36bd7912461",
+    "core/compat.py": "6f443c907b7b857cb3efa041a190ad530efa76af8a4ce08944be58981a50e2c7",
+    "core/imaging.py": "029a9f1cba0caeda062ae72676284e3db7ac6c42766888e288f7816de3e9f960",
+    "core/lora.py": "4b40cfab0102787a5614c305668c5cf1db3c43055eaef1166548eff377711772",
+    "core/matting.py": "113ad54834f24fc1f9d3ae9e9bcf80ec323e7346d69729adf77b2c6fbcc42a6b",
+    "core/runtime.py": "77f2dd96e5049d282882ec683dea1e7340828ad2d0eca1a713e4126e321004db",
+    "nodes.py": "a02b291b648d8ff0210bfb1818e020900097321bcd9d984ad01796d87a6c0055",
+    "tests/conftest.py": "89e164c729c636c3eb9cfc0d936eceec1d9f5495647151160f4f23fc5ecd47dc",
+    "tests/fake_moss.py": "41e27bf27aef3c844c5b32f812dca4009ea78eedbfe2ed4aaa02c44ff0e1372c",
+    "tests/mutation_check.py": "653610d7fe2c20460be2a0bc02dd743c8a13bd077af705d2c5c2b6ad982ac3fd",
+    "tests/test_package.py": "2865f8331f146d0f6a39f7af219bbd461c3b5e424905715ec6fbfae3bb719d84",
+    "tests/test_parity_training_code.py": "89cf8df260a308bf72c29807060c37e24e38eed69fefa1d8b3e2f4d1d1449278",
+    "tests/test_runtime.py": "52f180b71924401ac0dfa621fcbcfb9c94727741d19ed54ab9475eec81bb5ff1",
+    "tools/bundle_v4.py": "659a5c2a534b9eefb54a493777e209e0cb6632730c8ada469e3d909a8c5043c6",
+    "tools/convert_adapter.py": "3b4e12a2e99b5f88e71c53c6b6e3cd3e79a15308d533b11d0c08b094524b63d3",
+    "tools/make_workflows.py": "82b48a9a4b41ee3af69c9699f7c6972bffab5431d02dd8ea149df9f003993f70"
+  }
+}

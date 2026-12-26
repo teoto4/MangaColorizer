@@ -42,6 +42,26 @@ def sign(root, registry, cache, key):
 
 
 def verify(root, jobs, cache):
+    if jobs[0]['engine']=='moss4':
+        from . import context_backends as back
+        cfg = read(root/'Config/moss-probe.json')
+        names = ('moss','mossclip')
+        back.weights(root,names,cache,pack='moss')
+        checksums = {cfg[k]['name']:cfg[k]['sha256'] for k in names}
+        vae = next(x for x in read(root/'artifacts.json') if x['kind']=='model' and x['name']=='flux2-vae.safetensors')
+        path = local(root/'models',Path(vae['name']))
+        stamp = str(path),path.stat().st_size,path.stat().st_mtime_ns,vae['sha256']
+        if stamp not in cache:
+            if digest(path)!=vae['sha256']:
+                raise ValueError('Изменились веса VAE для MOSS.')
+            cache[stamp] = True
+        checksums[path.name] = vae['sha256']
+        if any(job['refs'] for job in jobs):
+            manifest = root/'Config/atelier-moss.json'
+            spec = read(manifest)['adapter']
+            checksums[spec['path']] = sign(root,{'moss4':spec},cache,'moss4')
+            checksums[manifest.name] = digest(manifest)
+        return checksums
     catalog = {row['path']:row for path in ('studio-weights.json','Config/atelier-weights.json')
                for row in read(root/path)}
     keys = ['text_encoders/qwen_3_06b_base.safetensors','vae/qwen_image_vae.safetensors',
@@ -51,6 +71,10 @@ def verify(root, jobs, cache):
         keys.append('loras/snapref_v3.safetensors')
     if any(job.get('adapters') for job in jobs):
         keys.append('loras/neromashin_v1.safetensors')
+    if any(job.get('body') for job in jobs):
+        body = read(root/'Config/atelier-pose.json')['adapter']
+        catalog[body['path']] = body
+        keys.append(body['path'])
     return {key:sign(root,catalog,cache,key) for key in keys}
 
 

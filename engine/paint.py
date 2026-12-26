@@ -71,6 +71,8 @@ def merge(g,rgb,fast):
 
 def read(path):
     with Image.open(path) as im:
+        if im.format=='WEBP' and im.n_frames!=1:
+            raise ValueError('Выберите отдельную страницу WebP без анимации.')
         im=ImageOps.exif_transpose(im)
         if 'A' in im.getbands() or 'transparency' in im.info:
             rgba=im.convert('RGBA')

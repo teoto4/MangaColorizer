@@ -41,10 +41,10 @@ header .local{color:var(--mint);font-size:12px;display:flex;gap:7px;align-items:
 .local:before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
 .ghost{color:var(--sub);background:transparent;border-color:transparent;padding:5px 6px}
 .lite{padding:5px 9px;font-size:12px}
-.frame{display:grid;grid-template-columns:352px minmax(0,1fr) 230px;height:calc(100dvh - 60px)}
+.frame{display:grid;grid-template-columns:352px minmax(0,1fr) 230px;grid-template-rows:minmax(0,1fr);height:max(560px,calc(100dvh - 60px))}
 aside{background:var(--side);min-width:0;scrollbar-width:thin;scrollbar-color:#434651 transparent}
 form{display:flex;flex-direction:column;min-height:0;height:100%}
-#setup{border-right:1px solid var(--line)}
+#setup{border-right:1px solid var(--line);min-height:0}
 #params,#archive{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#434651 transparent}
 .block{padding:16px 19px;display:grid;gap:12px;border-bottom:1px solid var(--line)}
 .block:last-child{border:0}
@@ -74,7 +74,7 @@ details>summary:after{content:'＋';float:right;color:var(--sub)}
 details[open]>summary:after{content:'−'}
 details[open]>summary{margin-bottom:10px}
 .column{display:grid;gap:10px}
-.setup-foot{padding:14px 19px 16px;border-top:1px solid var(--line);background:#1b1d22;margin-top:auto}
+.setup-foot{flex-shrink:0;padding:14px 19px 16px;border-top:1px solid var(--line);background:#1b1d22;margin-top:auto}
 .setup-foot small{display:block;line-height:1.35}
 #generate{background:var(--accent);color:#271c18;border:0;width:100%;font-weight:700;min-height:43px;letter-spacing:.1px}
 #generate:hover{background:#ffad8b}
@@ -97,7 +97,7 @@ details[open]>summary{margin-bottom:10px}
 #privacy{position:absolute;display:grid;gap:13px;justify-items:center}
 #runStatus{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(21,23,29,.97);border:1px solid #484950;border-radius:10px;padding:12px 16px;font-size:13px;max-width:94%;width:320px;box-shadow:0 6px 26px #0005}
 progress{width:100%;height:4px;display:block;margin-top:8px;accent-color:var(--accent)}
-#info{padding:14px 20px 16px;display:grid;gap:10px}
+#info{padding:14px 20px 16px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .actions{flex-wrap:wrap;gap:7px}
 .actions button,.actions a{font-size:12px;padding:7px 10px}
 #metrics{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--sub)}
@@ -133,6 +133,24 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 @media(max-width:870px){.frame{grid-template-columns:299px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 116px}#setup{grid-row:1/3}#history{flex-direction:row;border-top:1px solid var(--line);border-left:none}#history .top{display:none}#archive{flex-direction:row;padding:10px;overflow-x:auto}.entry{width:80px}.history-foot{width:108px;padding:8px;border-top:none;border-left:1px solid var(--line)}.local,#logoName,.slash{display:none!important}.block{padding:14px}.top{gap:5px}.actions{gap:5px}.actions button,.actions a{font-size:11px;padding:6px}#info{padding:10px}.top .meta{gap:4px}}
 @media(max-width:660px){header{height:52px;padding:0 12px;gap:9px}header h1{font-size:16px}header a{font-size:12px}.frame{display:flex;flex-direction:column;height:auto}#setup{order:2}#canvas{order:1;height:73dvh;min-height:510px}#history{order:3}#params{overflow:visible}.setup-foot{position:sticky;bottom:0;z-index:2}#info{gap:8px}.view{margin:0 10px}#history{height:114px}.block{padding:14px 18px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#editBody{justify-content:flex-start;flex:1;padding:8px 10px;gap:7px;min-width:0;background:#222429;color:var(--sub);font-size:12px}
+#editBody.active{border-color:var(--accent);color:var(--accent);background:#37261f}
+#bodyPad{width:min(94vw,560px);padding:16px;max-height:94dvh;color:#f6f7fb}
+#bodyPad[open]{display:grid;gap:12px;justify-items:stretch}
+#bodyPad select,#bodyPad input{max-width:100%;margin:0}
+#bodyPad .top{padding:0}
+#bodyPad .bar{flex-wrap:wrap;gap:8px}
+#bodyPad small{line-height:1.55}
+#jointPanel{display:block;width:min(100%,51dvh);margin:auto;box-shadow:0 0 0 1px var(--line);border-radius:8px;touch-action:none;cursor:grab}
+#jointPanel:active{cursor:grabbing}
+#applyBody{color:#2a1c13;background:var(--accent);border:0;font-weight:650}
+#jointChoice{width:auto;flex:1}
+#bodyMessage{color:#efb18b;font-size:12px}
+#poseSource{font-size:12px;text-align:right}
+#limbMap{position:absolute;inset:12px;width:calc(100% - 24px);height:calc(100% - 24px);object-fit:contain;pointer-events:none}
+#metrics .showMap{padding:1px 9px;border-radius:20px;line-height:20px;font-size:12px}
+#metrics .showMap[aria-pressed=true]{color:var(--accent);border-color:currentColor}
+#metrics .mapLegend{border:0;padding:2px 0}
 </style>
 </head>
 <body>
@@ -155,6 +173,7 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <label class="field"><textarea id="traits" maxlength="440" rows="2" style="min-height:54px" aria-label="Особенности внешности" placeholder="Черты и цвета, если важны"></textarea></label>
 <div id="styles" aria-label="Стиль"></div>
 <div class="pair" id="shape"></div>
+<div class="flex" id="figureTools"><button type="button" id="editBody">Задать позу по точкам</button><button type="button" class="ghost lite" id="clearBody" hidden>Снять</button></div>
 </div>
 <div class="block">
 <details id="more"><summary>Камера, свет и модель</summary>
@@ -172,10 +191,11 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <div id="empty"><div class="paper" aria-hidden="true"><i></i><i></i><i></i></div><h2>Первый кадр</h2><p>Выберите готовую сцену или опишите свою. Референс можно добавить после первой иллюстрации.</p></div>
 <div id="privacy" hidden><h2>Серия 18+</h2><button id="show">Показать серию</button></div>
 <img hidden id="mainImg" alt="Выбранная иллюстрация" tabindex="0">
+<canvas hidden width="1024" height="1024" id="limbMap" aria-label="Заданное и распознанное положение тела"></canvas>
 <div id="runStatus" hidden role="status"><div class="flex between"><span id="status"></span><small id="elapsed"></small></div><progress id="progress"></progress></div>
 </section>
 <div id="info" hidden><div id="strip"></div><div id="metrics"></div>
-<nav class="actions"><button id="take">Взять внешность</button><button id="takeLook">Взять стиль</button><button id="repeat">Параметры</button><a class="button" id="save" download>PNG ↓</a></nav>
+<nav class="actions"><button id="take">Взять внешность</button><button id="takeLook">Взять стиль</button><button id="takePose">Взять позу</button><button id="repeat">Параметры</button><a class="button" id="save" download>PNG ↓</a></nav>
 </div>
 </main>
 <aside id="history">
@@ -185,6 +205,17 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 </aside>
 </div>
 <dialog id="choose"><div class="top"><h2 id="pickTitle">Образец</h2><button id="cards" class="lite">Карточки</button><span class="grow"></span><button class="ghost" id="dismiss" aria-label="Закрыть выбор">✕</button></div><div id="options"></div></dialog>
+<dialog id="bodyPad" aria-labelledby="bodyTitle">
+<div class="top"><h2 id="bodyTitle">Постановка фигуры</h2><button class="ghost" id="dismissBody" aria-label="Отменить правку">✕</button></div>
+<div class="flex bar"><select aria-label="Поза из библиотеки" id="bodyChoice" style="flex:1;width:auto"></select><button class="lite" id="bodyFlip">Отразить</button><button class="lite" id="bodyReset">Сначала</button></div>
+<canvas id="jointPanel" width="1024" height="1024" tabindex="0" aria-label="Схема тела. Двигайте узлы мышью или выберите сустав в списке и используйте стрелки."></canvas>
+<div class="flex bar"><select id="jointChoice" aria-label="Точка тела"></select><small id="poseSource"></small></div>
+<div class="pair"><label class="field">Контур<select id="bodyStroke"><option value="bold">Широкий</option><option value="medium">Средний</option><option value="fine">Тонкий</option></select></label>
+<label class="field"><span>Сила позы · <output id="bodyValue"></output></span><input id="bodyWeight" min="40" max="150" step="1" type="range"></label></div>
+<small>Тяните точки, чтобы задать положение рук и ног. Описание и выбранный портрет отвечают за внешность. Схема задаёт направление движения. Для одной фигуры в Anima, 1024 × 1024.</small>
+<div id="bodyMessage" role="status" hidden></div>
+<div class="flex between"><button id="cancelBody">Отмена</button><button id="applyBody">Применить позу</button></div>
+</dialog>
 <dialog id="zoom"><form method="dialog"><button>Закрыть ✕</button></form><img alt="Оригинальный размер" id="large"></dialog>
 <script>
 'use strict'
@@ -226,7 +257,104 @@ const itemId=(r,f)=>r.run+'.'+f.id
 function image(parent,id,label,cls=''){
  const im=add(parent,'img','',cls);im.loading='lazy';im.alt=label;im.src=sourceURL(id,true);return im
 }
+let sketch=null,initialPose=null,joint=0,grab=null,doubt=[]
+const keyLabels=['Нос','Глаз · Л','Глаз · П','Ухо · Л','Ухо · П','Плечо · Л','Плечо · П','Локоть · Л','Локоть · П','Запястье · Л','Запястье · П','Бедро · Л','Бедро · П','Колено · Л','Колено · П','Лодыжка · Л','Лодыжка · П']
+function cloneBody(data){return {...data,points:data.points.map(p=>[...p])}}
+function posture(key){return cloneBody({source:key,points:catalog.geometry.templates[key].joints,weight:100,stroke:'bold'})}
+function drawPose(){
+ const ctx=get('jointPanel').getContext('2d')
+ ctx.fillStyle='#111318';ctx.fillRect(0,0,1024,1024)
+ function line(a,b,width,tone){
+  ctx.strokeStyle=tone;ctx.lineWidth=width;ctx.lineCap='round';ctx.beginPath()
+  ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()
+ }
+ for(let x=64;x<1024;x+=64){
+  const tone=x===512?'#3e4148':'#22252b'
+  line([x,0],[x,1024],2,tone);line([0,x],[1024,x],2,tone)
+ }
+ const pts=sketch.points
+ for(const [a,b] of catalog.geometry.links)line(pts[a],pts[b],{bold:18,medium:10,fine:5}[sketch.stroke],a===0||Math.abs(a-b)===1?'#8b91a1':a%2?'#f2976e':'#64c1d5')
+ const circle=(i,r,color)=>{ctx.beginPath();ctx.arc(...pts[i],r,0,2*Math.PI);ctx.fillStyle=color;ctx.fill()}
+ pts.forEach((p,i)=>{const r=i>4?15:9;circle(i,r+5,'#111318');circle(i,r,doubt.includes(i)?'#ff986d':'#fff4eb')})
+ circle(joint,21,'#111318');circle(joint,15,'#ffb387');circle(joint,7,'#111318')
+ get('jointChoice').value=String(joint)
+ get('poseSource').textContent=pts[joint].join(' × ')
+ get('bodyValue').textContent=sketch.weight+' %'
+ get('bodyWeight').value=sketch.weight
+ get('bodyStroke').value=sketch.stroke
+ get('bodyChoice').value=sketch.source
+}
+function showPose(body,uncertain=[]){
+ initialPose=cloneBody(body)
+ sketch=cloneBody(body);joint=0;doubt=[...uncertain]
+ get('bodyMessage').hidden=!doubt.length
+ get('bodyMessage').textContent='Оранжевым выделены точки, которые стоит проверить.'
+ get('bodyPad').showModal()
+ drawPose()
+}
+function place(x,y){
+ sketch.points[joint]=[x,y].map(n=>Math.max(0,Math.min(1023,Math.round(n))))
+ doubt=doubt.filter(i=>i!==joint);drawPose()
+}
+function setupBody(){
+ const pad=get('jointPanel')
+ for(const [key,value] of Object.entries(catalog.geometry.templates))option(get('bodyChoice'),value.name,key)
+ option(get('bodyChoice'),'Своя поза','custom')
+ keyLabels.forEach((s,i)=>option(get('jointChoice'),s,String(i)))
+ get('editBody').onclick=()=>showPose(config.body||posture('bound'))
+ get('clearBody').onclick=()=>{config.body=null;sync()}
+ get('applyBody').onclick=()=>{
+  if(catalog.geometry.links.some(([a,b])=>Math.max(...sketch.points[a].map((x,i)=>Math.abs(x-sketch.points[b][i])))<3)){
+   get('bodyMessage').hidden=false;get('bodyMessage').textContent='Раздвиньте совпадающие точки позы.';return
+  }
+  config.body=cloneBody(sketch);get('bodyPad').close();sync()
+ }
+ get('dismissBody').onclick=get('cancelBody').onclick=()=>get('bodyPad').close()
+ get('bodyChoice').onchange=e=>{
+  if(e.target.value==='custom')sketch.source='custom'
+  else{sketch=posture(e.target.value);doubt=[]}
+  drawPose()
+ }
+ get('jointChoice').onchange=e=>{joint=Number(e.target.value);drawPose();pad.focus()}
+ get('bodyStroke').onchange=e=>{sketch.stroke=e.target.value;drawPose()}
+ get('bodyWeight').oninput=e=>{sketch.weight=Number(e.target.value);drawPose()}
+ get('bodyReset').onclick=()=>{sketch=cloneBody(initialPose);drawPose()}
+ get('bodyFlip').onclick=()=>{
+  const swaps=[0,2,1,4,3,6,5,8,7,10,9,12,11,14,13,16,15]
+  sketch.points=swaps.map(i=>[1023-sketch.points[i][0],sketch.points[i][1]])
+  doubt=doubt.map(i=>swaps[i]);joint=swaps[joint];drawPose()
+ }
+ const coords=e=>{const b=pad.getBoundingClientRect();return [(e.clientX-b.left)*1024/b.width,(e.clientY-b.top)*1024/b.height]}
+ pad.onpointerdown=e=>{
+  if(e.button!==0||grab!==null)return
+  const [x,y]=coords(e)
+  const distances=sketch.points.map(([a,b])=>Math.hypot(a-x,b-y))
+  const d=Math.min(...distances)
+  if(d>60)return
+  joint=distances.indexOf(d);grab=e.pointerId;pad.setPointerCapture(grab);drawPose()
+ }
+ pad.onpointermove=e=>{if(e.pointerId===grab)place(...coords(e))}
+ pad.onlostpointercapture=()=>{grab=null}
+ pad.onkeydown=e=>{
+  const dir=({ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]})[e.key]
+  if(!dir)return
+  e.preventDefault();e.stopPropagation()
+  place(...sketch.points[joint].map((v,i)=>v+dir[i]*(e.shiftKey?16:2)))
+ }
+ get('takePose').onclick=async()=>{
+  if(!current||!frame||hidden(current))return
+  get('takePose').disabled=true;alertText('')
+  try{
+   const data=await api('pose',{id:itemId(current,frame)})
+   if(config.media!=='scene'||config.backbone==='moss'||isDuo(config.cast))throw Error('Для переноса позы выберите режим «Кадр», одного героя и модель Anima.')
+   showPose(data.body,data.uncertain)
+  }catch(e){alertText(e.message)}
+  finally{get('takePose').disabled=false}
+ }
+}
+
 function init(){
+ setupBody()
  catalog.menus.size=sizes
  for(const [key,name]of Object.entries(fields)){
   const group=['cast','setting'].includes(key)?'scene':['outfit','mood'].includes(key)?'shape':'extra'
@@ -234,7 +362,13 @@ function init(){
   const s=add(box,'select')
   s.id=key
   for(const [id,title] of catalog.menus[key])option(s,title,id)
-  s.onchange=()=>{config[key]=s.value;sync()}
+  s.onchange=()=>{
+   if(key==='backbone'){
+    const steps=get('steps')
+    if(steps.value===(config.backbone==='moss'?'28':'30'))steps.value=s.value==='moss'?'28':'30'
+   }
+   config[key]=s.value;sync()
+  }
  }
  for(const [i,[name]] of examples.entries())option(get('example'),name,String(i))
  get('example').add(new Option('Пример…',''),0)
@@ -282,7 +416,7 @@ function init(){
  }
  get('config').onsubmit=start
  document.addEventListener('keydown',e=>{
-  if(!current||get('choose').open||get('zoom').open||hidden(current)||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return
+  if(!current||get('bodyPad').open||get('choose').open||get('zoom').open||hidden(current)||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
    const a=current.frames
    const i=(a.indexOf(frame)+(e.key==='ArrowRight'?1:-1)+a.length)%a.length
@@ -298,11 +432,28 @@ function fill(values={}){
 }
 function sync(){
  const duo=isDuo(config.cast)
+ const moss=config.backbone==='moss'
+ if(moss&&config.style==='nero')config.style='comic'
+ for(const b of get('styles').children)if(b.dataset.id==='nero'){
+  b.disabled=moss
+  b.title=moss?'Адаптер работает только с Anima':'Neromashin · LoHa'
+ }
  if(!duo)config.second=''
  if(!config.first){config.identity='auto';get('identity').value='auto'}
  const series=config.media!=='scene'
  get('quantity').hidden=series
- get('size').disabled=config.media==='triptych'
+ const allowed=!series&&!duo&&!moss
+ if(!allowed&&config.body){
+  config.body=null
+  alertText('Схема снята. Для неё нужен режим «Кадр», Anima и одна фигура.')
+ }
+ get('figureTools').hidden=!allowed
+ get('editBody').textContent=config.body?'Поза · '+(catalog.geometry.templates[config.body.source]?.name||'Своя')+' · '+config.body.weight+' %':'Задать позу по точкам'
+ get('editBody').classList.toggle('active',!!config.body)
+ get('clearBody').hidden=!config.body
+ get('size').disabled=config.media==='triptych'||!!config.body
+ get('pose').disabled=!!config.body
+ if(config.body){config.pose='free';config.size='square';get('pose').value='free';get('size').value='square'}
  get('identity').disabled=!config.first||!!config.look
  for(const opt of get('mood').options)opt.disabled=!config.adult&&opt.value==='ahegao'
  for(const opt of get('outfit').options)opt.disabled=!config.adult&&['nude','lace'].includes(opt.value)
@@ -314,6 +465,7 @@ function sync(){
  for(const b of get('styles').children)b.setAttribute('aria-pressed',String(b.dataset.id===config.style))
  get('planHint').textContent=({scene:'Выберите обстановку или задайте свою.',looks:'Одна сцена и одно начальное число. Меняется только стиль.',triptych:'Три строки, по одной на кадр. Сверху общий план, внизу справа налево.',acting:'Три портрета с разными эмоциями.'})[config.media]+(series&&!config.first&&!duo?' Сначала будет создан общий портрет.':'')
  get('text').rows=config.media==='triptych'?5:3
+ if(moss)get('planHint').textContent+=' MOSS требует отдельной установки. Дождитесь окончания загрузки весов.'
  get('generate').textContent=({scene:'Создать иллюстрацию',triptych:'Создать страницу',looks:'Сравнить стили',acting:'Сравнить эмоции'})[config.media]
  clear(get('sources'))
  for(const [key,label]of Object.entries(refNames)){
@@ -391,6 +543,42 @@ function archive(){
  }
  if(!catalog.runs.length)add(get('archive'),'small','Здесь появятся готовые кадры.')
 }
+function comparePose(request,p){
+ if(!request.body || p.points?.length!==17)return
+ const btnMap=btn(get('metrics'),'Сверить позу',()=>toggle(get('limbMap').hidden),'showMap')
+ const hint=add(get('metrics'),'span','Голубая схема — задание. Кружок — совпало, крестик — смещение. Без метки — нет уверенности.','mapLegend')
+ function toggle(on){
+  const el=get('limbMap')
+  el.hidden=hint.hidden=!on
+  btnMap.setAttribute('aria-pressed',String(on))
+  if(!on)return
+  const ctx=el.getContext('2d')
+  ctx.clearRect(0,0,1024,1024)
+  const target=request.body.points
+  function line(a,b,color,w){
+   ctx.strokeStyle=color;ctx.lineWidth=w;ctx.lineCap='round'
+   ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()
+  }
+  ctx.shadowColor='#080c11';ctx.shadowBlur=6
+  for(const [a,b] of catalog.geometry.links)line(target[a],target[b],'#5cd8ff',5)
+  function dot(x,y,color,r){
+   ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()
+   ctx.strokeStyle='#09141a';ctx.lineWidth=3;ctx.stroke()
+  }
+  for(const t of target.slice(5))dot(t[0],t[1],'#5cd8ff',8)
+  for(let i=5;i<17;i++){
+   const [x,y,score]=p.points[i],t=target[i]
+   const state=p.limbs?.[i-5] || (score<.36?'absent':Math.hypot(x-t[0],y-t[1])<=1024*.085?'hit':'miss')
+   if(state==='hit')dot(x,y,'#85f898',13)
+   if(state!=='miss')continue
+   ctx.setLineDash([12,10]);line(t,[x,y],'#fff4e6',3);ctx.setLineDash([])
+   for(const c of ['#120f13','#ff8a6c']){
+    for(const s of [-1,1])line([x-11,y-s*11],[x+11,y+s*11],c,c==='#120f13'?14:8)
+   }
+  }
+ }
+ toggle(false)
+}
 function display(r,f){
  if(!r)return
  current=r
@@ -401,6 +589,8 @@ function display(r,f){
  get('privacy').hidden=!conceal
  get('info').hidden=conceal
  get('mainImg').hidden=conceal
+ get('limbMap').hidden=true
+ get('limbMap').getContext('2d').clearRect(0,0,1024,1024)
  get('title').textContent=conceal?'Закрытый просмотр':frame.title
  get('meta').textContent=conceal?'18+':nameOf('backbone',r.request.backbone)+'  ·  '+frame.seed+'  ·  '+Math.round(r.seconds)+' с'+(r.peak_mib?'  ·  '+(r.peak_mib/1024).toFixed(1)+' ГиБ':'')
  get('mark').textContent=r.status==='stopped'?'Остановлено':r.status==='incomplete'?'Неполная серия':'Черновик'
@@ -411,6 +601,7 @@ function display(r,f){
  get('save').href=src;get('save').download=r.run+'-'+frame.id+'.png'
  get('take').hidden=frame.id==='page'||isDuo(r.request.cast)
  get('takeLook').hidden=frame.id==='page'
+ get('takePose').hidden=frame.id==='page'||isDuo(r.request.cast)
  get('strip').hidden=r.frames.length<2
  if(r.frames.length>1)for(const col of r.frames){
   const b=btn(get('strip'),'',()=>display(r,col))
@@ -418,6 +609,12 @@ function display(r,f){
   image(b,itemId(r,col),col.title)
  }
  const q=frame.observations
+ if(q.pose){
+  const p=q.pose
+  const label=add(get('metrics'),'span',p.visible?'Поза · '+p.hits+'/'+p.of+' совпало · видно '+p.visible:'Поза не измерена',p.hits<8?'warn':'')
+  comparePose(r.request,p)
+  label.title='Уверенно найдено '+p.visible+' из 12 суставов. Попадание означает расстояние до заданной точки не больше 8,5 % ширины. Это приблизительная оценка.'
+ }else if(q.pose_error)add(get('metrics'),'span','Не удалось оценить положение тела','warn')
  if(q.status==='measured'){
   q.matches.forEach((v,i)=>{
    const el=add(get('metrics'),'span','CCIP '+v.median.toFixed(3)+' · лицо '+v.face_cosine.toFixed(2),v.median>.075?'warn':'')

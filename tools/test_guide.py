@@ -230,6 +230,36 @@ def frame_context():
     assert state['frames'][1]['site']=='other'
 
 
+def webp(root):
+    base=root/'input'
+    folder=base/'Series'
+    folder.mkdir(parents=True)
+    (base/'Study').mkdir()
+    frame=Image.new('RGBA',(72,80),(61,56,145,0))
+    frame.putpixel((15,18),(0,0,0,255))
+    frame.save(folder/'10.WEBP',lossless=True)
+    frame.save(base/'Study/ignore.webp',lossless=True)
+    frame.save(folder/'moving.webp',save_all=True,append_images=[Image.new('RGB',(72,80),'red')],
+               duration=200,loop=0,lossless=True)
+    (folder/'broken.webp').write_bytes(b'partial')
+    frame.save(folder/'2.png')
+    assert [p.name for p in batch.inputs(base,True)]==['2.png']
+    src=folder/'10.WEBP'
+    before=src.read_bytes()
+    session=guide.Session(base,root/'output',root/'sessions')
+    assert session.groups=={'Series':['2.png','10.WEBP']},session.groups
+    session.choose('Series',['10.WEBP'])
+    assert session.files==[src]
+    assert np.array_equal(paint.read(src),paint.read(folder/'2.png'))
+    assert src.read_bytes()==before
+    try:
+        paint.read(folder/'moving.webp')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Animated WebP opened as a page')
+
+
 if __name__=='__main__':
     grouping()
     eyes()
@@ -237,5 +267,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(dir=ROOT/'Logs') as temp:
         stop_test(Path(temp))
         subset(Path(temp))
+    with tempfile.TemporaryDirectory(dir=ROOT/'Logs') as temp:
+        webp(Path(temp))
     frame_context()
     print('Guide checks passed.')

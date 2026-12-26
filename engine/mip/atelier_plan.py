@@ -1,5 +1,6 @@
 """Small, deterministic scene planner. Every generated panel is an alternative."""
 from .studio_acting import CUES
+from . import atelier_pose
 
 VERSION = 'atelier-1'
 STYLES = {
@@ -81,19 +82,21 @@ CHARS = {'woman':('Женщина','one mature woman in her mid thirties'),
          'men':('Двое мужчин','two mature men, two men in their early forties')}
 DUOS = ('couple','women','men')
 MODES = {'auto':('Автоматически',''),'char':('Только внешность',''),'cs':('Внешность и рисунок','')}
-BACKBONES = {'base':('Anima Base 1.0',''),'aesthetic':('Anima Aesthetic 1.1','')}
+BACKBONES = {'base':('Anima Base 1.0',''),'aesthetic':('Anima Aesthetic 1.1',''),
+             'moss':('MOSS · SnapRef 4','')}
 MENU = dict(media=MEDIA,cast=CHARS,style=STYLES,setting=SETTINGS,outfit=WEAR,pose=POSES,angle=ANGLES,
             light=LIGHTS,mood=MOODS,identity=MODES,backbone=BACKBONES)
 DEFAULTS = dict(media='scene',cast='woman',style='cel',setting='portrait',outfit='automatic',pose='head',
                 angle='free',light='auto',mood='free',identity='auto',backbone='base',size='portrait',
-                seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='')
+                seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',body=None)
 NEGATIVE = ('worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, '
             'watermark, signature, photo, photorealistic, 3d, live action, young, child, teen, chibi, school uniform, '
             'deformed hands, extra fingers, extra arms, multiple views, speech bubble, text')
 
 
 def choices():
-    return dict(defaults=DEFAULTS, menus={k:[[a,t[0]] for a,t in opts.items()] for k,opts in MENU.items()})
+    return dict(defaults=DEFAULTS,geometry=atelier_pose.menu(),
+                menus={k:[[a,t[0]] for a,t in opts.items()] for k,opts in MENU.items()})
 
 
 def validate(data):
@@ -112,6 +115,8 @@ def validate(data):
             raise ValueError(f'Укажите целое число в поле {k} от {l} до {r}.')
     if type(obj['adult'])!=bool:
         raise ValueError('Неизвестный режим сцены.')
+    if obj['backbone']=='moss' and obj['style']=='nero':
+        raise ValueError('Адаптер Neromashin работает только с Anima.')
     if not obj['adult'] and (obj['mood']=='ahegao' or obj['outfit'] in ('nude','lace')):
         raise ValueError('Выберите режим рисованной сцены с совершеннолетними персонажами.')
     if obj['setting']=='custom' and not obj['text']:
@@ -121,6 +126,11 @@ def validate(data):
     if obj['media'] in ('looks','acting') and obj['look']:
         raise ValueError('Отключите образец стиля, чтобы сравнить настройки серии.')
     duo = obj['cast'] in DUOS
+    if obj['body'] is not None:
+        if duo or obj['media']!='scene' or obj['backbone']=='moss':
+            raise ValueError('Управление телом доступно для одной фигуры в иллюстрации Anima.')
+        obj['body'] = atelier_pose.validate(obj['body'])
+        obj.update(size='square',pose='free')
     if obj['pose'] in ('embrace','kiss') and not duo:
         raise ValueError('Для этой позы выберите двоих.')
     if obj['second'] and (not obj['first'] or not duo or obj['first']==obj['second']):
@@ -184,6 +194,8 @@ def recipe(layout,ref_paths):
             SETTINGS[layout['setting']][1],LIGHTS[layout['light']][1]]
     if layout['traits']:
         text.insert(0,' '.join(layout['traits'].split()))
+    if layout.get('body'):
+        text.insert(0,'One mature adult, full body from head to toe, both feet in frame')
     prompt = ', '.join(tags) + '. ' + '. '.join(s.rstrip('. ') for s in text if s) + '.'
     avoid = [NEGATIVE]
     if not adult:
@@ -197,4 +209,8 @@ def recipe(layout,ref_paths):
                refs=[str(p) for p in ref_paths],reference_mode=mode,two_characters=duo and has_cast,
                weight_2=1.,fidelity=1.,text=prompt,negative=', '.join(avoid),width=width,height=height,
                seed=layout['seed'],steps=layout['steps'],cfg=4.5,sampler='euler')
+    if layout['backbone']=='moss':
+        job.update(engine='moss4',cfg=4.,slg=22,scheduler='simple')
+    if layout.get('body'):
+        job.update(width=1024,height=1024)
     return job

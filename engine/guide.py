@@ -40,7 +40,7 @@ class Session:
         self.personal=cfg.get('personal_guidance',True) is True
         self.lock=threading.Lock()
         self.groups={}
-        for path in batch.inputs(self.src,True):
+        for path in batch.inputs(self.src,True,webp=True):
             self.groups.setdefault(str(path.parent.relative_to(self.src)),[]).append(path.name)
         self.files=[]
         self.singles=[]
@@ -386,6 +386,14 @@ def serve(session,launch=True,start_page=''):
             elif key=='stop':
                 ctl.stop()
                 return self.reply({})
+            elif key=='pose' and phase not in ('scan','paint') and not ctl.busy:
+                from mip import atelier_pose
+                if session.studio and session.studio.status['phase']=='generating':
+                    raise ValueError('Дождитесь генерации в Character Studio.')
+                picture,meta=atelier_store.source(ROOT,session.groups,data['id'])
+                if meta.get('cast') in atelier_plan.DUOS:
+                    raise ValueError('Для схемы выберите кадр с одной фигурой.')
+                return self.reply(atelier_pose.transfer(picture))
             elif key=='generate' and phase not in ('scan','paint') and not ctl.busy:
                 if session.studio and session.studio.status['phase']=='generating':
                     raise ValueError('Дождитесь генерации в Character Studio.')

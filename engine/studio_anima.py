@@ -118,6 +118,10 @@ def run(jobs):
         weighted, records = apply_adapters(model, job.get('adapters', []))
         print('Adapters', records, flush=True)
         patched=condition(weighted,clip,vae,job)
+        if job.get('body'):
+            sys.path.insert(0,str(Path(__file__).resolve().parent))
+            import studio_pose
+            patched, body_stats = studio_pose.apply(patched,vae,pixels,job)
         pos,neg=encode(job['text']),encode(job['negative'])
         if job.get('init'):
             latent=vae.encode(pixels(job['init']))
@@ -135,6 +139,8 @@ def run(jobs):
         if tuple(rgb.shape)!=(job['height'],job['width'],3) or np.std(rgb)<2:
             raise RuntimeError(f'Bad image: {rgb.shape}')
         Image.fromarray(rgb).save(path)
+        if job.get('body'):
+            studio_pose.receipt(path,job['steps'],body_stats)
         print(json.dumps({'peak_torch_mib':torch.cuda.max_memory_allocated()//2**20,
                          'sampling_seconds':round(time.perf_counter()-start,2)}),flush=True)
         if records:

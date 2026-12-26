@@ -8,12 +8,27 @@ import os
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def inputs(folder,recursive=False):
+def still_webp(path):
+    """The interactive picker can opt in. Never silently take frame zero."""
+    from PIL import Image
+    try:
+        with Image.open(path,formats=['WEBP']) as item:
+            return item.n_frames==1
+    except (OSError,ValueError,KeyError,Image.DecompressionBombError):
+        return False
+
+
+def inputs(folder,recursive=False,*,webp=False):
     key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower())
     def images(stream):
-        return sorted((p for p in stream if p.suffix.lower() in ('.jpg','.jpeg','.png')
+        allowed={'.jpg','.jpeg','.png'}
+        if webp:
+            allowed.add('.webp')
+        root=folder.resolve()
+        return sorted((p for p in stream if p.suffix.lower() in allowed
                        and p.relative_to(folder).parts[0].casefold()!='study'
-                       and p.is_file() and p.resolve().is_relative_to(folder.resolve())),key=key)
+                       and p.is_file() and p.resolve().is_relative_to(root)
+                       and (p.suffix.lower()!='.webp' or still_webp(p))),key=key)
     direct=images(folder.iterdir())
     if direct and not recursive:return direct
     return images(folder.rglob('*'))

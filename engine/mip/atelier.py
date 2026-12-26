@@ -9,7 +9,7 @@ from uuid import uuid4
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import atelier_plan as plan, atelier_store as store, portrait_score
+from . import atelier_plan as plan, atelier_store as store, portrait_score, atelier_pose
 from .runtime import digest, local_gpu_job
 from .studio_render import vram_monitor
 
@@ -43,14 +43,22 @@ def plan_batch(root, request, folder, references):
             label = 'Кадр '+str(i)
         jobs.append(job)
         layouts.append((key,layout,label))
+    if request.get('body'):
+        control = atelier_pose.prepare(request['body'],folder)
+        for job in jobs:
+            job['body'] = control
     for job in jobs:
         job.update(stop_file=str(folder/'stop.request'))
     return jobs,layouts
 
 
+def worker_script(root,jobs):
+    return root/'engine'/('studio_moss.py' if jobs[0]['engine']=='moss4' else 'studio_anima.py')
+
+
 def execute(root,folder,jobs,progress):
     py = root/'engine/studio_runtime/py/python.exe'
-    worker = root/'engine/studio_anima.py'
+    worker = worker_script(root,jobs)
     store.write(folder/'jobs.json',jobs)
     with (folder/'engine.log').open('xb') as log:
         proc = subprocess.Popen([str(py),'-X','utf8','-u',str(worker),str(folder/'jobs.json')],
@@ -116,7 +124,7 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
     except Exception as exc:
         error = str(exc)[:200]
     receipt = dict(version=plan.VERSION,run=run,request=request,weights=weights,references=refs,
-                   worker=digest(root/'engine/studio_anima.py'),planner=digest(Path(plan.__file__)),
+                   worker=digest(worker_script(root,jobs)),planner=digest(Path(plan.__file__)),
                    frames=[],status='draft',peak_mib=peak,seconds=0,provenance='alternative')
     page_images = []
     for job,(key,layout,title) in zip(jobs,layouts):
@@ -130,6 +138,23 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             receipt['frame_error'] = str(exc)[:200]
             break
         sha = digest(source)
+        trace = None
+        if job.get('body'):
+            try:
+                trace = atelier_pose.check(source,job,sha)
+            except (OSError,ValueError,TypeError,KeyError) as exc:
+                receipt['frame_error'] = str(exc)[:200]
+                break
+        if job['engine']=='moss4':
+            try:
+                trace = store.read(source.with_suffix('.moss.json'))
+                minimum = job['steps']-1
+                if (trace['sha256']!=sha or len(trace['slg'])!=2 or min(trace['slg'])<minimum or
+                        (job['refs'] and trace['read_count']<minimum)):
+                    raise ValueError('MOSS не подтвердил работу референса.')
+            except (OSError,ValueError,TypeError,KeyError) as exc:
+                receipt['frame_error'] = str(exc)[:200]
+                break
         if layout['style']=='ink':
             image = image.convert('L').convert('RGB')
         result = results/(key+'.png')
@@ -143,9 +168,19 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             observations = reader.compare(scoring,result,expected=2 if layout['cast'] in plan.DUOS else 1)
         except Exception as exc:
             observations = dict(status='unavailable',reason=str(exc)[:200])
+        if job.get('body'):
+            try:
+                observations['pose'] = atelier_pose.measure(image,request['body'])
+            except Exception as exc:
+                observations['pose_error'] = str(exc)[:200]
         receipt['frames'].append(dict(id=key,title=title,seed=job['seed'],sha256=published,raw_sha256=sha,
             recipe=compact(job),observations=observations,monochrome=layout['style']=='ink',state='hypothesis'))
+        if trace is not None:
+            receipt['frames'][-1]['runtime'] = trace
     complete = len(receipt['frames'])==len(jobs)
+    if request.get('body'):
+        receipt['geometry_code'] = digest(Path(atelier_pose.__file__))
+        receipt['adapter_code'] = digest(root/'engine/studio_pose.py')
     if complete and request['media']=='triptych':
         output,boxes = page(page_images)
         proof = copy_image(output,results/'page.png')
