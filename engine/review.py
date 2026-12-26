@@ -404,7 +404,7 @@ def publish(entries,root,read,stop=lambda:False):
                 if digest(Path(job['draft']))!=job['draft_hash']:raise ValueError('Draft changed')
                 with Image.open(job['draft']) as im:a=np.array(im.convert('RGB'))
             analysis=None
-            if (job.get('color_engine') in ('precise','artistic') and not job['chapter']['approved']
+            if (job.get('color_engine') in ('precise','artistic','context') and not job['chapter']['approved']
                     and 'review_error' not in job and not stop()):
                 try:
                     from mip.color_engine import publish_pass

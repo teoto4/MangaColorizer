@@ -15,7 +15,7 @@ from . import color_panels, color_sources as evidence, understanding
 from .runtime import digest
 
 VERSION='color-engine-2.0'
-MODES=('legacy','precise','artistic')
+MODES=('legacy','precise','artistic','context')
 GENERATORS=('flux','color-unet')
 
 
@@ -28,6 +28,8 @@ def options(cfg,mode=None,generator=None):
         raise ValueError('Unknown color engine or generator')
     if mode=='legacy':
         return 'legacy','flux'
+    if mode=='context' and (cfg.get('personal_guidance',True) or generator!='flux'):
+        raise ValueError('Context требует автоматического режима и FLUX.')
     if cfg.get('mode')!='chapter' or not cfg.get('chapter_review'):
         raise ValueError('Color Engine 2.0 requires chapter and chapter_review')
     return mode,generator
@@ -100,7 +102,9 @@ def analyze(gray,rgb,job,record,root,context,repo=None):
     temp,observations,notes=evidence.prepare(gray,job,root,context.refs,repo)
     panels=job.get('color_panels') or color_panels.plan(gray,job)
     claims={}
-    graph,labels=understanding.analyze(gray,rgb,temp,record/'understanding',panels=panels,claim_sink=claims)
+    colour_vote=np.zeros_like(gray) if job.get('color_engine')=='context' else None
+    graph,labels=understanding.analyze(gray,rgb,temp,record/'understanding',panels=panels,claim_sink=claims,
+                                       colour_vote=colour_vote)
     scope=Path(job['source']).resolve().parent.relative_to((root/'input').resolve())
     work='input/'+scope.as_posix().casefold()
     if job['config'].get('personal_guidance',True) is True:
@@ -108,7 +112,7 @@ def analyze(gray,rgb,job,record,root,context,repo=None):
     else:
         live=graph
     owners,people=appearance_map(live,labels,observations,claims)
-    return dict(graph=graph,live=live,labels=labels,people=people,owners=owners,
+    return dict(graph=graph,live=live,labels=labels,people=people,owners=owners,colour_vote=colour_vote,
                 notes=notes,seconds=time.perf_counter()-start)
 
 
@@ -390,7 +394,7 @@ def project(rgb,y):
 
 def compose(gray,rgb,original,raw,lock,text,mode):
     """Keep high-frequency line detail from the scan. Use only smooth illumination from the draft."""
-    if mode not in MODES[1:]:
+    if mode not in ('precise','artistic'):
         raise ValueError('Invalid colour composition mode')
     g=gray.astype('f')
     base=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY).astype('f')
@@ -535,7 +539,24 @@ def publish_pass(gray,draft,job,record,root,context,stop):
         raise InterruptedError('Color pass stopped')
     with Image.open(record/'color.png') as im:
         raw=np.array(im.convert('RGB'))
-    result,semantic,report=render(gray,draft,raw,job,analysis,context,job['color_engine'],stop=stop)
+    extra=job['color_engine']=='context'
+    mode='precise' if extra else job['color_engine']
+    result,semantic,report=render(gray,draft,raw,job,analysis,context,mode,stop=stop)
+    if extra:
+        from . import context_color
+        Image.fromarray(result).save(folder/'precise.png')
+        report['precise_sha256']=digest(folder/'precise.png')
+        report['requested_mode']='context'
+        try:
+            result,details=context_color.publish(root,folder,gray,result,job,analysis,context,stop)
+            report.update(context=details,mode='context',version=context_color.VERSION,
+                          changed=int(np.any(result!=draft,axis=2).sum()))
+        except Exception as exc:
+            # Even a late stop keeps the completed Precise page.
+            report['context_fallback']=str(exc)
+            context.context_tracks.clear()
+            context.context_light=None
+            print('Сохраняю Precise · Context недоступен',exc,flush=True)
     report['legacy_sha256']=digest(folder/'legacy.png')
     report['raw_sha256']=digest(record/'color.png')
     Image.fromarray(semantic).save(folder/'targets.png')

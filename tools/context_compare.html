@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Сравнение · MangaColorizer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101419;color:#f3f5fa;font:15px/1.35 system-ui,sans-serif}
+body{height:100dvh;display:flex;flex-direction:column}header,footer,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{padding:10px 16px}footer{background:#161c23;font-size:13px;color:#cad3e0}b{color:#87f2cb}
+header strong{margin-right:12px}button,select{font:inherit;border:1px solid #3c4653;border-radius:8px;padding:7px 11px;color:inherit;background:#1f2935;cursor:pointer}
+button:hover,select:hover{border-color:#7eeec6}button[aria-pressed=true],button.selected{background:#93eccd;color:#11211f}
+button:disabled{opacity:.5;cursor:default}#status{margin-left:auto;color:#a6b1c2}
+main{flex:1;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:0 12px}
+section{display:flex;flex-direction:column;min-height:0;align-items:center;background:#090c10;border-radius:9px;overflow:hidden}
+section>div:first-child{min-height:47px;justify-content:center;padding:4px 0}
+.pane{width:100%;flex:auto;min-height:0;overflow:auto;text-align:center;scrollbar-color:#405164 #171c24;cursor:grab;touch-action:none}
+.pane:active{cursor:grabbing}.pane img{display:block;max-width:none;user-select:none;pointer-events:none;margin:auto}
+[hidden]{display:none!important}.note{color:#c4cbd7}#rate{margin-left:auto}#hint{width:100%;color:#96aabc}#error{color:#ffada5}
+@media(max-width:970px){body{font-size:13px}header strong{display:none}header,footer{padding:6px}button,select{padding:5px;max-width:95%}#status{display:none}}
+</style>
+<header>
+<strong>Manga <b>/</b> Контроль</strong><button id="prev" aria-label="Предыдущая страница">←</button><select id="page" aria-label="Страница"></select>
+<button id="next" aria-label="Следующая страница">→</button><button id="fit">Вся страница</button><button id="one">1:1</button>
+<button id="minus" aria-label="Уменьшить">−</button><button id="plus" aria-label="Увеличить">+</button>
+<button id="original">Оригинал слева</button><button id="blind" aria-pressed="false">Слепое A/B</button>
+<span id="status"></span></header>
+<main>
+<section><div class="row"><select id="left" aria-label="Левая версия"></select><b id="a" hidden>A</b></div><div class="pane"><img id="im0" alt="Левая панель" draggable="false"></div></section>
+<section><div class="row"><select id="right" aria-label="Правая версия"></select><b id="b" hidden>B</b></div><div class="pane"><img id="im1" alt="Правая панель" draggable="false"></div></section>
+</main>
+<footer><span id="note"></span><span id="error"></span>
+<div id="rate" class="row" hidden><button data-rate="A">Лучше A</button><button data-rate="=">Ничья</button><button data-rate="B">Лучше B</button><button id="show">Раскрыть версии</button><button id="save">Сохранить оценки</button></div>
+<div id="hint">Перетаскивай изображение для синхронного просмотра. Пробел меняет левую версию на оригинал и обратно. Стрелки переключают страницы.</div></footer>
+<script>
+'use strict'
+const pages=/*LOCAL_PAGES*/[]
+const labels={original:'Ч/б оригинал',precise:'Precise · контроль',context:'Context 2.1',mask:'Материалы · Context',oldmask:'Материалы · Precise',
+ raw:'RAW · FLUX.2',abl:'FLUX.2 · альтернативный энкодер',qwen:'Qwen Edit 2511',pp:'Qwen + PanelPainter',sana:'Sana INT8',unet:'ColorUNet',v2:'Manga Colorization V2',
+ moss:'MOSS · MangaColorist',mossalt:'MOSS · проба переноса',softlight:'Context · мягкий свет MOSS',tone:'Свет MOSS · отклонён',rejected:'Отклонённый вариант',solo:'Context · страница отдельно'}
+const by=id=>document.getElementById(id), menus=[by('left'),by('right')],pics=[by('im0'),by('im1')],panes=[...document.querySelectorAll('.pane')]
+let index=0,zoom=0,blind=false,reveal=false,reference=false,view=['precise','context'],syncLock=false
+const choices=pages.map(()=>Math.random()<.5?['context','precise']:['precise','context']),votes=new Map()
+pages.forEach((v,i)=>by('page').add(new Option(v.name,i)))
+function pair(){return blind?choices[index]:view}
+function scale(keep=true){
+ const pane=panes[0],x=(pane.scrollLeft+pane.clientWidth/2)/Math.max(1,pane.scrollWidth),y=(pane.scrollTop+pane.clientHeight/2)/Math.max(1,pane.scrollHeight)
+ const page=pages[index],w=page.width,h=page.height,k=zoom||Math.min(pane.clientWidth/w,pane.clientHeight/h)
+ pics.forEach(img=>{img.style.width=Math.round(k*w)+'px';img.style.height=Math.round(k*h)+'px'})
+ by('status').textContent=Math.round(100*k)+' % · '+w+' × '+h
+ panes.forEach(p=>{p.scrollLeft=keep?p.scrollWidth*x-p.clientWidth/2:0;p.scrollTop=keep?p.scrollHeight*y-p.clientHeight/2:0})
+}
+function redraw(reset=false){
+ const page=pages[index],keys=Object.keys(page.images)
+ if(reset){zoom=0;reveal=false;reference=false}
+ by('error').textContent='';by('page').value=index
+ menus.forEach((s,i)=>{
+   if(!keys.includes(view[i]))view[i]=i?'context':'precise'
+   s.replaceChildren(...keys.map(k=>new Option(labels[k],k)))
+   s.value=!i&&reference?'original':pair()[i];s.hidden=blind
+   const short=by(i?'b':'a')
+   short.hidden=!blind;short.textContent=(!i&&reference)?'Оригинал':(i?'B':'A')+(reveal?' · '+labels[pair()[i]]:'')
+   const key=!i&&reference?'original':pair()[i]
+   pics[i].src=page.images[key]
+ })
+ by('rate').hidden=!blind;by('show').textContent=reveal?'Скрыть названия':'Раскрыть версии'
+ by('original').setAttribute('aria-pressed',String(reference));by('blind').setAttribute('aria-pressed',String(blind))
+ by('note').textContent=blind?'A и B перемешаны для каждой страницы. Выбор сохраняется только в этой вкладке.':
+   view.some(k=>k.endsWith('mask'))?'Зелёный — кожа · синий — одежда · розовый — волосы · серый — всё остальное. '+(page.maskNote||''):
+   view.includes('tone')?'Полное влияние света. Не прошёл проверку соответствия оригиналу.':
+   view.includes('softlight')?'Тестовый перенос освещения. Линии защищены. Влияние автоматически уменьшено до 42%.':
+   view.some(k=>['raw','abl','qwen','pp','sana','unet','v2','moss'].includes(k))?'Показан необработанный выход модели. Возможны сдвиги и отличия размера.':page.note
+ document.querySelectorAll('[data-rate]').forEach(e=>e.classList.toggle('selected',votes.get(index)===e.dataset.rate))
+ scale(!reset)
+}
+menus.forEach((s,i)=>s.onchange=()=>{view[i]=s.value;reference=false;redraw()})
+pics.forEach(img=>img.onerror=()=>{by('error').textContent='Не удалось открыть изображение. Проверь файлы рядом с отчётом.'})
+function go(i){index=(i+pages.length)%pages.length;redraw(true)}
+by('page').onchange=e=>go(+e.target.value);by('next').onclick=()=>go(index+1);by('prev').onclick=()=>go(index-1)
+by('blind').onclick=()=>{blind=!blind;redraw(true)};by('original').onclick=()=>{reference=!reference;redraw()}
+by('show').onclick=()=>{reveal=!reveal;redraw()}
+by('one').onclick=()=>{zoom=1;scale()};by('fit').onclick=()=>{zoom=0;scale(false)}
+function magnify(f){zoom=Math.min(5,Math.max(.15,pics[0].width/pages[index].width*f));scale()}
+by('plus').onclick=()=>magnify(1.5);by('minus').onclick=()=>magnify(1/1.5)
+document.querySelectorAll('[data-rate]').forEach(e=>e.onclick=()=>{votes.set(index,e.dataset.rate);redraw()})
+by('save').onclick=()=>{
+ const rows=Array.from(votes,([i,v])=>({name:pages[i].name,order:choices[i],vote:v,winner:v==='='?'tie':choices[i][v==='A'?0:1]}))
+ const link=document.createElement('a');link.download='comparison.json'
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+}
+panes.forEach((el,i)=>{
+ const other=panes[1-i]
+ el.onscroll=()=>{if(syncLock)return;syncLock=true;other.scrollTop=el.scrollTop;other.scrollLeft=el.scrollLeft;requestAnimationFrame(()=>syncLock=false)}
+ el.onpointerdown=e=>{
+  el.setPointerCapture(e.pointerId);const x=e.clientX+el.scrollLeft,y=e.clientY+el.scrollTop
+  el.onpointermove=a=>{el.scrollLeft=x-a.clientX;el.scrollTop=y-a.clientY}
+ }
+ el.onlostpointercapture=()=>{el.onpointermove=null}
+})
+document.addEventListener('keydown',e=>{
+ if(e.target.tagName==='SELECT')return
+ if(e.key==='ArrowRight')go(index+1)
+ if(e.key==='ArrowLeft')go(index-1)
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)by('original').click()}
+})
+window.onresize=()=>scale();redraw(true)
+</script></html>

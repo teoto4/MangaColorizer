@@ -85,16 +85,22 @@ async function pick(){
  const chooser=opts(el(el(picker,'label','Папка в Input','field'),'select'),names.map(n=>[n,(n==='.'?'Input':n)+' · '+groups[n].length]),preset?.group||names[0])
  const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],'auto')
  const colorRow=box(card,'picker')
- const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']],color_engine)
+ const engines=[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']]
+ if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'])
+ const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,color_engine)
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],color_generator)
  const colorHelp=el(card,'p','','file-help')
  function colorChanged(){
-   model.style.display=engine.value==='legacy'?'none':''
+   model.style.display=['legacy','context'].includes(engine.value)?'none':''
+   if(engine.value==='context'){
+     colorHelp.textContent='Чистый режим. Сверяет FLUX с PanelPainter и освещением соседних кадров. Медленнее Precise. Требует пакет Restore-Context.ps1. При сбое второго прохода сохраняет Precise.'
+     return
+   }
    colorHelp.textContent=engine.value==='legacy'?'Знакомая раскраска Start.':(engine.value==='precise'?'Ближе к яркости оригинала. На светлых участках цвет может быть мягче.':'Выразительнее свет и тени. Для проверки линий сравните с Precise.')+' Контрольный вариант сохраняется в Logs.'
  }
  engine.onchange=colorChanged;colorChanged()
- const setup=()=>({color_engine:engine.value,color_generator:generator.value})
+ const setup=()=>({color_engine:engine.value,color_generator:engine.value==='context'?'flux':generator.value})
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
  el(row,'div',null,'spacer')

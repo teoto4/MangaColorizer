@@ -1,0 +1,20 @@
+{
+  "moss": {
+    "name": "moss_image_base_bf16.safetensors",
+    "bytes": 10164655808,
+    "sha256": "cacd158728a1fb9e57c408a922b54752ec71fceb566b3821269927964e62b41f",
+    "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/diffusion_models/moss_image_base_bf16.safetensors"
+  },
+  "mosslora": {
+    "name": "MOSS_MangaColorist_v1.safetensors",
+    "bytes": 148721952,
+    "sha256": "610cf383d4d35a71200dae848e0a6ebfa554f7405ead59bc72cac8cc41c12082",
+    "url": "https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1/resolve/2b8a0fe5ddcc84abac270c0fdf43dd5aa6d302af/MOSS_MangaColorist_v1.safetensors"
+  },
+  "mossclip": {
+    "name": "qwen3.5_9b_int8_convrot.safetensors",
+    "bytes": 9748121532,
+    "sha256": "32e3787472f708fa5f83624acbf5ef23f7fc89c439e05065ea57cfe5a97f025a",
+    "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/text_encoders/qwen3.5_9b_int8_convrot.safetensors"
+  }
+}

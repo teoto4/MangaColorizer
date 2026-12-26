@@ -263,6 +263,9 @@ class Context:
         self.tracks={}
         self.refs={}
         self.last=None
+        self.context_files={}
+        self.context_tracks={}
+        self.context_light=None
 
     def begin(self,job):
         from pathlib import Path
@@ -278,6 +281,8 @@ class Context:
         if single or self.last!=scope or place.get('cut') or job.get('review_scene',{}).get('cut')=='cut':
             self.items.clear()
             self.tracks.clear()
+            self.context_tracks.clear()
+            self.context_light=None
         self.last=None if single else scope
 
     def target(self,key,token,local,anchor=None):

@@ -209,7 +209,7 @@ def sparse_skin(gray,folder):
         yield placed,round(agreement,3)
 
 
-def analyze(gray,rgb,job,folder,*,include_objects=True,panels=None,claim_sink=None):
+def analyze(gray,rgb,job,folder,*,include_objects=True,panels=None,claim_sink=None,colour_vote=None):
     """Build complementary, nonoverlapping mask labels and a graph of their origins."""
     folder.mkdir(parents=True,exist_ok=True)
     if panels is None:
@@ -249,6 +249,10 @@ def analyze(gray,rgb,job,folder,*,include_objects=True,panels=None,claim_sink=No
         color=s.crop(rgb,rect)
         original=s.segment(net,raw)
         draft=s.segment(net,color)
+        if colour_vote is not None:
+            target=s.crop(colour_vote,rect)
+            empty=target==0
+            target[empty]=draft[empty]
         stop=s.crop(protected,rect)
         occupied=s.crop(pixel_labels,rect)
         # A proposed object must be supported by original-image geometry.

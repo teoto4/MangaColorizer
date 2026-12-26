@@ -434,7 +434,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
     return int(bool(failed))
 
 if __name__=='__main__':
-    modes=[name for name in ('legacy','precise','artistic') if '--'+name in sys.argv]
+    modes=[name for name in ('legacy','precise','artistic','context') if '--'+name in sys.argv]
     if len(modes)>1:raise SystemExit('Choose one color mode')
     sys.exit(run(ROOT/'input',ROOT/'Result','--fast' in sys.argv,'--jpg' in sys.argv,recursive='--all' in sys.argv,
                  color_engine=next(iter(modes),None),color_generator='color-unet' if '--unet' in sys.argv else None))

@@ -1,5 +1,21 @@
 # Manga Intelligence Platform
 
+## Автономная раскраска · Context 2.1
+
+Дополнительно испытан [MOSS MangaColorist v1](https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1). Ему достаточно чёрно-белой страницы. Специальный цветной образец не требуется. Локальная сборка ComfyUI поддерживает MOSS и переиспользует наш VAE FLUX.2. Взяты [веса Comfy-Org](https://huggingface.co/Comfy-Org/MOSS-Image) и оригинальная LoRA. Оба репозитория помечены Apache 2.0. Рецепт отличается от [опубликованной реализации](https://github.com/sorryhyun/anima_lora) типом точности и средой исполнения. Образы MOSS полезны для проверки художественного света, но модель меняла лица и контуры. В Context автоматически не подключена.
+
+Образцы загружались как отдельные веса или ONNX с проверкой SHA-256. Пользовательские страницы обрабатывались локально. Карточка репозитория не заменяет проверку разрешений на данные и адаптеры. Перед распространением моделей требуется отдельная проверка условий. Рабочий комплект привязан к конкретным ревизиям в `Config/context-weights.json`.
+
+| Кандидат и первичные источники | Локальный результат |
+|---|---|
+| [Qwen Image Edit 2511](https://huggingface.co/Qwen/Qwen-Image-Edit-2511), [Unsloth Q4_K_M](https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF), [Lightning](https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning), [PanelPainter v3](https://huggingface.co/Kokoboyaw/PanelPainter-Project) | Испытаны варианты с PanelPainter и без него. Выбран дополнительный источник оттенков после локального совмещения. Репозитории указывают Apache 2.0. |
+| [Sana Manga Coloring](https://huggingface.co/masterofaudio2077/sana-manga-coloring) и [INT8 ONNX](https://huggingface.co/masterofaudio2077/sana-manga-coloring-onnx-int8) | Испытан квантованный вариант на CPU. Дополнительный голос на открытой композиции без уверенного лица. Метка репозитория Apache 2.0. |
+| [FLUX.2 klein](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) и [альтернативный энкодер WeReCooking](https://huggingface.co/WeReCooking/flux2-klein-4B-uncensored-text-encoder) | Заменён только текстовый энкодер Q8 на Q4_0 с другими весами. Эффекты квантования и изменения энкодера не изолированы. Преимущество для анатомии не подтверждено. Штатный Q8 сохранён. Другой вариант с ограниченным доступом не использовался. |
+| [ColorUNet](https://huggingface.co/PianoNic/ColorUNet-Manga-61M), [Manga Colorization V2](https://huggingface.co/lookx2/manga-colorization), [AnimeSeg](https://huggingface.co/suzukimain/AnimeSeg) | Локальные испытания опубликованы в журнале. Условия V2 и AnimeSeg не установлены однозначно по метаданным. Дополнительные веса этих кандидатов не входят в пакет восстановления. |
+| [CLIP B/32](https://huggingface.co/Xenova/clip-vit-base-patch32), [CLIP L/14](https://huggingface.co/Xenova/clip-vit-large-patch14), [Gemma 4 E4B](https://huggingface.co/google/gemma-4-E4B-it) | Оба варианта CLIP проверены в ONNX FP32. L/14 различил знак контраста между уличной ночью и светлым зданием. B/32 с теми же описаниями предпочитал день ночи даже в тёмных сценах. Gemma испытана отдельно от выпускающего конвейера. Надёжность сравнения A/B ограничена. |
+
+Для будущих тестов с доступом к весам интересны [FLUX 3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) с региональным управлением и [MangCol](https://huggingface.co/Gllangnallg/Flux_Kontext_Manga_Colorization_LoRA_MangCol) для другой базы FLUX.1 Kontext. Первый требует принятия условий доступа владельцем аккаунта. У второго несовместимая с установленной klein основа. Ни один не засчитан как проведённый тест. [MangaNinja](https://arxiv.org/abs/2501.08332) полезна для отдельного опыта с цветовым образцом. Результаты неизвестных пользовательских Spaces без ссылок не воспроизводились.
+
 ## Этап 4 · подбор раскрасчика, 26 декабря 2026 года
 
 Ограничения испытания — RTX 5070 Ti с 16 ГБ, 32 ГБ системной памяти, параллельная нагрузка на GPU и последовательный запуск. Использованы установленные веса. Внешним сервисам страницы не передавались.

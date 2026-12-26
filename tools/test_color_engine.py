@@ -289,6 +289,18 @@ class Engine(unittest.TestCase):
                             self.assertEqual(r.status,200)
                         self.assertEqual(session.color_options,dict(color_engine='precise',color_generator='color-unet'))
                     self.assertEqual(start.call_count,2)
+                    (root/'Config').mkdir(exist_ok=True)
+                    config = dict(mode='chapter',chapter_review=True,personal_guidance=False)
+                    (root/'Config/settings.json').write_text(json.dumps(config),encoding='utf8')
+                    session.personal=False
+                    with patch.object(guide,'ROOT',root):
+                        data.update(color_engine='context',color_generator='flux')
+                        req=urllib.request.Request(url+'automatic',json.dumps(data).encode(),
+                            headers={'Origin':'http://'+urlsplit(url).netloc,'X-Guide':'1'})
+                        with urllib.request.urlopen(req,timeout=3) as r:
+                            self.assertEqual(r.status,200)
+                        self.assertEqual(session.color_options,dict(color_engine='context',color_generator='flux'))
+                        self.assertEqual(start.call_count,3)
                 finally:
                     state['server'].shutdown()
                     thread.join(5)
