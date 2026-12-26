@@ -217,7 +217,7 @@ def fitted(base,new,mask,collar):
                           np.asarray(final)!=np.asarray(base.convert('RGB')),axis=2)[np.asarray(mask)==0].sum()))
 
 
-def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pin=False,adapters=(),camera='level'):
+def verified_models(root,engine,analysis=False):
     rt=root/'engine/studio_runtime'
     py=rt/'py/python.exe'
     if not py.is_file():
@@ -226,12 +226,19 @@ def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pi
     versions={}
     for file in files:
         name=Path(file['path']).name
+        if file['path'].startswith('analysis/') and not analysis:
+            continue
         if file['path'].startswith('loras/') and name!=ADAPTERS[engine]:
             continue
         path=rt/'comfy/models'/file['path']
         if not path.is_file() or path.stat().st_size!=file['bytes'] or digest(path)!=file['sha256']:
             raise ValueError(f'Проверьте установку Studio. Не совпадает файл {name}.')
         versions[name]=file['sha256']
+    return versions
+
+
+def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pin=False,adapters=(),camera='level'):
+    versions=verified_models(root,engine)
     folder.mkdir(parents=True,exist_ok=False)
     names=[]
     for i,image in enumerate(refs[:1 if engine=='ref2' else 3]):
@@ -258,8 +265,16 @@ def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pi
         job.update(init=str(folder/'basis.png'),mask=str(folder/'edit-mask.png'),denoise=1. if pin else .9)
         if pin:
             job['weight_2']=.87
+    peak=run_jobs(root,folder,[job])
+    return dict(job=job,models=versions,peak_total_vram_mib=peak,
+                image_sha256=digest(folder/'candidate.png'),worker_sha256=digest(root/'engine/studio_anima.py'),
+                references=[dict(file=Path(x).name,sha256=digest(Path(x))) for x in names])
+
+
+def run_jobs(root,folder,queue):
+    py=root/'engine/studio_runtime/py/python.exe'
     jobs=folder/'job.json'
-    jobs.write_text(json.dumps([job],ensure_ascii=False,indent=2),encoding='utf8')
+    jobs.write_text(json.dumps(queue,ensure_ascii=False,indent=2),encoding='utf8')
     stop=threading.Event()
     usage=[]
     thread=threading.Thread(target=render.vram_monitor,args=(stop,usage),daemon=True)
@@ -271,14 +286,14 @@ def anima(root,folder,engine,refs,text,seed,*,base=None,mask=None,negative='',pi
     finally:
         stop.set()
         thread.join(5)
-    if adapters:
-        receipt = json.loads((folder/'candidate.adapters.json').read_text('utf8'))
-        if receipt['sha256'] != digest(folder/'candidate.png'):
-            raise ValueError('Контрольная сумма изображения изменилась.')
-        job['applied'] = receipt['adapters']
-    return dict(job=job,models=versions,peak_total_vram_mib=max(usage,default=None),
-                image_sha256=digest(folder/'candidate.png'),worker_sha256=digest(root/'engine/studio_anima.py'),
-                references=[dict(file=Path(x).name,sha256=digest(Path(x))) for x in names])
+    for job in queue:
+        if job.get('adapters'):
+            image=Path(job['output'])
+            receipt=json.loads(image.with_suffix('.adapters.json').read_text('utf8'))
+            if receipt['sha256'] != digest(image):
+                raise ValueError('Контрольная сумма изображения изменилась.')
+            job['applied']=receipt['adapters']
+    return max(usage,default=None)
 
 def single_figure(im):
     gray=np.array(im.convert('L'))

@@ -1,5 +1,13 @@
 # Manga Intelligence Platform
 
+## Character Studio 4 · вывод по проверенным вариантам
+
+- **Использовать в Studio** — локальная маска ориентиров, Anima Base с SnapRef v3, отдельные профили персонажа и стиля. Общая цветовая основа с повторным расчётом цветности глаз и губ сохраняет волосы и одежду при изменении мимики.
+- **Оставить для сравнения** — Anima Aesthetic 1.1 и [Illustrious XL](https://huggingface.co/OnomaAIResearch/Illustrious-xl-early-release-v0). Для Illustrious использовалась собственная ветка SDXL с другими весами и размером маски. Это сравнение конкретных конфигураций, универсального победителя нет.
+- **Подключать только для экспериментов** — [JujoHotaru](https://huggingface.co/JujoHotaru/anima_lora), [goofyai](https://huggingface.co/goofyai/my_loras), [адаптер Takeda](https://huggingface.co/RunningHubAI/rh-artist-style-takeda-hiromitsu-anima-v5.2-lora) и шесть SDXL LoRA из [реестра проб](study-research.json). У профилей художников меняются веки и уголки рта. У точечных адаптеров эффект не всегда сильнее замены seed. Для исправления отсутствующей детали на двух фигурах важнее оказались область и сила обработки.
+- **Исследовать дальше** — перенос согласованности по областям [R2R](https://github.com/liyingxuan1012/r2r-lineart-correspondence), раздельное управление позой и выражением. В закрытых системах документировано [управление референсами NovelAI](https://docs.novelai.net/en/image/precisereference/). По готовому JPEG и визуальному сходству стек генерации установить нельзя.
+- **Данные** — [обзор источников](DATASET_RADAR.md), классификация по происхождению, анализ дублей и риска утечки. Первичная оценка карточек не заменяет проверку на реальных изображениях.
+
 ## Character Studio 3 · проверенные варианты
 
 - [Anima](https://huggingface.co/circlestone-labs/Anima) в существующем изолированном окружении приняла локальные LoRA и стороннюю LoHa. Для обучения исследована [реализация sd-scripts](https://github.com/kohya-ss/sd-scripts/blob/main/anima_train_network.py). В проекте собственный небольшой цикл для уже установленного ядра ComfyUI. Дополнительная установка тренера не нужна.

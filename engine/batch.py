@@ -12,6 +12,7 @@ def inputs(folder,recursive=False):
     key=lambda p:re.sub(r'\d+',lambda m:m[0].zfill(12),str(p).lower())
     def images(stream):
         return sorted((p for p in stream if p.suffix.lower() in ('.jpg','.jpeg','.png')
+                       and p.relative_to(folder).parts[0].casefold()!='study'
                        and p.is_file() and p.resolve().is_relative_to(folder.resolve())),key=key)
     direct=images(folder.iterdir())
     if direct and not recursive:return direct

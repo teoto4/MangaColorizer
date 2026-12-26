@@ -36,7 +36,7 @@ class Controller:
                         for entry in library.catalog(self.repo,work,card).values()]
             cards.append(dict(card,adapters=adapters,candidates=[dict(v,recommended=False) for v in candidates]))
         cards.sort(key=lambda card:(not card['approved'],-len(card['refs']),card['name'].casefold()))
-        return dict(studio_version=3,revision=revision,cards=cards,history=self.repo.db.history(work,KIND,'roster'),status=self.status)
+        return dict(studio_version=4,revision=revision,cards=cards,history=self.repo.db.history(work,KIND,'roster'),status=self.status)
 
     def import_saved(self,group,active=False):
         folder,_=self.work(group)
@@ -97,6 +97,8 @@ class Controller:
         view,stance,expression=(request.get(k) for k in ('view','pose','expression'))
         if view not in render.VIEWS or stance not in render.POSES or expression not in render.EXPRESSIONS:
             raise ValueError('Укажите ракурс, позу и выражение.')
+        if expression in ('tears','ahegao') and request.get('layer')!='expression':
+            raise ValueError('Создайте выражение во вкладке «Мимика».')
         count=request.get('count',2)
         seed=request.get('seed',42)
         if type(count) is not int or count not in (1,2,3) or type(seed) is not int or not 0<=seed<=2**31-4:
@@ -190,6 +192,9 @@ class Controller:
         from . import studio_layers as layers, studio_render as render
         from .runtime import local_gpu_job
         layer=request['layer']
+        if layer=='expression':
+            from . import studio_acting
+            return studio_acting.create(self,group,request,work,revision,card,expression,seed,count)
         engine=request.get('engine','ink')
         refs=card['refs']
         if not refs or layer not in layers.LAYERS or engine not in layers.ENGINES:
@@ -223,6 +228,13 @@ class Controller:
                     or engine not in ('snap2','snap3')):
             raise ValueError('Для фиксации головы выберите SnapRef, одиночный вид спереди и позу стоя.')
         rows=self.repo.generation_rows(work,card)
+        acting=None
+        if request.get('acting'):
+            if layer not in ('base','drawing') or engine not in ('snap2','snap3') or camera!='level':
+                raise ValueError('Для мимики нужен SnapRef с обычной камерой.')
+            from . import studio_acting
+            acting,acted_face=studio_acting.confirmed(self.repo,card,rows,request['acting'])
+            expression=acting['expression']
         basis=None
         base_id=request.get('basis') if layer in ('base','wardrobe') else None
         if base_id or layer=='wardrobe':
@@ -249,14 +261,16 @@ class Controller:
             quality=scores[r['id']]
             if part=='body':
                 quality*=min(1.,.53+(b-t)/max(c-y,1)/8)
-            return (part in r['preferred'],r['view']==view, bool(outfit and r['id'] in outfit['refs']),
+            match=part=='portrait' and expression!='neutral' and r.get('expression')==expression and not pin
+            return (part in r['preferred'],r['view']==view,match, bool(outfit and r['id'] in outfit['refs']),
                     quality)
         angles=['front','side','back','angle'] if series else [view]*count
         with local_gpu_job(self.repo.root):
             for i,view in enumerate(angles):
                 begin=time.perf_counter()
                 self.status=dict(phase='generating',message=f'Вариант {i+1} из {len(angles)} · {engine}',group=group)
-                face=refs[request['face']] if request.get('face') else max(refs.values(),key=lambda r:rank(r,'portrait'))
+                face_id=acting['inputs'][0] if acting else request.get('face')
+                face=refs[face_id] if face_id else max(refs.values(),key=lambda r:rank(r,'portrait'))
                 body=refs[request['body']] if request.get('body') else max(refs.values(),key=lambda r:rank(r,'body'))
                 if layer=='portrait':
                     body=face
@@ -266,11 +280,13 @@ class Controller:
                     face=body
                 elif layer=='wardrobe' and engine=='ink':
                     body=face
-                face_image=self.repo.image(face,'portrait')
+                face_image=acted_face if acting else self.repo.image(face,'portrait')
                 body_image,rect=layers.isolate(self.repo,body,crowd) if layer!='portrait' else (None,None)
                 head=None
                 if pin:
                     source,box=layers.isolate(self.repo,face,crowd)
+                    if acting:
+                        source=studio_acting.apply_to_head(self.repo,face,acting,acted_face,source,box)
                     head=(source,[p-box[k%2] for k,p in enumerate(face['face'])])
                 origin=None
                 if basis:
@@ -286,6 +302,10 @@ class Controller:
                 used=list(dict.fromkeys(own_inputs+(basis['inputs'] if basis else [])))
                 pages={refs[k]['page_sha'] for k in used}
                 training_pages = {h for a in adapters for h in a['pages']}
+                if acting:
+                    training_pages.update(acting.get('training_pages',[]))
+                    recipe['acting']=dict(id=acting['id'],ink_sha256=acting['recipe']['ink_sha256'])
+                    warnings.append('Использована подтверждённая мимика. Сверьте лицо с оригиналом.')
                 if basis:
                     training_pages.update(basis.get('training_pages',[]))
                 holdout=max((r for r in refs.values() if r['page_sha'] not in pages | training_pages),
@@ -332,8 +352,11 @@ class Controller:
                          'Голова взята из оригинала. Поза, тело и цвет реконструированы.' if pin else
                          'Реконструкция. Лицо, пропорции, невидимые детали и цвета требуют сверки.'),
                          seconds=round(time.perf_counter()-begin,1))
+                if acting:
+                    row['approved_reference']=acting['id']
+                    row['generated_parts']='Мимика взята из подтверждённого варианта. Фигура и цвет реконструированы.'
                 (folder/'candidate.json').write_text(json.dumps(row,ensure_ascii=False,indent=2),encoding='utf8')
-                self.repo.db.append(work,'character.candidate',key,row,dict(source='character-studio',implementation='studio-layers-v3'))
+                self.repo.db.append(work,'character.candidate',key,row,dict(source='character-studio',implementation='studio-layers-v4'))
         self.status=dict(phase='done',message=f'Сохранено вариантов: {len(angles)}.')
 
     def asset(self,group,card_id,key):

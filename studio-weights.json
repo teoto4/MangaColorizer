@@ -1,5 +1,17 @@
 [
   {
+    "path": "analysis/landmarks.safetensors",
+    "url": "https://huggingface.co/hysts/anime-face-detector-hrnetv2/resolve/9b3435248b26aeb82e2a8578fe9d86d5d57158af/model.safetensors",
+    "sha256": "e71271376406a743c01528a0460637fcc06e72aeeea583f85007cc72dc8b7a4a",
+    "bytes": 38917560
+  },
+  {
+    "path": "analysis/animeface.onnx",
+    "url": "https://huggingface.co/xiyihan/AnimeFace-Unified-PE-Core-S16/resolve/a6276c4df687b87b2b96fbb7e226729d8789512d/onnx/model.onnx",
+    "sha256": "5898c523a6ea4b8c5f98dae8acf2ed66dd9ac6a77c85ee06e5caea77a8a46580",
+    "bytes": 99675445
+  },
+  {
     "path": "diffusion_models/anima-base-v1.0.safetensors",
     "url": "https://huggingface.co/circlestone-labs/Anima/resolve/1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101/split_files/diffusion_models/anima-base-v1.0.safetensors",
     "sha256": "bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e",

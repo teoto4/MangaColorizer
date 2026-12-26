@@ -1,0 +1,152 @@
+{
+  "description": "Optional experiments only. Not part of installation or inference.",
+  "files": [
+    {
+      "tag": "aditest",
+      "url": "https://huggingface.co/datasets/adipanda/manga-colorization-test/resolve/896bcae5dac63abffe0f453eb0ecf48c48d132fe/data/train-00000-of-00001.parquet",
+      "sha256": "0a8140eb37630665b8d9b8635bf6ad1845bb852d50813760be7d4492fd3c0697",
+      "size": 6053051,
+      "license": null
+    },
+    {
+      "tag": "club",
+      "url": "https://huggingface.co/goofyai/my_loras/resolve/bc7b73b50b7fb7bea69ea22a320105f3560ba28b/anima/styles/club3_style_anima_goofy.safetensors",
+      "sha256": "1a6a87a6380d7adc04cc7f85daba6f5057c9c68583169c17240056fa03b495e5",
+      "size": 69442440,
+      "license": "other"
+    },
+    {
+      "tag": "doya",
+      "url": "https://huggingface.co/JujoHotaru/anima_lora/resolve/e73091d5174d79bad38a568d1a8e9c65aa1d4416/doyagao_anima_v10.safetensors",
+      "sha256": "e62ae26d39031b60b77619798b71cabbab51edfe2f11596c21f415e46db2f84f",
+      "size": 45974616,
+      "license": "other"
+    },
+    {
+      "tag": "first",
+      "url": "https://huggingface.co/datasets/MichaelP84/manga-colorization-dataset/resolve/a4f5be088cc1c47460f0bc07cafe8328e4ac8897/data/train-00000-of-00043.parquet",
+      "sha256": "35ac7bc4772b409ee9e698322ecd00169e494c1f4672297d736048bc2312e8ca",
+      "size": 520392586,
+      "license": null
+    },
+    {
+      "tag": "instruct",
+      "url": "https://huggingface.co/datasets/masterofaudio2077/manga-colorization-instructions/resolve/14979d35694d84d24f351d159c0c6ec8786d86fa/data/train-00000.parquet",
+      "sha256": "e4fb5cd35f5e38166f9e87c681b2b14f89bbbe88178e2def3fb12461f555140b",
+      "size": 25787471,
+      "license": "other"
+    },
+    {
+      "tag": "last",
+      "url": "https://huggingface.co/datasets/MichaelP84/manga-colorization-dataset/resolve/a4f5be088cc1c47460f0bc07cafe8328e4ac8897/data/train-00042-of-00043.parquet",
+      "sha256": "a1126d29b731923fdbb645f58a76862bf780977f93e9c2e48a9df43a8bad148f",
+      "size": 587048369,
+      "license": null
+    },
+    {
+      "tag": "lids",
+      "url": "https://huggingface.co/JujoHotaru/anima_lora/resolve/e73091d5174d79bad38a568d1a8e9c65aa1d4416/closedeyes_anima_type1_v20.safetensors",
+      "sha256": "2df2a4c2fe7ed2abddecfde2afe8a2e0c38e1efaa6c4e47538cf9888294ba8d5",
+      "size": 5831664,
+      "license": "other"
+    },
+    {
+      "tag": "mid",
+      "url": "https://huggingface.co/datasets/MichaelP84/manga-colorization-dataset/resolve/a4f5be088cc1c47460f0bc07cafe8328e4ac8897/data/train-00021-of-00043.parquet",
+      "sha256": "1ee783f5125db2568be3fd06b0c25f1756a6d3cb25f9603aab4c11862992bcac",
+      "size": 462774642,
+      "license": null
+    },
+    {
+      "tag": "mouth",
+      "url": "https://huggingface.co/JujoHotaru/anima_lora/resolve/e73091d5174d79bad38a568d1a8e9c65aa1d4416/smallclosedmouth1_anima_v10.safetensors",
+      "sha256": "059db526ff4a12f673be65181aae0cfa0be0bbfd1acfc0322f48885254a7ddf0",
+      "size": 11567264,
+      "license": "other"
+    },
+    {
+      "tag": "nyan",
+      "url": "https://huggingface.co/goofyai/my_loras/resolve/bc7b73b50b7fb7bea69ea22a320105f3560ba28b/anima/styles/nyantcha_style_anima_goofy.safetensors",
+      "sha256": "92082ecf9d37e3a0778006321d7c0f368efb7370bfb7ca09c4ebac2bccceda27",
+      "size": 138714968,
+      "license": "other"
+    },
+    {
+      "tag": "submaroon",
+      "url": "https://huggingface.co/datasets/SubMaroon/colormanga/resolve/abe2f4a4a07a2b3eb48aac399d6973b42037f6dd/data/train-00000-of-00001.parquet",
+      "sha256": "371e67a0644e1e0b241c7b684c515461ed145f1d405be2f77f045a388192d2a6",
+      "size": 262892631,
+      "license": null
+    },
+    {
+      "tag": "takeda",
+      "url": "https://huggingface.co/RunningHubAI/rh-artist-style-takeda-hiromitsu-anima-v5.2-lora/resolve/405b5a75e228b8875db53d98cddd152670507b12/Takeda_Anima1_lora_V52.safetensors",
+      "sha256": "60e759daa6d817c7a445b27c97f6d5bc223821229f11c89b2742f39e39c34e4c",
+      "size": 183618520,
+      "license": null
+    },
+    {
+      "tag": "thien-in",
+      "url": "https://huggingface.co/datasets/ThiennNguyen/MangaColoring/resolve/7437a863b389078cbb0c7b7eb8671480ef2606f5/conditioning_images.zip",
+      "sha256": "78698b5546c985e69a00f2b9254abe8eccbbefeb01a78de9a5adc27b8ffd7d6e",
+      "size": 8326837,
+      "license": "openrail"
+    },
+    {
+      "tag": "thien-out",
+      "url": "https://huggingface.co/datasets/ThiennNguyen/MangaColoring/resolve/7437a863b389078cbb0c7b7eb8671480ef2606f5/images.zip",
+      "sha256": "3382ba4a7cbf1e36dcd73bf669496620f31ab43ef823242c2d5e1c0b99f62747",
+      "size": 5960672,
+      "license": "openrail"
+    },
+    {
+      "tag": "tiny",
+      "url": "https://huggingface.co/datasets/MichaelP84/manga-colorization-dataset-tiny/resolve/cff23337a589757e8e52947cd15e41fa733ad72e/data/train-00000-of-00001.parquet",
+      "sha256": "a5340db8c1b35fad796c80feeae13329d2a8701a023db999fce10b201336a9c4",
+      "size": 30046904,
+      "license": null
+    },
+    {
+      "tag": "xl-anatomy",
+      "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.dynamic-anatomy/resolve/0eb3787e0172046869256b6836bf5efb099f512f/dynamic%20anatomy.safetensors",
+      "sha256": "b7a3763493ccbb74fd297f7f154a7532069a580ec9e6191c34f2269073f6f12a",
+      "size": 8789076,
+      "license": "mit"
+    },
+    {
+      "tag": "xl-detail",
+      "url": "https://huggingface.co/Muapi/meaty-labia-slutty-pussy-anima-il/resolve/3636ef9bb25904ce8b32a07e2573cc80cc0abc2d/meaty-labia-slutty-pussy-anima-il.safetensors",
+      "sha256": "2afd49714867b7c1e02732a33753c65cd707070e789cb4294b1a382f24fae768",
+      "size": 228458452,
+      "license": "openrail++"
+    },
+    {
+      "tag": "xl-draw",
+      "url": "https://huggingface.co/Muapi/hentai-studio-quality-anima-illustriousxl-zimageturbo/resolve/47538a788c8f75b6b4b0e61c3a002253844546b8/hentai-studio-quality-anima-illustriousxl-zimageturbo.safetensors",
+      "sha256": "07084f6a7264e8a0aa2a5d6a461ce27c6046473c8975df1aaae6b7992e0d4f6c",
+      "size": 228460228,
+      "license": "openrail++"
+    },
+    {
+      "tag": "xl-expression",
+      "url": "https://huggingface.co/Muapi/better-ahegao-lora-illustrious/resolve/9357e35913c35185041060e806b57d538e8437e3/better-ahegao-lora-illustrious.safetensors",
+      "sha256": "8a3005d5c56d85131f9d420c5cb4ee094cbd31753bb213a7f2a2c40c4b65cd77",
+      "size": 228531604,
+      "license": "openrail++"
+    },
+    {
+      "tag": "xl-expressive",
+      "url": "https://huggingface.co/Muapi/pearly-lewd-expressions-illustrious/resolve/fb130d1179319e82bb3da446140b932bd4ba1f3c/pearly-lewd-expressions-illustrious.safetensors",
+      "sha256": "758752540ef14fcf777708c5ddafd9456c4d91726a7025a9adf7b2e86fbde8b7",
+      "size": 228457170,
+      "license": "openrail++"
+    },
+    {
+      "tag": "xl-proportion",
+      "url": "https://huggingface.co/Muapi/penis-size-slider-illustrious/resolve/e89257c047a253d2e0cd14c479355ca9049a26f8/penis-size-slider-illustrious.safetensors",
+      "sha256": "1caeb023feb91ffe2bfa501ffb444b004461811dfa17dbc5c7fc4013e25929fd",
+      "size": 2793808,
+      "license": "openrail++"
+    }
+  ]
+}

@@ -281,6 +281,9 @@ class Studio:
                 decision[candidate['id']]='rejected'
             elif action=='approve':
                 required=set(candidate['inputs']+candidate['training_inputs'])
+                if candidate.get('recipe',{}).get('acting'):
+                    from . import studio_acting
+                    studio_acting.confirmed(self,card,candidates.values(),candidate['approved_reference'])
                 if not required<=card['refs'].keys():
                     raise ValueError('Оригиналы этого варианта перенесены в другую карточку.')
                 for ref_id in required:

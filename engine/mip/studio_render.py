@@ -23,7 +23,7 @@ POSES = {'stand':'relaxed standing','step':'taking a step, one knee forward',
          'reach':'reaching out with one arm while shifting weight to one leg',
          'seat':'seated with both feet visible'}
 EXPRESSIONS = {'neutral':'neutral','smile':'subtle smile','concern':'concerned',
-               'angry':'angry','surprise':'surprised'}
+               'angry':'angry','surprise':'surprised','tears':'crying with tears','ahegao':'mature adult ahegao'}
 
 
 def geometry(view, stance, size):

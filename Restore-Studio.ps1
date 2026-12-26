@@ -45,10 +45,18 @@ $installed = & $py -m pip freeze
 if ($LASTEXITCODE -or (Compare-Object $requirements $installed)) { throw 'Check studio-requirements.txt' }
 & $py -m pip check
 if ($LASTEXITCODE) { throw 'Missing dependencies.' }
+$face = Join-Path $runtime 'face'
+if (!$VerifyOnly -and !(Test-Path -LiteralPath "$face/anime_face_detector")) {
+    & $py -m pip install --no-cache-dir --no-deps --only-binary=:all: --target $face --require-hashes -r studio-face.txt
+    if ($LASTEXITCODE) { throw 'Studio landmarks installation failed.' }
+}
+& $py -X utf8 engine/studio_landmarks.py --verify
+if ($LASTEXITCODE) { throw 'Check isolated Studio landmarks runtime.' }
 foreach ($row in (Get-Content 'studio-weights.json' -Raw | ConvertFrom-Json)) {
     $dest = Join-Path "$runtime/comfy/models" $row.path
     if (!(Test-Path -LiteralPath $dest)) {
         if ($VerifyOnly) { throw "Missing $dest" }
+        New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         $partial = "$dest.partial"
         curl.exe --retry 4 -fLsS -C - -o $partial $row.url
         if ($LASTEXITCODE -or (Get-FileHash $partial).Hash -ne $row.sha256) { throw "Download or digest failed: $dest" }

@@ -1,0 +1,1 @@
+anime-face-detector==0.1.0 --hash=sha256:9a6a8c1384b7a57fab8ce9988f814271ff88bac52a9dd871490a28b61dff7692

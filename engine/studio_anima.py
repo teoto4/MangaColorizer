@@ -43,7 +43,17 @@ def apply_adapters(model, adapters):
         patches = comfy.lora.load_lora(comfy.lora_convert.convert_lora(state), keys)
         clone = model.clone()
         applied = clone.add_patches(patches, strength)
-        expected = len({key.split('.')[0] for key in state})
+        # Native Comfy exports use dotted module paths. Collapsing them to
+        # "diffusion_model" reports one layer even when all 448 are present.
+        dotted = [k for k in state if k.startswith('diffusion_model.')]
+        if dotted:
+            suffixes = ('.alpha','.lora_A.weight','.lora_B.weight')
+            groups = {k.removesuffix('.lora_A.weight') for k in dotted if k.endswith('.lora_A.weight')}
+            if not groups or set(state) != {key+s for key in groups for s in suffixes}:
+                raise ValueError('Incomplete native Studio adapter')
+            expected = len(groups)
+        else:
+            expected = len({key.split('.')[0] for key in state})
         if not applied or len(applied) != expected:
             raise ValueError(f'Adapter mismatch: {len(applied)}/{expected} layers')
         records.append(dict(spec, layers=len(applied), tensors=len(state)))

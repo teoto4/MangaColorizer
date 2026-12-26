@@ -304,6 +304,135 @@ class StudioTest(unittest.TestCase):
                 with local_gpu_job(self.root):pass
         with local_gpu_job(self.root):pass
 
+    def test_feature_matte_hides_occluded_eye_and_locks_outside(self):
+        from mip import studio_acting as act
+        import numpy as np
+        p=np.zeros((28,3),dtype='f')
+        p[:5,:2]=[(40,95),(55,138),(101,162),(145,140),(158,92)]
+        p[11:17,:2]=[(53,85),(70,76),(81,85),(58,89),(69,93),(75,88)]
+        p[17:23,:2]=p[11:17,:2]+(60,0)
+        p[23:,:2]=[(97,107),(81,135),(102,130),(117,134),(103,140)]
+        p[11:,2]=.87
+        p[17:23,2]=.09
+        mask,visible=act.matte((200,200),[40,50,160,169],p)
+        self.assertEqual(visible,['left','mouth'])
+        self.assertEqual(mask.getpixel((130,86)),0)
+        self.assertEqual(mask.getpixel((101,162)),0)
+        self.assertEqual(mask.getpixel((66,85)),255)
+        before=Image.new('RGB',(310,502),'brown')
+        after,alpha=act.reinsert(before,(22,9,119,106),Image.new('RGB',mask.size,'white'),mask)
+        changed=np.any(np.array(after)!=np.array(before),axis=2)
+        self.assertGreater(changed.sum(),0)
+        self.assertFalse(changed[np.array(alpha)==0].any())
+        p[24:,2]=.11
+        with self.assertRaises(ValueError):act.matte((200,200),[40,50,160,169],p)
+
+    def test_acting_queue_and_reuse_require_confirmation(self):
+        from mip import studio_acting as act
+        card=self.repo.load(self.work)[1]['cards'][self.first]
+        self.assertNotIn('ahegao',act.SERIES)
+        self.assertNotIn('tears',act.SERIES)
+        tasks=act.queue(self.root,card,[],self.pages[0],(512,576),act.SERIES,710,2)
+        self.assertEqual(len(tasks),10)
+        self.assertEqual(len({t['output'] for t in tasks}),10)
+        self.assertEqual(len({t['text'] for t in tasks}),5)
+        self.assertEqual({t['seed'] for t in tasks},{710,711})
+        self.assertTrue(all('smile' in t['negative'] for t in tasks if t['expression']!='smile'))
+        with self.assertRaises(ValueError):
+            act.confirmed(self.repo,card,[dict(id='x',layer='expression')],'x')
+        with self.assertRaises(ValueError):
+            act.merge(Image.new('RGB',(40,40)),Image.new('RGB',(40,40)),Image.new('L',(12,12)))
+
+    def test_special_expression_is_an_explicit_single_request(self):
+        from mip import studio_acting as act
+        from types import SimpleNamespace
+        card=self.repo.load(self.work)[1]['cards'][self.first]
+        for value in (False,None,'true',1):
+            with self.assertRaisesRegex(ValueError,'взрослого'):
+                act.create(SimpleNamespace(repo=self.repo),'Chapter',dict(engine='snap3',adult=value),
+                           self.work,1,card,'ahegao',710,1)
+        task,=act.queue(self.root,card,[],self.pages[0],(512,576),['tears'],710,1)
+        self.assertIn('crying',task['text'])
+        self.assertEqual(task['seed'],710)
+        self.assertFalse((self.root/'Logs/studio-acting').exists())
+
+    def test_study_does_not_feed_start_or_unpack_archives(self):
+        import batch,study,zipfile
+        src=self.root/'input'
+        folder=src/'Study'/'mixed'
+        folder.mkdir(parents=True)
+        data=self.pages[0].read_bytes()
+        (folder/'a.png').write_bytes(data)
+        with zipfile.ZipFile(folder/'test.cbz','w') as archive:
+            archive.writestr('meta.json','{"tags":[{"type":"artist","name":"A"},{"type":"group","name":"B"}]}')
+            archive.writestr('../outside.png',data)
+            archive.writestr('story/10.png',data)
+            archive.writestr('story/2.png',data)
+            archive.writestr('x.exe',b'ignored')
+            archive.writestr('<x>.png',b'not png')
+        self.assertEqual(batch.inputs(src,True),self.pages)
+        self.assertEqual(batch.inputs(src,False),self.pages)
+        rows=study.inventory(src/'Study')
+        credits=rows[-1]['credit']
+        self.assertEqual((credits['artist'],credits['circle'],credits['confirmed']),('A','B',False))
+        self.assertEqual(study.summarize(rows)[-1]['pages'],2)
+        study.compare_input(rows,src)
+        self.assertEqual(sum('also_in_input' in r for r in rows),3)
+        self.assertEqual(sum('duplicate_of' in r for r in rows),2)
+        self.assertEqual(sum('error' in r for r in rows),2)
+        self.assertTrue(rows[-2]['source'].endswith('/2.png'))
+        self.assertFalse((folder.parent/'outside.png').exists())
+        out=self.root/'report'
+        study.report(rows,out)
+        self.assertNotIn('<x>',(out/'index.html').read_text('utf8'))
+
+    def test_study_pairs_require_single_match_and_stable_files(self):
+        import study,study_pairs
+        from PIL import ImageDraw
+        root=self.root/'input'/'Study'
+        pair=root/'pair'
+        pair.mkdir(parents=True)
+        image=Image.new('RGB',(180,240),'#e9b899')
+        ImageDraw.Draw(image).ellipse((22,20,159,165),outline='black',width=4)
+        image.save(pair/'1.png')
+        image.convert('L').save(pair/'1.webp',lossless=True)
+        image.save(pair/'2.png')
+        rows=study.inventory(root)
+        first,missing=study_pairs.inspect_pairs(root,rows)
+        self.assertIn('error',missing)
+        self.assertEqual(first['bw'],'pair/1.webp')
+        self.assertLess(first['mean_gray_delta'],2)
+        self.assertGreater(first['registration']['raw'],.95)
+        self.assertFalse(first['confirmed'])
+        (pair/'1.png').write_bytes(b'changed')
+        self.assertIn('error',study_pairs.inspect_pairs(root,rows)[0])
+
+    def test_paired_zip_ignores_resource_forks_and_rejects_unpaired_pages(self):
+        import zipfile
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('audit_pairs',ROOT/'tools/audit_pairs.py')
+        audit_pairs=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(audit_pairs)
+        bw,color=self.root/'in.zip',self.root/'out.zip'
+        for path,folder in [(bw,'input'),(color,'output')]:
+            with zipfile.ZipFile(path,'w') as archive:
+                archive.writestr('__MACOSX/._page.png',b'resource fork')
+                archive.writestr(folder+'/._page.png',b'resource fork')
+                archive.writestr(folder+'/page.png',self.pages[0].read_bytes())
+        result=audit_pairs.audit([('test',audit_pairs.zip_rows(bw,color))])
+        self.assertEqual((result['count'],result['unique']),(1,1))
+        with zipfile.ZipFile(color,'a') as archive:
+            archive.writestr('another.png',self.pages[1].read_bytes())
+        with self.assertRaises(ValueError):list(audit_pairs.zip_rows(bw,color))
+
+    def test_credit_fallback_ignores_invalid_metadata(self):
+        import study,zipfile
+        with zipfile.ZipFile(self.root/'sample.zip','w') as z:
+            z.writestr('meta.json','not a document')
+            credit=study.attribution('123 - [Circle (Artist)] Book.zip',z)
+            self.assertEqual((credit['artist'],credit['circle'],credit['source']),('Artist','Circle','filename'))
+            self.assertEqual(study.attribution('123 - Title.zip',z)['source'],'unknown')
+
 
 if __name__=='__main__':
     unittest.main(verbosity=2)
