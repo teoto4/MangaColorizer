@@ -40,7 +40,7 @@ def generate(opts,weights, *, single=False,resident=False,second=False):
             raise ValueError('Independent second pass requires one page')
         adapter,signature = moss_second.weights(ROOT)
         weights = dict(weights,mosslora=str(adapter))
-        (positive,negative),text_info = moss_second.conditioning(comfy,weights,opts.output)
+        (positive,negative),text_info,encoder = moss_second.conditioning(comfy,weights,opts.output,torch)
         steps = moss_second.STEPS
     else:
         from mip.moss_prompts import conditioning
@@ -139,7 +139,7 @@ def generate(opts,weights, *, single=False,resident=False,second=False):
                       peak_torch_mib=torch.cuda.max_memory_allocated()//2**20,sample_seconds=seconds,
                       elapsed=round(time.perf_counter()-start,3))
         if second:
-            report.update(second=signature,adapter=moss_second.ADAPTER,calls=counts,
+            report.update(second=signature,adapter=moss_second.ADAPTER,calls=counts,encoder=encoder,
                           reference_shapes=reference_shapes)
         (opts.output/(name+'.json')).write_text(json.dumps(report,indent=2),encoding='utf8')
         print(output,report,flush=True)

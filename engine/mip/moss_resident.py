@@ -171,3 +171,44 @@ def load(weights, samples=1, *, second=False):
     count = _fold(model,applied)
     return model,dict(mode=VERSION,free_mib=free//2**20,weights=count,layers=len(applied),
                       loader=digest(Path(__file__)))
+
+
+# Text weights are optional here. The ordinary colour pass has fixed, cached
+# text. Only a separate, one-page worker may pin the geometry encoder.
+ENCODER = '32e3787472f708fa5f83624acbf5ef23f7fc89c439e05065ea57cfe5a97f025a'
+
+
+def _load_encoder(comfy,path,device):
+    import safetensors
+    if digest(path)!=ENCODER:
+        raise ValueError('MOSS text model changed')
+    sd = {}
+    markers = 0
+    with safetensors.safe_open(str(path),framework='pt',device='cpu',backend='pread') as source:
+        for key in source.offset_keys():
+            value = source.get_tensor(key)
+            if key.endswith('.comfy_quant'):
+                markers += 1
+                sd[key] = value
+            else:
+                sd[key] = value.to(device=device)
+            del value
+        metadata = source.metadata() or {}
+    if markers!=317 or len(sd)!=1409 or set(metadata)!={'format'}:
+        raise ValueError('Unexpected MOSS text layout')
+    sd,_ = comfy.utils.convert_old_quants(sd,model_prefix='',metadata=metadata)
+    opts = dict(initial_device=device,load_device=device,offload_device=device)
+    return comfy.sd.load_text_encoder_state_dicts([sd],clip_type=comfy.sd.CLIPType.MOSS_IMAGE,
+                                                   model_options=opts,disable_dynamic=True)
+
+
+def second_encoder(comfy,torch,path):
+    """The second pass already requires a resident GPU. No spill retries."""
+    import os
+    device = comfy.model_management.get_torch_device()
+    if (device.type!='cuda' or not torch.is_inference_mode_enabled()
+            or torch.cuda.mem_get_info(device)[0]<MIN_FREE):
+        raise RuntimeError('Insufficient memory for second pass')
+    if os.environ.get('MANGA_MOSS_STREAM_TEXT')=='0':
+        return comfy.sd.load_clip([str(path)],clip_type=comfy.sd.CLIPType.MOSS_IMAGE),'managed'
+    return _load_encoder(comfy,Path(path),device),'moss-encoder-1'

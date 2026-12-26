@@ -11,6 +11,68 @@ sys.path.insert(0,str(ROOT/'engine'))
 from mip import moss_resident as mr, moss_color as mc
 
 
+class EncoderTests(unittest.TestCase):
+    def setUp(self):
+        self.comfy,self.torch = MagicMock(),MagicMock()
+        self.device = self.comfy.model_management.get_torch_device.return_value
+        self.device.type = 'cuda'
+        self.torch.is_inference_mode_enabled.return_value = True
+        self.torch.cuda.mem_get_info.return_value = (mr.MIN_FREE,16*1024**3)
+
+    def test_second_text_refuses_low_memory_or_training(self):
+        with patch.object(mr,'_load_encoder') as pin:
+            self.torch.cuda.mem_get_info.return_value = (mr.MIN_FREE-1,16*1024**3)
+            with self.assertRaises(RuntimeError):
+                mr.second_encoder(self.comfy,self.torch,'weights')
+            self.torch.is_inference_mode_enabled.return_value = False
+            self.torch.cuda.mem_get_info.return_value = (mr.MIN_FREE,16*1024**3)
+            with self.assertRaises(RuntimeError):
+                mr.second_encoder(self.comfy,self.torch,'weights')
+            pin.assert_not_called()
+            self.comfy.sd.load_clip.assert_not_called()
+
+    def test_release_switch(self):
+        with patch.object(mr,'_load_encoder') as pin:
+            with patch.dict('os.environ',{'MANGA_MOSS_STREAM_TEXT':'0'}):
+                model,mode = mr.second_encoder(self.comfy,self.torch,'weights')
+                self.assertEqual(mode,'managed')
+                pin.assert_not_called()
+                self.assertIs(model,self.comfy.sd.load_clip.return_value)
+            with patch.dict('os.environ',{'MANGA_MOSS_STREAM_TEXT':'1'}):
+                model,mode = mr.second_encoder(self.comfy,self.torch,'weights')
+                self.assertEqual(mode,'moss-encoder-1')
+                pin.assert_called_once_with(self.comfy,Path('weights'),self.device)
+                self.assertIs(model,pin.return_value)
+
+    def test_changed_text_weights_never_load(self):
+        package = MagicMock()
+        with patch.dict(sys.modules,{'safetensors':package}),patch.object(mr,'digest',return_value='old'):
+            with self.assertRaises(ValueError):
+                mr._load_encoder(self.comfy,Path('weights'),self.device)
+            package.safe_open.assert_not_called()
+
+    def test_quants_stay_on_host_only(self):
+        package = MagicMock()
+        f = package.safe_open.return_value.__enter__.return_value
+        f.metadata.return_value = {'format':'pt'}
+        f.offset_keys.return_value = [f'{i}.comfy_quant' for i in range(317)]+[f'{i}.weight' for i in range(1092)]
+        marker,weight = MagicMock(),MagicMock()
+        f.get_tensor.side_effect = lambda name: marker if name.endswith('.comfy_quant') else weight
+        def convert(sd,model_prefix,metadata):
+            self.assertIs(sd['6.comfy_quant'],marker)
+            self.assertIs(sd['8.weight'],weight.to.return_value)
+            return sd,metadata
+        self.comfy.utils.convert_old_quants.side_effect = convert
+        with patch.dict(sys.modules,{'safetensors':package}),patch.object(mr,'digest',return_value=mr.ENCODER):
+            self.assertIs(mr._load_encoder(self.comfy,Path('weights'),self.device),
+                          self.comfy.sd.load_text_encoder_state_dicts.return_value)
+            self.assertEqual(weight.to.call_count,1092)
+            marker.to.assert_not_called()
+            f.offset_keys.return_value = ['a.weight']
+            with self.assertRaises(ValueError):
+                mr._load_encoder(self.comfy,Path('weights'),self.device)
+
+
 class Tensor:
     device = 'cuda'
     dtype = 'mock'

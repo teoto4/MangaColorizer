@@ -65,15 +65,16 @@ def text(geometry):
     return json.dumps(safe,separators=(',',':'))
 
 
-def conditioning(comfy,weights,folder):
+def conditioning(comfy,weights,folder,torch):
+    from .moss_resident import second_encoder
     p = local(folder,Path('geometry.json'))
     prompt = text(json.loads(p.read_text('utf-8')))
-    clip = comfy.sd.load_clip([weights['mossclip']],clip_type=comfy.sd.CLIPType.MOSS_IMAGE)
+    clip,encoder = second_encoder(comfy,torch,weights['mossclip'])
 
     def encode(s):
         return clip.encode_from_tokens_scheduled(clip.tokenize(s))
 
-    return (encode(prompt),encode(NEGATIVE)),dict(mode=VERSION,geometry=digest(p))
+    return (encode(prompt),encode(NEGATIVE)),dict(mode=VERSION,geometry=digest(p)),encoder
 
 
 def load_result(folder,manifest,model,source,geometry,size):
