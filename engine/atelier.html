@@ -123,7 +123,17 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 #options{display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:10px;padding:8px 20px 20px}
 #options>button{display:flex;flex-direction:column;text-align:center;padding:6px;font-size:12px;overflow-wrap:anywhere}
 #options img{max-width:100%;height:136px;object-fit:cover;border-radius:5px}
-#options p{grid-column:1/-1;color:var(--sub)}
+#options p{grid-column:1/-1;color:var(--sub);margin:0 0 4px;line-height:1.55}
+#choose .top{flex-wrap:wrap;gap:8px 12px;padding:12px 20px}
+#choose h2{flex:1}
+#pickSources:not([hidden]),#paperFilters:not([hidden]){display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%}
+#pickSources button{flex:1;min-width:76px;padding:8px 6px}
+#pickSources button[aria-pressed=true]{background:#294f49;border-color:#62998e;color:#e0fff8}
+#paperFilters select{margin:0;flex:1;min-width:145px}
+#paperFilters label{display:flex;gap:7px;align-items:center;white-space:nowrap;margin:0 2px 0 7px}
+#paperFilters input{width:auto;margin:0;accent-color:#83d7c5}
+#options button.fromPaper img{width:100%;object-fit:contain;background:#191c22}
+#options button.fromPaper small{color:var(--sub);font-variant-numeric:tabular-nums}
 #zoom{width:97vw;height:96dvh;max-height:96dvh}
 #zoom form{display:block;height:auto;position:sticky;top:0;z-index:1}
 #zoom button{position:absolute;right:10px;top:10px;background:#151515e6}
@@ -216,7 +226,15 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <div class="history-foot"><label class="check"><input type="checkbox" id="reveal">Показать 18+</label><small>Папка Result / Atelier<br>PNG и параметры серии</small><button class="lite" id="exit">Закрыть</button></div>
 </aside>
 </div>
-<dialog id="choose"><div class="top"><h2 id="pickTitle">Образец</h2><button id="cards" class="lite">Карточки</button><span class="grow"></span><button class="ghost" id="dismiss" aria-label="Закрыть выбор">✕</button></div><div id="options"></div></dialog>
+<dialog id="choose" aria-labelledby="pickTitle">
+<div class="top"><h2 id="pickTitle">Образец</h2><button class="ghost" id="dismiss" aria-label="Закрыть выбор">✕</button>
+<nav id="pickSources" aria-label="Источник образца"><button class="lite" id="series">Серии</button><button id="originals" class="lite">Оригиналы</button><button id="cards" class="lite">Карточки</button></nav>
+<div id="paperFilters" hidden>
+<select id="paperBook" aria-label="Папка оригиналов"></select><select id="paperPerson" aria-label="Группа портретов"></select>
+<label><input id="paperWide" type="checkbox">С плечами</label>
+<label><input id="paperLarge" type="checkbox">Сначала крупные</label>
+</div></div>
+<div id="options"></div></dialog>
 <dialog id="bodyPad" aria-labelledby="bodyTitle">
 <div class="top"><h2 id="bodyTitle">Постановка фигуры</h2><button class="ghost" id="dismissBody" aria-label="Отменить правку">✕</button></div>
 <div class="flex bar"><select aria-label="Поза из библиотеки" id="bodyChoice" style="flex:1;width:auto"></select><button class="lite" id="bodyFlip">Отразить</button><button class="lite" id="bodyReset">Сначала</button></div>
@@ -246,7 +264,7 @@ async function request(path,data){
 }
 const api=(key,value)=>request('atelier/'+key,value)
 const alertText=s=>get('notice').textContent=s
-const sourceURL=(id,small=false)=>'atelier/asset?id='+encodeURIComponent(id)+(small?'&small=1':'')
+const sourceURL=(id,small=false)=>(id.startsWith('scan-')?'atelier/portrait?id=':'atelier/asset?id=')+encodeURIComponent(id)+(small?'&small=1':'')
 const clear=n=>n.replaceChildren()
 const option=(select,text,value)=>{add(select,'option',text).value=value}
 const refNames={first:'Внешность',second:'Второй герой',look:'Рисунок',gesture:'Поза'}
@@ -415,6 +433,12 @@ function init(){
  get('clearRefs').onclick=()=>{config.first=config.second=config.look=config.gesture='';sync()}
  get('dismiss').onclick=()=>get('choose').close()
  get('cards').onclick=loadCards
+ get('series').onclick=()=>select(picker)
+ get('originals').onclick=loadOriginals
+ get('paperBook').onchange=fillPeople
+ get('paperPerson').onchange=fillPortraits
+ get('paperWide').onchange=fillPortraits
+ get('paperLarge').onchange=fillPortraits
  get('show').onclick=()=>{openAdult=current.run;display(current,frame)}
  get('reveal').onchange=()=>{openAdult='';archive();display(current,frame)}
  get('repeat').onclick=()=>{if(current)fill(current.request)}
@@ -544,7 +568,7 @@ function sync(){
   if(tok){
    if(tok.startsWith('card-'))add(b,'span','К','reficon')
    else image(b,tok,'')
-   add(b,'span',studio.find(x=>x.id===tok)?.name||label)
+   add(b,'span',studio.find(x=>x.id===tok)?.name||originals.find(x=>x.id===tok||x.wide===tok)?.page||label)
    const x=btn(div,'×',()=>{config[key]='';if(key==='first')config.second=config.gesture='';sync()},'remove')
    x.setAttribute('aria-label','Убрать образец «'+label+'»')
   }else{
@@ -555,10 +579,8 @@ function sync(){
 function select(key){
  picker=key
  get('pickTitle').textContent=refNames[key]
- const list=get('options');clear(list)
- get('cards').hidden=key==='gesture'
- get('cards').textContent='Карточки'
- get('cards').onclick=loadCards
+ const list=pickMode('series')
+ get('pickSources').hidden=key==='gesture'
  for(const r of catalog.runs){
   if((r.request.adult&&!config.adult)||hidden(r)||(key!=='look'&&isDuo(r.request.cast)))continue
   for(const f of r.frames){
@@ -572,16 +594,73 @@ function select(key){
  if(!list.children.length)add(list,'p',key==='gesture'?'Нужен ещё один кадр с одной фигурой в полный рост.':'Подходящих кадров пока нет. Создайте портрет или выберите подтверждённую карточку Character Studio.')
  if(!get('choose').open)get('choose').showModal()
 }
-async function loadCards(){
+let originals=[],selectVersion=0
+function pickMode(mode){
+ selectVersion++
  const list=get('options');clear(list)
+ get('paperFilters').hidden=true
+ get('choose').scrollTop=0
+ for(const tab of get('pickSources').children)tab.setAttribute('aria-pressed',String(tab.id===mode))
+ return list
+}
+async function loadOriginals(){
+ const list=pickMode('originals'),stamp=selectVersion
+ add(list,'p','Проверяю исходные страницы…')
+ try{
+  const fresh=await api('originals')
+  if(stamp!==selectVersion)return
+  originals=fresh;clear(list)
+  if(!originals.length){
+   add(list,'p','Откройте главу в Guide и нажмите «Кто в главе». Для показа портретов оставьте исходные страницы в Input.')
+   return
+  }
+  const book=get('paperBook'),previous=book.value
+  const active=originals.find(r=>[r.id,r.wide].includes(config[picker]))
+  const folders=[...new Set(originals.map(r=>r.folder))]
+  clear(book)
+  for(const name of folders)option(book,name==='.'?'Input':name,name)
+  if(active)book.value=active.folder
+  else if(folders.includes(previous))book.value=previous
+  get('paperWide').checked=Boolean(active&&active.wide===config[picker])
+  get('paperFilters').hidden=false
+  fillPeople()
+ }catch(e){if(stamp===selectVersion){clear(list);add(list,'p',e.message)}}
+}
+function fillPeople(){
+ const box=get('paperPerson');clear(box)
+ const groups=new Map()
+ for(const r of originals)if(r.folder===get('paperBook').value)groups.set(r.group,(groups.get(r.group)||0)+1)
+ option(box,'Все портреты','')
+ const sorted=[...groups].sort((a,b)=>b[1]-a[1]||a[0]-b[0])
+ for(const [id,n] of sorted)option(box,'Группа '+id+' · '+n,id)
+ fillPortraits()
+}
+function fillPortraits(){
+ const box=get('paperPerson'),list=get('options')
+ clear(list);get('choose').scrollTop=0
+ add(list,'p','Группы предложены автоматически. Выберите один оригинал. Соседние фигуры и текст в рамке могут повлиять на результат.')
+ const wide=get('paperWide').checked
+ const entries=get('paperLarge').checked?[...originals].sort((a,b)=>a.group-b.group||b.area-a.area):originals
+ for(const r of entries){
+  if(r.folder!==get('paperBook').value||(box.value&&String(r.group)!==box.value))continue
+  const id=wide?r.wide:r.id
+  const b=btn(list,'',()=>accept(id),'fromPaper')
+  image(b,id,'')
+  add(b,'span',r.page)
+  add(b,'small','Группа '+r.group)
+  b.setAttribute('aria-pressed',String(id===config[picker]))
+ }
+}
+async function loadCards(){
+ const list=pickMode('cards'),stamp=selectVersion
  try{
   studio=await api('cards')
-  get('cards').textContent='Серии';get('cards').onclick=()=>select(picker)
+  if(stamp!==selectVersion)return
   for(const c of studio){
    const b=btn(list,c.name,()=>accept(c.id));add(b,'small',c.work);add(b,'small',(c.primary?'Основной образ':'Оригинал')+' · v'+c.revision)
   }
   if(!list.children.length)add(list,'p','Нет подтверждённых карточек с оригиналами. Можно начать с описания или готового кадра.')
- }catch(e){add(list,'p',e.message)}
+ }catch(e){if(stamp===selectVersion)add(list,'p',e.message)}
 }
 function accept(id){
  if(picker==='gesture'){config.body=null;config.identity='auto';get('identity').value='auto'}

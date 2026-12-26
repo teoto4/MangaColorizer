@@ -211,6 +211,9 @@ def chosen_card(root,groups,token):
 
 
 def source(root,groups,token):
+    if token.startswith('scan-'):
+        from . import atelier_originals
+        return atelier_originals.choose(root,groups,token)
     if token.startswith('card-'):
         return chosen_card(root,groups,token)
     path,row,data = frame(root,token)

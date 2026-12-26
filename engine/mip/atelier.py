@@ -309,6 +309,7 @@ class Controller:
     """Started under the existing loopback session lock. Only one job at a time."""
     def __init__(self,root,groups):
         self.root,self.groups = root,groups
+        self.originals = {}
         self.status = dict(phase='idle')
         self.cache = {}
 

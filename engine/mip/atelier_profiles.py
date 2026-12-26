@@ -232,7 +232,7 @@ def restore(root,directory,*,db=None):
 
 def candidates(root,groups,token,*,db=None):
     """IDs are returned to the browser. The browser never supplies a weights path."""
-    if not token:
+    if not token or token.startswith('scan-'):
         return
     if token.startswith('card-'):
         repo = store.Studio(root)
