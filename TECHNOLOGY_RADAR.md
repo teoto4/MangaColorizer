@@ -1,5 +1,11 @@
 # Manga Intelligence Platform
 
+## Глаза и видимые стопы в стилизованных кадрах
+
+[Детектор глаз в аниме](https://huggingface.co/deepghs/anime_eye_detection) даёт общую рамку и реагирует на закрытые веки. [AnimeSeg](https://github.com/suzukimain/AnimeSeg) размечает глаз в целом. Для отделения радужки проверен частный линейный профиль на установленном [DINOv2 Base](https://huggingface.co/facebook/dinov2-base). Обучающие контуры сделаны на чёрно-белых оригиналах. Профиль хранится локально. Лицензия весов основы Apache-2.0.
+
+В отдельном сравнении полноты фигуры проверены [Foot Anime YOLO v2 и v3](https://huggingface.co/Claquasse/foot_anime_yolo), [RTMW](https://huggingface.co/michele-xilo/rtmpose-onnx) и [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B). Первые два семейства использованы в виде ONNX только в локальном исследовании. Для YOLO указана AGPL-3.0. Веса и исходные кадры не включаются в поставку. Счётчик видимых стоп не устанавливает причину отсутствия и не подтверждает анатомию.
+
 ## Повторяемость обучения на локальном GPU
 
 [Детерминированные алгоритмы PyTorch](https://docs.pytorch.org/docs/2.12/notes/randomness.html) и [условия воспроизводимости cuBLAS](https://docs.nvidia.com/cuda/cublas/index.html#results-reproducibility) проверены на двух отдельных процессах одной машины. [Формат SafeTensors](https://github.com/huggingface/safetensors) позволяет упорядочить строковые метаданные при сохранении фиксированной длины заголовка. Старые веса с персональными примерами остаются отдельным резервным экземпляром.
