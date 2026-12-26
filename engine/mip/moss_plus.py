@@ -1,7 +1,7 @@
 """Opt-in refinement after MOSS 1.1. No previous painted image is an input.
 
-This layer can be re-evaluated from a verified MOSS render without another
-diffusion pass. All maps and model evidence stay under the current page log.
+The primary pass can be replayed from verified MOSS artifacts. A separate
+optional V5 inference is requested for certain material conflicts. All maps and model evidence stay under the current page log.
 """
 from pathlib import Path
 import json
@@ -146,11 +146,9 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
     result,checks,changes = final(gray,base,first,proposal,lock,panels,stop)
     if stop():
         raise InterruptedError('MOSS+ остановлен')
-    from . import moss_second
+    from . import hand_repair, moss_second
 
-    def second_pass():
-        amended,report = moss_second.refine(root,folder,gray,base,result,lock,layout,
-                                            light,materials,model,raw.shape[:2][::-1],stop)
+    def verify(amended,report):
         if amended is result:
             return result,checks,report
         if not (np.array_equal(amended[lock],result[lock]) and
@@ -161,8 +159,19 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
             raise ValueError('Контрольный проход изменил геометрию')
         return amended,verified,report
 
+    def second_pass():
+        return verify(*moss_second.refine(root,folder,gray,base,result,lock,layout,
+                                           light,materials,model,raw.shape[:2][::-1],stop))
+
+    def hands_pass():
+        return verify(*hand_repair.refine(root,folder,gray,base,result,labels,lock,layout,light,stop))
+
     result,checks,second = _optional(warnings,'second',second_pass,
                                      (result,checks,dict(status='unavailable')))
+    if stop():
+        raise InterruptedError('MOSS+ остановлен')
+    result,checks,hands = _optional(warnings,'hands',hands_pass,
+                                    (result,checks,dict(status='unavailable')))
     changes['total_pixels'] = int(np.any(first!=result,axis=2).sum())
     if stop():
         raise InterruptedError('MOSS+ остановлен')
@@ -176,7 +185,7 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         raise ValueError('Изменились материалы проверки MOSS+')
     data = dict(version=VERSION,status='hypothesis',source=page,baseline=old['baseline_sha256'],
                 parent=old['report_sha256'],maps=pins,model=model,traits=traits,owners=links,
-                light=light,trace=trace,checks=checks,warnings=warnings,second=second,**changes,
+                light=light,trace=trace,checks=checks,warnings=warnings,second=second,hands=hands,**changes,
                 seconds=round(time.monotonic()-begin,3))
     log = folder/'report.json'
     log.write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')

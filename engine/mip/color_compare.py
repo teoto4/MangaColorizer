@@ -85,8 +85,19 @@ class Gallery:
                     variants['prior'] = self.image(record,directory/'prior.png',second['prior'])
                 except (OSError,ValueError):
                     unavailable.append('prior')
+        hands = plus.get('hands') or {}
+        if hands.get('status')=='applied':
+            try:
+                variants['beforehands'] = self.image(record,work/'moss/plus/hands/prior.png',hands['prior'])
+            except (OSError,ValueError,KeyError):
+                unavailable.append('beforehands')
         variants['result'] = result
         notes = []
+        if 'beforehands' in variants:
+            for item in hands.get('proposals',[]):
+                if item.get('status')=='applied':
+                    x,y,r,b = item['rect']
+                    notes.append(f"Кисть около ({(x+r)//2}, {(y+b)//2}) · {item['changed']} пикс. Сравните с «До проверки кистей».")
         if actual!=requested:
             notes.append(f'Запрошен {MODES.get(requested,requested)}. Сохранён {MODES.get(actual,actual)}.')
         if report.get('context_fallback') and actual in ('moss','moss_plus'):

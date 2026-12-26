@@ -41,6 +41,22 @@ class Comparison(unittest.TestCase):
         (self.record/'run.json').write_text(json.dumps(self.job),encoding='utf8')
         self.view.add_run(self.record)
 
+    def test_hands_before_after(self):
+        before = self.work/'moss/plus/hands/prior.png'
+        before.parent.mkdir(parents=True)
+        before.write_bytes(self.ctx.read_bytes())
+        hands = dict(status='applied',prior=digest(before),proposals=[
+            dict(status='applied',rect=[1,4,9,16],changed=53),dict(status='weak')])
+        plus = dict(version='moss-plus-1.3',detail=dict(before=15,after=7),hands=hands)
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.visit()
+        page = self.view.pages[0]
+        self.assertEqual(self.view.read(page['variants']['beforehands'])[0],before.read_bytes())
+        self.assertTrue(any('(5, 10)' in v and '53' in v for v in page['notes']))
+        hands.update(status='abstained')
+        self.visit()
+        self.assertNotIn('beforehands',self.view.pages[-1]['variants'])
+
     def test_second_proof_and_older_label(self):
         second = self.work/'moss/plus/second'
         second.mkdir(parents=True)

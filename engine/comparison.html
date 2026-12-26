@@ -80,7 +80,7 @@ aside p{font-size:14px;color:#c4cbd5;margin:9px 0;overflow-wrap:anywhere}
 const data=/*DATA*/null;
 const $=id=>document.getElementById(id);
 const elem=(tag,p,t,cl)=>{const a=document.createElement(tag);if(cl)a.className=cl;if(t!=null)a.textContent=t;p.append(a);return a};
-const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',moss:'MOSS 1.1',plus:'MOSS+ 1.2',prior:'До проверки кожи',second:'Второй черновик · V5',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
+const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',moss:'MOSS 1.1',plus:'MOSS+ 1.2',beforehands:'До проверки кистей',prior:'До проверки кожи',second:'Второй черновик · V5',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
 const board=$('board'),viewer=$('canvas'),pages=data.pages;
 const compact=()=>matchMedia('(max-width:865px)').matches;
 let index=0,mode=compact()?'wipe':'split',wide=0,tall=0,factor=null,generation=0,drag=null;

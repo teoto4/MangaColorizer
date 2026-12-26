@@ -1,9 +1,9 @@
 # Optional model pack for Context. Run after Restore.ps1. No installer or admin rights.
-param([switch]$VerifyOnly, [switch]$CastJudge, [switch]$MossProbe, [switch]$MossSecond, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures)
+param([switch]$VerifyOnly, [switch]$Hands, [switch]$CastJudge, [switch]$MossProbe, [switch]$MossSecond, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures)
 $ErrorActionPreference = 'Stop'
-$pack = if ($CastJudge) { 'cast-judge' } elseif ($MossProbe -or $MossSecond) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
-if (@(@($Portraits, $CastJudge, $MossProbe, $MossSecond, $Traits, $Surfaces, $Figures) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
-$file = if ($CastJudge) { 'cast-judge.json' } elseif ($MossSecond) { 'moss-second.json' } elseif ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
+$pack = if ($Hands) { 'hands' } elseif ($CastJudge) { 'cast-judge' } elseif ($MossProbe -or $MossSecond) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
+if (@(@($Portraits, $Hands, $CastJudge, $MossProbe, $MossSecond, $Traits, $Surfaces, $Figures) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
+$file = if ($Hands) { 'hand-weights.json' } elseif ($CastJudge) { 'cast-judge.json' } elseif ($MossSecond) { 'moss-second.json' } elseif ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
 $root = Join-Path $PSScriptRoot "models/$pack"
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Config/$file") -Raw | ConvertFrom-Json
 $files = @($spec.PSObject.Properties | ForEach-Object { $_.Value })

@@ -1,0 +1,8 @@
+{
+  "hand": {
+    "name": "anime_hand_v1_s.onnx",
+    "bytes": 44583229,
+    "sha256": "408750ad39645fcdc0c5e774aa45a73941b2e785fc5611fb7d3d9790a41899c0",
+    "url": "https://huggingface.co/deepghs/anime_hand_detection/resolve/dba2c5bec15fcee9ac4909b244a84e8783cf46a2/hand_detect_v1.0_s/model.onnx"
+  }
+}
