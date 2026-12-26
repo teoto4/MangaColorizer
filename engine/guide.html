@@ -88,7 +88,7 @@ async function pick(){
  const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],castChoice?.mode||'auto')
  const colorRow=box(card,'picker')
  const engines=[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']]
- if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.2 · персонажи и линии · тест'])
+ if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.3 · персонажи, границы и свет · тест'])
  const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,
     castChoice?.color_engine||(!personal&&['#moss','#moss_plus'].includes(location.hash)?location.hash.slice(1):color_engine))
  const model=el(colorRow,'label','Генератор','field')

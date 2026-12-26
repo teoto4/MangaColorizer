@@ -19,7 +19,7 @@ def shape(width, height):
     return w,h
 
 
-def generate(opts,weights, *, single=False,resident=False):
+def generate(opts,weights, *, single=False,resident=False,second=False):
     from studio_anima import torch,comfy,np,Image
     from PIL import ImageOps
     import comfy.model_management as mm
@@ -33,8 +33,18 @@ def generate(opts,weights, *, single=False,resident=False):
 
     start = time.perf_counter()
     torch.set_num_threads(4)
-    from mip.moss_prompts import conditioning
-    (positive,negative), text_info = conditioning(ROOT,weights,torch,comfy)
+    if second:
+        from mip import moss_second
+        if not resident or not single or len(opts.pages)!=1:
+            raise ValueError('Independent second pass requires one page')
+        adapter,signature = moss_second.weights(ROOT)
+        weights = dict(weights,mosslora=str(adapter))
+        (positive,negative),text_info = moss_second.conditioning(comfy,weights,opts.output)
+        steps = moss_second.STEPS
+    else:
+        from mip.moss_prompts import conditioning
+        (positive,negative), text_info = conditioning(ROOT,weights,torch,comfy)
+        steps = 30
     print('MOSS text conditioning:',text_info['mode'],flush=True)
     clear()
     vae = comfy.sd.VAE(sd=comfy.utils.load_torch_file(str(ROOT/'models/flux2-vae.safetensors'),safe_load=True))
@@ -50,7 +60,9 @@ def generate(opts,weights, *, single=False,resident=False):
     loaded = None
     if resident and single:
         from mip import moss_resident
-        loaded = moss_resident.load(weights,len(records))
+        loaded = moss_resident.load(weights,len(records),second=second)
+    if second and loaded is None:
+        raise RuntimeError('Insufficient memory for second pass')
     if loaded is None:
         base = comfy.sd.load_diffusion_model(weights['moss'],model_options={'dtype':torch.bfloat16})
         lora = comfy.utils.load_torch_file(weights['mosslora'],safe_load=True)
@@ -85,19 +97,37 @@ def generate(opts,weights, *, single=False,resident=False):
 
     model.set_model_patch_replace(skip,'dit','single_block',22)
     results = []
+    reference_shapes = []
+    if second:
+        dit = model.model.diffusion_model
+        preprocess = dit.preprocess_refs
+
+        def measured(*args,**kwargs):
+            result = preprocess(*args,**kwargs)
+            reference_shapes.append(list(result.shape))
+            return result
+        dit.preprocess_refs = measured
     for name,ref,sha in records:
         now = time.perf_counter()
         counts[:] = [0,0]
         def add(branch):
+            if second:
+                return [[a,dict(info,reference_latents=[ref],reference_latents_method='ref_kv')]
+                        for a,info in branch]
             return [[a,dict(info,reference_latents=[ref])] for a,info in branch]
         latent = torch.zeros_like(ref)
         torch.manual_seed(7)
         noise = comfy.sample.prepare_noise(latent,7)
-        out = comfy.sample.sample(model,noise,30,3.,'er_sde','simple',
+        out = comfy.sample.sample(model,noise,steps,3.,'er_sde','simple',
                                   add(positive),add(negative),latent,denoise=1.,seed=7)
-        if counts[1]<28:
+        if counts[1]<steps-2:
             raise RuntimeError('Negative branch skip unsupported by this runtime')
         results.append((name,out.cpu(),sha,round(time.perf_counter()-now,3)))
+    if second:
+        dit.preprocess_refs = preprocess
+        del preprocess,dit,measured
+        if not reference_shapes:
+            raise RuntimeError('Missing reference tokens')
     del model
     clear()
     for name,samples,sha,seconds in results:
@@ -109,11 +139,14 @@ def generate(opts,weights, *, single=False,resident=False):
             raise RuntimeError('Blank result')
         output = opts.output/(name+'.png')
         Image.fromarray(rgb).save(output)
-        report = dict(sha256=digest(output),source=sha,seed=7,steps=30,cfg=3,sampler='er_sde',
+        report = dict(sha256=digest(output),source=sha,seed=7,steps=steps,cfg=3,sampler='er_sde',
                       manifest=digest(ROOT/'Config/moss-probe.json'),layers=run_mode['layers'],text=text_info,
                       memory=run_mode,
                       peak_torch_mib=torch.cuda.max_memory_allocated()//2**20,sample_seconds=seconds,
                       elapsed=round(time.perf_counter()-start,3))
+        if second:
+            report.update(second=signature,adapter=moss_second.ADAPTER,calls=counts,
+                          reference_shapes=reference_shapes)
         (opts.output/(name+'.json')).write_text(json.dumps(report,indent=2),encoding='utf8')
         print(output,report,flush=True)
 
@@ -128,11 +161,14 @@ def main():
         if (folder/key).exists():
             raise FileExistsError(key)
     from studio_anima import torch
-    streaming = sys.argv[2:]==['--resident']
+    if sys.argv[2:] not in ([],['--resident'],['--resident','--second']):
+        raise ValueError('Unknown MOSS option')
+    streaming = '--resident' in sys.argv[2:]
+    second = '--second' in sys.argv[2:]
     with torch.inference_mode():
         try:
             generate(SimpleNamespace(output=folder, pages=[local(folder,Path('scan.png'))]),files,
-                     single=True,resident=streaming)
+                     single=True,resident=streaming,second=second)
         except torch.cuda.OutOfMemoryError:
             if not streaming:
                 raise

@@ -28,12 +28,16 @@ def verified(root, cache):
                 worker=digest(root/'engine/moss_worker.py'))
 
 
-def run(root, folder, stop, *, resident=False):
+def run(root, folder, stop, *, resident=False,second=False):
     """The review process already holds local_gpu_job during this child call."""
     cmd = [str(root/'engine/studio_runtime/py/python.exe'),'-X','utf8','-u',
            str(root/'engine/moss_worker.py'),str(folder.resolve())]
     if resident:
         cmd.append('--resident')
+    if second:
+        if not resident:
+            raise ValueError('Второй проход требует отдельной загрузки модели')
+        cmd.append('--second')
     name = 'resident.log' if resident else 'inference.log'
     with (folder/name).open('xb') as log:
         begin = time.monotonic()
@@ -45,7 +49,7 @@ def run(root, folder, stop, *, resident=False):
                     if time.monotonic()-begin>900:
                         raise TimeoutError('MOSS превысил 15 минут на страницу')
                     time.sleep(.35)
-                if proc.returncode==75 and resident and not stop() and not (folder/'raw.png').exists():
+                if proc.returncode==75 and resident and not second and not stop() and not (folder/'raw.png').exists():
                     print('MOSS · повторяю с обычной выгрузкой весов',flush=True)
                     return run(root,folder,stop)
                 if proc.returncode:

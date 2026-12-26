@@ -13,10 +13,11 @@ ADAPTER = '610cf383d4d35a71200dae848e0a6ebfa554f7405ead59bc72cac8cc41c12082'
 MIN_FREE = 14 * 1024**3
 
 
-def eligible(weights, free, samples):
+def eligible(weights, free, samples, *, second=False):
+    adapter = 'moss_colorize_v5.safetensors' if second else 'MOSS_MangaColorist_v1.safetensors'
     return (samples==1 and free>=MIN_FREE and
             Path(weights['moss']).name=='moss_image_base_bf16.safetensors' and
-            Path(weights['mosslora']).name=='MOSS_MangaColorist_v1.safetensors')
+            Path(weights['mosslora']).name==adapter)
 
 
 def targets(applied,patches):
@@ -89,7 +90,7 @@ def _fold(model,applied):
     return len(keys)
 
 
-def load(weights, samples=1):
+def load(weights, samples=1, *, second=False):
     """Return None if the normal ComfyUI memory manager is preferable."""
     import comfy.model_management as mm
     import comfy.lora
@@ -101,12 +102,15 @@ def load(weights, samples=1):
     if device.type!='cuda' or not torch.is_inference_mode_enabled():
         return None
     free = torch.cuda.mem_get_info(device)[0]
-    if not eligible(weights,free,samples):
+    if not eligible(weights,free,samples,second=second):
         return None
     path = Path(weights['moss'])
-    if digest(path)!=BASE or digest(Path(weights['mosslora']))!=ADAPTER:
+    signature = ADAPTER
+    if second:
+        from .moss_second import ADAPTER as signature
+    if digest(path)!=BASE or digest(Path(weights['mosslora']))!=signature:
         raise ValueError('The selected MOSS weights changed')
-    if not eligible(weights,torch.cuda.mem_get_info(device)[0],samples):
+    if not eligible(weights,torch.cuda.mem_get_info(device)[0],samples,second=second):
         return None
     base = _load(path,device)
     lora = comfy.utils.load_torch_file(weights['mosslora'],safe_load=True)

@@ -16,7 +16,7 @@ from . import (instance_person, moss_detail, moss_light, palette_memory, panel_l
                surface_owners, visible_traits)
 from .runtime import digest
 
-VERSION = 'moss-plus-1.2'
+VERSION = 'moss-plus-1.3'
 
 
 def _optional(warnings, key, work, default):
@@ -146,6 +146,26 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
     result,checks,changes = final(gray,base,first,proposal,lock,panels,stop)
     if stop():
         raise InterruptedError('MOSS+ остановлен')
+    from . import moss_second
+
+    def second_pass():
+        amended,report = moss_second.refine(root,folder,gray,base,result,lock,layout,
+                                            light,materials,model,raw.shape[:2][::-1],stop)
+        if amended is result:
+            return result,checks,report
+        if not (np.array_equal(amended[lock],result[lock]) and
+                np.array_equal(moss_light.luma(amended),moss_light.luma(result))):
+            raise ValueError('Нарушена защита рисунка после контрольного прохода')
+        verified = moss_light.inspect(gray,base,amended,lock,panels)
+        if len(verified)!=len(checks) or not all(q['passed'] for q in verified):
+            raise ValueError('Контрольный проход изменил геометрию')
+        return amended,verified,report
+
+    result,checks,second = _optional(warnings,'second',second_pass,
+                                     (result,checks,dict(status='unavailable')))
+    changes['total_pixels'] = int(np.any(first!=result,axis=2).sum())
+    if stop():
+        raise InterruptedError('MOSS+ остановлен')
     pins = {}
     for key,arr in [('materials',materials),('owners',owners),('strength',strength),('fragments',parts)]:
         path = folder/(key+'.png')
@@ -156,7 +176,7 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         raise ValueError('Изменились материалы проверки MOSS+')
     data = dict(version=VERSION,status='hypothesis',source=page,baseline=old['baseline_sha256'],
                 parent=old['report_sha256'],maps=pins,model=model,traits=traits,owners=links,
-                light=light,trace=trace,checks=checks,warnings=warnings,**changes,
+                light=light,trace=trace,checks=checks,warnings=warnings,second=second,**changes,
                 seconds=round(time.monotonic()-begin,3))
     log = folder/'report.json'
     log.write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf8')

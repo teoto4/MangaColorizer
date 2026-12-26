@@ -1,0 +1,8 @@
+{
+  "v5": {
+    "name": "moss_colorize_v5.safetensors",
+    "bytes": 148721912,
+    "sha256": "98b12ac5abc4df97b002ed1107ec3db6a3c216db83823d6561fed21e56ecc09b",
+    "url": "https://huggingface.co/sorryhyun/MOSS-I2I-LORAs/resolve/6013cc40c605562d1c2d6d3d791857104b936393/colorize/moss_colorize_v5.safetensors"
+  }
+}

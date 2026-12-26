@@ -12,7 +12,7 @@ from .runtime import local
 
 
 MODES = dict(legacy='Start 2.2', precise='Precise', artistic='Artistic',
-             context='Context 2.1', moss='MOSS 1.1', moss_plus='MOSS+ 1.2', draft='Черновик')
+             context='Context 2.1', moss='MOSS 1.1', moss_plus='MOSS+ 1.3', draft='Черновик')
 
 
 class Gallery:
@@ -63,6 +63,28 @@ class Gallery:
                     variants[name] = self.image(logs,file,sha)
                 except (ValueError,OSError):
                     unavailable.append(name)
+        # Old recordings keep their actual version label, even after an upgrade.
+        mode = MODES.get(actual,actual)
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.2':
+            mode = 'MOSS+ 1.2'
+        second = plus.get('second') or {}
+        if second.get('secondary'):
+            directory = work/'moss/plus/second'
+            try:
+                receipt = local(record,directory/'raw.json').read_bytes()
+                if hashlib.sha256(receipt).hexdigest()!=second['secondary']:
+                    raise ValueError('Изменился журнал контрольного прохода')
+                header = json.loads(receipt)
+                if header['source']!=second['source'] or header['adapter']!=second['adapter']:
+                    raise ValueError('Нет связи с контрольным проходом')
+                variants['second'] = self.image(record,directory/'raw.png',header['sha256'])
+            except (OSError,ValueError,TypeError,KeyError):
+                unavailable.append('second')
+            if second.get('prior') and second.get('status')=='applied':
+                try:
+                    variants['prior'] = self.image(record,directory/'prior.png',second['prior'])
+                except (OSError,ValueError):
+                    unavailable.append('prior')
         variants['result'] = result
         notes = []
         if actual!=requested:
@@ -78,6 +100,11 @@ class Gallery:
             notes.append(f"Палитра уточнена на {n:,} пикс.".replace(',',' ') if n else 'Для смены оттенков не хватило оснований.')
             if plus.get('model',{}).get('status')=='inactive':
                 notes.append('Использована исходная карта материалов. Профиль не выбран.')
+            if second.get('status')=='applied':
+                n = second['transfer']['changed']
+                notes.append(f"Второй проход уточнил оттенок на {n:,} пикс. Проверьте холодные тени.".replace(',',' '))
+            elif second.get('status') in ('alignment','abstained'):
+                notes.append('Второй черновик проверен. Цвет оставлен без изменений.')
             if plus.get('warnings'):
                 notes.append('Некоторые уточнения пропущены. Подробности в журнале.')
         if unavailable:
@@ -92,7 +119,7 @@ class Gallery:
                 pass
         boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
         self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
-            mode=MODES.get(actual,actual),warning=actual!=requested or bool(plus.get('warnings')),notes=notes,
+            mode=mode,warning=actual!=requested or bool(plus.get('warnings')),notes=notes,
             stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),
                        portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,
                        seconds=round(job.get('seconds',0),1) or None)))

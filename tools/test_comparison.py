@@ -41,6 +41,33 @@ class Comparison(unittest.TestCase):
         (self.record/'run.json').write_text(json.dumps(self.job),encoding='utf8')
         self.view.add_run(self.record)
 
+    def test_second_proof_and_older_label(self):
+        second = self.work/'moss/plus/second'
+        second.mkdir(parents=True)
+        preview,prior = second/'raw.png',second/'prior.png'
+        preview.write_bytes(self.raw.read_bytes())
+        prior.write_bytes(self.ctx.read_bytes())
+        receipt = second/'raw.json'
+        receipt.write_text(json.dumps(dict(source='abc',adapter='def',sha256=digest(preview))),encoding='utf8')
+        audit = dict(status='applied',secondary=digest(receipt),source='abc',adapter='def',
+                     prior=digest(prior),transfer=dict(changed=424))
+        plus = dict(version='moss-plus-1.3',detail=dict(before=15,after=7),second=audit)
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.job['color_engine'] = 'moss_plus'
+        self.visit()
+        page = self.view.pages[-1]
+        self.assertEqual(page['mode'],'MOSS+ 1.3')
+        self.assertEqual(self.view.read(page['variants']['prior'])[0],prior.read_bytes())
+        self.assertEqual(self.view.read(page['variants']['second'])[0],preview.read_bytes())
+        self.assertTrue(any('424' in v for v in page['notes']))
+        receipt.write_bytes(b'{}')
+        self.visit()
+        self.assertNotIn('second',self.view.pages[-1]['variants'])
+        plus.update(version='moss-plus-1.2',second={})
+        self.visit()
+        self.assertEqual(self.view.pages[-1]['mode'],'MOSS+ 1.2')
+        self.assertNotIn('prior',self.view.pages[-1]['variants'])
+
     def test_assets_and_local_paths(self):
         self.visit()
         page = self.view.pages[0]
