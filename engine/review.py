@@ -406,11 +406,16 @@ def publish(entries,root,read,stop=lambda:False,*,progress=None):
                 if digest(Path(job['draft']))!=job['draft_hash']:raise ValueError('Draft changed')
                 with Image.open(job['draft']) as im:a=np.array(im.convert('RGB'))
             analysis=None
-            if (job.get('color_engine') in ('precise','artistic','context','moss') and not job['chapter']['approved']
+            if (job.get('color_engine') in ('precise','artistic','context','moss','moss_plus') and not job['chapter']['approved']
                     and 'review_error' not in job and not stop()):
                 try:
                     from mip.color_engine import publish_pass
                     print('Проверяю палитру и линии ·',job['color_engine'],src.name,flush=True)
+                    context.next_scan=None
+                    if job.get('color_engine')=='moss_plus' and k+1<len(queue):
+                        from mip.panel_light import follow
+                        nxt=queue[k+1]
+                        context.next_scan=follow(job,dict(nxt['job'],review_scene=nxt.get('scene') or {}))
                     a,analysis=publish_pass(read(src),a,job,record,root,context,stop)
                 except Exception as exc:
                     job['color_fallback']=str(exc)

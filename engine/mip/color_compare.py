@@ -12,7 +12,7 @@ from .runtime import local
 
 
 MODES = dict(legacy='Start 2.2', precise='Precise', artistic='Artistic',
-             context='Context 2.1', moss='MOSS', draft='Черновик')
+             context='Context 2.1', moss='MOSS 1.1', moss_plus='MOSS+ 1.2', draft='Черновик')
 
 
 class Gallery:
@@ -43,6 +43,7 @@ class Gallery:
         work = record/'color-engine'
         report = job.get('color_pass',{})
         moss = report.get('moss',{})
+        plus = report.get('moss_plus',{})
         requested = job.get('color_engine','legacy')
         actual = 'draft' if job.get('review_skipped') else report.get('mode','legacy')
         source = Path(job['source'])
@@ -55,7 +56,8 @@ class Gallery:
             ('legacy',work/'legacy.png',report.get('legacy_sha256')),
             ('precise',work/'precise.png',report.get('precise_sha256')),
             ('context',work/'context-2.1.png',report.get('context_sha256')),
-            ('raw',work/'moss'/'raw.png',moss.get('draft',{}).get('sha256'))]:
+            ('raw',work/'moss'/'raw.png',moss.get('draft',{}).get('sha256')),
+            ('moss',work/'moss'/'baseline.png',moss.get('baseline_sha256'))]:
             if sha is not None and sha!=job['output_hash']:
                 try:
                     variants[name] = self.image(logs,file,sha)
@@ -65,8 +67,19 @@ class Gallery:
         notes = []
         if actual!=requested:
             notes.append(f'Запрошен {MODES.get(requested,requested)}. Сохранён {MODES.get(actual,actual)}.')
-        if report.get('context_fallback') and actual=='moss':
+        if report.get('context_fallback') and actual in ('moss','moss_plus'):
             notes.append('Context был недоступен. Свет наложен поверх Precise.')
+        if moss.get('alignment',{}).get('method')=='local-retry':
+            notes.append('Первое совмещение отклонено. Повторный проход проверен по фрагментам.')
+        if plus:
+            detail = plus['detail']
+            notes.append(f"Ослабленные штрихи в пикселях · {detail['before']:,} → {detail['after']:,}".replace(',',' '))
+            n = plus.get('palette_pixels',0)
+            notes.append(f"Палитра уточнена на {n:,} пикс.".replace(',',' ') if n else 'Для смены оттенков не хватило оснований.')
+            if plus.get('model',{}).get('status')=='inactive':
+                notes.append('Использована исходная карта материалов. Профиль не выбран.')
+            if plus.get('warnings'):
+                notes.append('Некоторые уточнения пропущены. Подробности в журнале.')
         if unavailable:
             notes.append('Некоторые промежуточные файлы недоступны.')
         panels = job.get('color_panels',[])
@@ -79,7 +92,7 @@ class Gallery:
                 pass
         boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
         self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
-            mode=MODES.get(actual,actual),warning=actual!=requested,notes=notes,
+            mode=MODES.get(actual,actual),warning=actual!=requested or bool(plus.get('warnings')),notes=notes,
             stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),
                        portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,
                        seconds=round(job.get('seconds',0),1) or None)))

@@ -502,4 +502,4 @@ def serve(session,launch=True,start_page=''):
 if __name__=='__main__':
     serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv,
           'atelier' if '--atelier' in sys.argv else 'studio' if '--studio' in sys.argv else
-          '#moss' if '--moss' in sys.argv else '')
+          '#moss_plus' if '--moss-plus' in sys.argv else '#moss' if '--moss' in sys.argv else '')

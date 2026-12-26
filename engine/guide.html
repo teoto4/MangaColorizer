@@ -88,16 +88,20 @@ async function pick(){
  const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],castChoice?.mode||'auto')
  const colorRow=box(card,'picker')
  const engines=[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']]
- if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS · цвет и освещение · тест'])
+ if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.2 · персонажи и линии · тест'])
  const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,
-    castChoice?.color_engine||(!personal&&location.hash==='#moss'?'moss':color_engine))
+    castChoice?.color_engine||(!personal&&['#moss','#moss_plus'].includes(location.hash)?location.hash.slice(1):color_engine))
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],castChoice?.color_generator||color_generator)
  const colorHelp=el(card,'p','','file-help')
  function colorChanged(){
-   model.style.display=['legacy','context','moss'].includes(engine.value)?'none':''
+   model.style.display=['legacy','context','moss','moss_plus'].includes(engine.value)?'none':''
+   if(engine.value==='moss_plus'){
+     colorHelp.textContent='Подбирает оттенки по повторным появлениям героев и восстанавливает тонкие линии. В одной главе видит предыдущие страницы. В разных историях память сбрасывается. Сравнение с MOSS 1.1 доступно после раскраски. Для всех проверок нужны также Traits, Figures и локальный профиль материалов.'
+     return
+   }
    if(engine.value==='moss'){
-     colorHelp.textContent='Выразительный свет поверх исходного рисунка. Самый долгий режим. Портреты, текст и линии проверяются отдельно. На случай сбоя сохраняется предыдущий вариант. Нужны Studio, Context, Portraits и MossProbe.'
+     colorHelp.textContent='Выразительный свет поверх исходного рисунка. Портреты, текст и линии проверяются отдельно. На случай сбоя сохраняется предыдущий вариант. Нужны Studio, Context, Portraits и MossProbe.'
      return
    }
    if(engine.value==='context'){
@@ -107,7 +111,7 @@ async function pick(){
    colorHelp.textContent=engine.value==='legacy'?'Знакомая раскраска Start.':(engine.value==='precise'?'Ближе к яркости оригинала. На светлых участках цвет может быть мягче.':'Выразительнее свет и тени. Для проверки линий сравните с Precise.')+' Контрольный вариант сохраняется в Logs.'
  }
  engine.onchange=colorChanged;colorChanged()
- const setup=()=>({color_engine:engine.value,color_generator:['context','moss'].includes(engine.value)?'flux':generator.value})
+ const setup=()=>({color_engine:engine.value,color_generator:['context','moss','moss_plus'].includes(engine.value)?'flux':generator.value})
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
  el(row,'div',null,'spacer')

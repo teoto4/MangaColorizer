@@ -15,7 +15,8 @@ from . import color_panels, color_sources as evidence, understanding
 from .runtime import digest
 
 VERSION='color-engine-2.0'
-MODES=('legacy','precise','artistic','context','moss')
+MODES=('legacy','precise','artistic','context','moss','moss_plus')
+CONTEXT_MODES=('context','moss','moss_plus')
 GENERATORS=('flux','color-unet')
 
 
@@ -28,7 +29,9 @@ def options(cfg,mode=None,generator=None):
         raise ValueError('Unknown color engine or generator')
     if mode=='legacy':
         return 'legacy','flux'
-    if mode in ('context','moss') and (cfg.get('personal_guidance',True) or generator!='flux'):
+    if mode=='moss_plus' and cfg.get('fix_memory',True):
+        raise ValueError('MOSS+ не использует историю Fix.')
+    if mode in CONTEXT_MODES and (cfg.get('personal_guidance',True) or generator!='flux'):
         raise ValueError('Context и MOSS требуют автоматического режима и FLUX.')
     if cfg.get('mode')!='chapter' or not cfg.get('chapter_review'):
         raise ValueError('Color Engine 2.0 requires chapter and chapter_review')
@@ -102,7 +105,7 @@ def analyze(gray,rgb,job,record,root,context,repo=None):
     temp,observations,notes=evidence.prepare(gray,job,root,context.refs,repo)
     panels=job.get('color_panels') or color_panels.plan(gray,job)
     claims={}
-    colour_vote=np.zeros_like(gray) if job.get('color_engine') in ('context','moss') else None
+    colour_vote=np.zeros_like(gray) if job.get('color_engine') in CONTEXT_MODES else None
     graph,labels=understanding.analyze(gray,rgb,temp,record/'understanding',panels=panels,claim_sink=claims,
                                        colour_vote=colour_vote)
     scope=Path(job['source']).resolve().parent.relative_to((root/'input').resolve())
@@ -539,7 +542,7 @@ def publish_pass(gray,draft,job,record,root,context,stop):
         raise InterruptedError('Color pass stopped')
     with Image.open(record/'color.png') as im:
         raw=np.array(im.convert('RGB'))
-    extra=job['color_engine'] in ('context','moss')
+    extra=job['color_engine'] in CONTEXT_MODES
     mode='precise' if extra else job['color_engine']
     result,semantic,report=render(gray,draft,raw,job,analysis,context,mode,stop=stop)
     if extra:
@@ -557,14 +560,17 @@ def publish_pass(gray,draft,job,record,root,context,stop):
             context.context_tracks.clear()
             context.context_light=None
             print('Сохраняю Precise · Context недоступен',exc,flush=True)
-        if job['color_engine']=='moss':
+        if job['color_engine'] in ('moss','moss_plus'):
             try:
                 from . import moss_color
                 result,details=moss_color.publish(root,folder,gray,result,job,analysis,context,stop,report)
                 report.update(moss=details,mode='moss',version=moss_color.VERSION,
                               changed=int(np.any(result!=draft,axis=2).sum()))
+                if report.get('moss_plus'):
+                    report.update(mode='moss_plus',version=report['moss_plus']['version'])
             except Exception as exc:
                 context.moss_history.clear()
+                context.pigments=None
                 report['moss_fallback']=str(exc)
                 print('Сохраняю',report['mode'],'· MOSS недоступен',exc,flush=True)
     report['legacy_sha256']=digest(folder/'legacy.png')

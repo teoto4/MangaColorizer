@@ -1,9 +1,9 @@
 # Optional model pack for Context. Run after Restore.ps1. No installer or admin rights.
-param([switch]$VerifyOnly, [switch]$MossProbe, [switch]$Portraits, [switch]$Traits)
+param([switch]$VerifyOnly, [switch]$MossProbe, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures)
 $ErrorActionPreference = 'Stop'
-$pack = if ($MossProbe) { 'moss-probe' } else { 'context' }
-if (($Portraits -and $MossProbe) -or ($Traits -and ($Portraits -or $MossProbe))) { throw 'Choose a single pack' }
-$file = if ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
+$pack = if ($MossProbe) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
+if (@(@($Portraits, $MossProbe, $Traits, $Surfaces, $Figures) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
+$file = if ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
 $root = Join-Path $PSScriptRoot "models/$pack"
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Config/$file") -Raw | ConvertFrom-Json
 $files = @($spec.PSObject.Properties | ForEach-Object { $_.Value })
@@ -18,10 +18,17 @@ foreach ($item in $files) {
         $item.url -notmatch '^https://huggingface\.co/[^/]+/[^/]+/resolve/[a-f0-9]{40}/') {
         throw 'Invalid model manifest'
     }
-    $path = Join-Path $root $item.name
+    $folder = $root
+    if ($Surfaces) {
+        if ($item.folder -cnotin @('reg', 'small', 'base') -or
+            $item.name -cnotin @('model.safetensors', 'config.json')) { throw 'Invalid surfaces pack' }
+        $folder = Join-Path $root $item.folder
+        if (-not $VerifyOnly) { [void][IO.Directory]::CreateDirectory($folder) }
+    }
+    $path = Join-Path $folder $item.name
     if (Test-Path -LiteralPath $path) {
         if (-not (Test-ContextWeightsFile $path $item)) { throw "File differs, preserved: $path" }
-        Write-Output "Verified $($item.name)"
+        Write-Output "Verified $path"
         continue
     }
     if ($VerifyOnly) { throw "Missing $path" }

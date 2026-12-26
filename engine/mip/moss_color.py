@@ -28,11 +28,14 @@ def verified(root, cache):
                 worker=digest(root/'engine/moss_worker.py'))
 
 
-def run(root, folder, stop):
+def run(root, folder, stop, *, resident=False):
     """The review process already holds local_gpu_job during this child call."""
     cmd = [str(root/'engine/studio_runtime/py/python.exe'),'-X','utf8','-u',
            str(root/'engine/moss_worker.py'),str(folder.resolve())]
-    with (folder/'inference.log').open('xb') as log:
+    if resident:
+        cmd.append('--resident')
+    name = 'resident.log' if resident else 'inference.log'
+    with (folder/name).open('xb') as log:
         begin = time.monotonic()
         with subprocess.Popen(cmd,cwd=root/'engine',stdout=log,stderr=subprocess.STDOUT) as proc:
             try:
@@ -42,8 +45,11 @@ def run(root, folder, stop):
                     if time.monotonic()-begin>900:
                         raise TimeoutError('MOSS превысил 15 минут на страницу')
                     time.sleep(.35)
+                if proc.returncode==75 and resident and not stop() and not (folder/'raw.png').exists():
+                    print('MOSS · повторяю с обычной выгрузкой весов',flush=True)
+                    return run(root,folder,stop)
                 if proc.returncode:
-                    raise RuntimeError(f'MOSS завершился с кодом {proc.returncode}. См. moss/inference.log')
+                    raise RuntimeError(f'MOSS завершился с кодом {proc.returncode}. См. moss/{name}')
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -101,8 +107,12 @@ def missing_evidence(gray, analysis, job):
     return materials, 'parser-vote' if vote is not None else 'source'
 
 
-def compose(gray, base, lock, panels, raw, rows, page, materials, routes, history, stop):
-    field, q, alignment, aligned = moss_light.donor_field(gray,raw,include_rgb=True)
+def compose(gray, base, lock, panels, raw, rows, page, materials, routes, history, stop, *, extended=False):
+    retry = None
+    if extended:
+        from . import moss_detail
+        retry = moss_detail.retry
+    field, q, alignment, aligned = moss_light.donor_field(gray,raw,include_rgb=True,retry=retry)
     lights = moss_light.pigments(gray,base,lock,field,q,rows)
     del field
     linked,claims,actions,following = pc.stabilize(
@@ -114,6 +124,12 @@ def compose(gray, base, lock, panels, raw, rows, page, materials, routes, histor
         gray,base,image,lock,panels,aligned,q,rows,claims,stop)
     if checked is not None:
         check['checks'] = checked
+    if alignment.get('method')=='local-retry':
+        image,check['restriction'] = moss_detail.restrict(gray,base,lock,aligned,materials,image)
+        checks = moss_light.inspect(gray,base,image,lock,panels)
+        if not all(item['passed'] for item in checks):
+            raise ValueError('Повторное совмещение MOSS не выдержало проверку панелей')
+        check['checks'] = checks
     check['finish'] = audit
     return image,claims,following,dict(check,portraits=rows,adjustments=actions,alignment=alignment)
 
@@ -149,7 +165,11 @@ def publish(root, folder, gray, base, job, analysis, context, stop, report):
     if stop():
         raise InterruptedError('MOSS остановлен')
     print('MOSS · художественный свет',flush=True)
-    run(root,work,stop)
+    extended = job.get('color_engine')=='moss_plus'
+    if extended:
+        run(root,work,stop,resident=True)
+    else:
+        run(root,work,stop)
     raw,proof = load_raw(work,weights,source)
     if (digest(work/'scan.png')!=source or digest(Path(job['source']))!=job['source_hash']):
         raise ValueError('Изменился исходник MOSS')
@@ -163,7 +183,7 @@ def publish(root, folder, gray, base, job, analysis, context, stop, report):
     lock = ce.protected(gray,job)|ce.lettering(gray,job)
     previous = context.moss_history if info and not info.get('scene_error') else []
     result,claims,following,data = compose(
-        gray,base,lock,checks,raw,rows,job['source_hash'],labels,routes,previous,stop)
+        gray,base,lock,checks,raw,rows,job['source_hash'],labels,routes,previous,stop,extended=extended)
     Image.fromarray(claims.astype('uint16')).save(work/'claims.png')
     data.update(version=VERSION,base=base_mode,source=job['source_hash'],weights=weights,
                 detector=digest(root/'Config/portrait-weights.json'),portrait_version=pc.VERSION,
@@ -178,4 +198,19 @@ def publish(root, folder, gray, base, job, analysis, context, stop, report):
     context.moss_history = following if info and not info.get('scene_error') else []
     audit = {k:v for k,v in data.items() if k not in ('portraits','checks')}
     audit.update(report_sha256=digest(work/'report.json'),portraits=len(rows),page=data['checks'][-1])
+    if extended:
+        try:
+            from . import moss_plus
+            Image.fromarray(result).save(work/'baseline.png')
+            audit['baseline_sha256'] = digest(work/'baseline.png')
+            original = dict(data,report_sha256=audit['report_sha256'],baseline_sha256=audit['baseline_sha256'])
+            result,notes,state = moss_plus.refine(root,work,gray,base,result,lock,checks,raw,layout,
+                                                labels,claims,job,info,original,context,stop)
+            report['moss_plus'] = notes
+            context.pigments = state
+        except Exception as exc:
+            # Late cancellation also retains the last complete render.
+            context.pigments = None
+            report['moss_plus_fallback'] = str(exc) or type(exc).__name__
+            print('Сохраняю MOSS · уточнение MOSS+ пропущено',exc,flush=True)
     return result,audit

@@ -29,11 +29,15 @@ def guided(y, field, r=5, eps=340.):
     return y*mean(slope,r)+mean(mf-slope*mx,r)
 
 
-def donor_field(gray, raw, *, include_rgb=False):
+def donor_field(gray, raw, *, include_rgb=False, retry=None):
     if (gray.ndim!=2 or raw.ndim!=3 or raw.shape[2]!=3 or
             min(raw.shape[:2])<96 or abs(gray.shape[1]/gray.shape[0]-raw.shape[1]/raw.shape[0])>.035):
         raise ValueError('MOSS aspect ratio mismatch')
     rgb, info = registration.align(gray,raw)
+    if info['selected'] < .52 and retry is not None:
+        attempt = retry(gray,raw,info)
+        if attempt is not None:
+            rgb,info = attempt
     if info['selected'] < .52:
         raise ValueError('MOSS не удержал геометрию исходника')
     h,w = rgb.shape[:2]

@@ -1,0 +1,10 @@
+{
+  "rtmdet": {
+    "name": "anime_segmentor_rtmdet_e60_simplified.onnx",
+    "bytes": 238686077,
+    "sha256": "8826c0b7f1785f78c8a9f5f4804f227c7cadc7770b7ecb629a8a7da394703433",
+    "url": "https://huggingface.co/Faor-Mati/anime-character-segmentation/resolve/57bdbddee92e1e18838bbc2e3bd4262d41bc6252/anime_segmentor_rtmdet_e60_simplified.onnx",
+    "upstream": "https://huggingface.co/dreMaz/AnimeInstanceSegmentation",
+    "license": "mit (upstream), converted release lacks separate license; optional local evaluation only"
+  }
+}
