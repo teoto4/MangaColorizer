@@ -143,9 +143,11 @@ def read_maps(report,maps,page=0):
                 yield site,fields
 
 
-def refine(root,folder,gray,draft,image,lock,page,rows,lights,groups,history,state,stop):
+def refine(root,folder,gray,draft,image,lock,page,rows,lights,groups,history,state,stop,*,enabled=None):
     """Invoked with an exclusive GPU reservation. No edits to user-supplied palettes."""
-    if os.getenv('MANGA_MOSS_IRIS','0')!='1':
+    if enabled is None:
+        enabled = os.getenv('MANGA_MOSS_IRIS','0')=='1'
+    if enabled is not True:
         return image,dict(status='off'),state
     if not rows:
         return image,dict(status='no-portraits'),state

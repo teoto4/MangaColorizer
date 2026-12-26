@@ -41,6 +41,63 @@ class Comparison(unittest.TestCase):
         (self.record/'run.json').write_text(json.dumps(self.job),encoding='utf8')
         self.view.add_run(self.record)
 
+    def test_select_only_verified_adjacent_pixel_differences(self):
+        image = Image.new('RGB',(480,250),(60,110,120))
+        paths = {k:self.work/'moss/plus'/k/'prior.png' for k in ('eyes','seams')}
+        for p in paths.values():
+            p.parent.mkdir(parents=True)
+        image.save(paths['seams'])
+        image.paste((50,96,116),(10,10,40,40))
+        image.save(paths['eyes'])
+        image.paste((74,96,116),(174,79,197,99))
+        image.paste((80,91,117),(335,80,349,94))
+        image.save(self.dst)
+        self.job.update(output_hash=digest(self.dst),color_engine='moss_plus')
+        plus = dict(version='moss-plus-1.4',detail=dict(before=15,after=7),
+                    seams=dict(changed=900,prior=digest(paths['seams'])),
+                    eyes=dict(pixels=656,prior=digest(paths['eyes'])))
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.visit()
+        a,b = self.view.pages[-1]['changes']
+        self.assertEqual((a['start'],a['end']),('beforeseams','beforeeyes'))
+        self.assertEqual((b['start'],b['end']),('beforeeyes','result'))
+        self.assertEqual(a['areas'][0]['pixels'],900)
+        self.assertEqual([it['pixels'] for it in b['areas']],[460,196])
+        self.assertEqual(a['areas'][0]['rect'][:2],[0,0])
+        self.assertEqual(b['areas'][0]['center'],[185,89])
+        plus['eyes']['pixels'] += 1
+        self.visit()
+        self.assertEqual(self.view.pages[-1]['changes'],[a])
+        paths['eyes'].write_bytes(paths['seams'].read_bytes())
+        self.visit()
+        self.assertFalse(self.view.pages[-1]['changes'])
+
+    def test_book_does_not_change_preceding_focus_link(self):
+        before = self.work/'moss/plus/hands/prior.png'
+        before.parent.mkdir(parents=True)
+        image = Image.new('RGB',(200,150),(30,45,79))
+        image.save(before)
+        image.paste((60,65,56),(10,10,40,40))
+        image.save(self.dst)
+        self.job.update(output_hash=digest(self.dst),color_engine='moss_plus')
+        plus = dict(version='moss-plus-1.3',detail=dict(before=15,after=7),
+                    hands=dict(status='applied',changed=900,prior=digest(before)))
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.visit()
+        book = self.root/'Result/Books/2601'
+        book.mkdir(parents=True)
+        image.paste((50,59,68),(70,75,90,95))
+        image.save(book/self.dst.name)
+        page = dict(name=self.dst.name,ink_errors=0,luma_errors=0,changed=400,
+                    sha256=digest(book/self.dst.name),
+                    source=dict(page=self.job['source_hash'],output=self.job['output_hash']))
+        self.view.add_book(book,dict(status='hypothesis',pages=[page],count=1))
+        a,b = self.view.pages[0]['changes']
+        self.assertEqual((a['start'],a['end']),('beforebook','result'))
+        self.assertEqual((b['start'],b['end']),('beforehands','beforebook'))
+        self.assertEqual(a['areas'][0]['pixels'],400)
+        self.assertEqual(b['areas'][0]['pixels'],900)
+
     def test_hands_before_after(self):
         before = self.work/'moss/plus/hands/prior.png'
         before.parent.mkdir(parents=True)
@@ -56,6 +113,34 @@ class Comparison(unittest.TestCase):
         hands.update(status='abstained')
         self.visit()
         self.assertNotIn('beforehands',self.view.pages[-1]['variants'])
+
+    def test_verify_each_optional_image_on_14(self):
+        paths = {}
+        plus = dict(version='moss-plus-1.4',detail=dict(before=15,after=7))
+        for key,src in (('eyes',self.ctx),('seams',self.raw)):
+            path = self.work/'moss/plus'/key/'prior.png'
+            path.parent.mkdir(parents=True)
+            path.write_bytes(src.read_bytes())
+            paths[key] = path
+            plus[key] = dict(prior=digest(path),**({'changed':123} if key=='seams' else {'pixels':47}))
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.job['color_engine'] = 'moss_plus'
+        self.visit()
+        entry = self.view.pages[-1]
+        self.assertEqual(entry['mode'],'MOSS+ 1.4')
+        for key,path in paths.items():
+            self.assertEqual(self.view.read(entry['variants']['before'+key])[0],path.read_bytes())
+        self.assertTrue(any('123' in n for n in entry['notes']))
+        self.assertTrue(any('47' in n for n in entry['notes']))
+        paths['eyes'].write_bytes(self.raw.read_bytes())
+        self.visit()
+        last = self.view.pages[-1]['variants']
+        self.assertNotIn('beforeeyes',last)
+        self.assertIn('beforeseams',last)
+        self.assertIn('result',last)
+        plus['eyes'] = dict(status='no-profile')
+        self.visit()
+        self.assertTrue(any('Проверка глаз пропущена' in n for n in self.view.pages[-1]['notes']))
 
     def test_second_proof_and_older_label(self):
         second = self.work/'moss/plus/second'
@@ -101,6 +186,8 @@ class Comparison(unittest.TestCase):
         self.raw.write_bytes(b'changed')
         with self.assertRaises(ValueError):
             self.view.read(page['variants']['raw'])
+        with self.assertRaises(ValueError):
+            self.view.render(destination=self.root/'Result/compare.html')
 
     def test_escape_and_stale(self):
         self.visit()

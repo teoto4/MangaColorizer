@@ -46,7 +46,10 @@ aside p{font-size:14px;color:#c4cbd5;margin:9px 0;overflow-wrap:anywhere}
 #slide{flex:1;display:flex;align-items:center;gap:10px;padding:0 6px}
 #zoom{font:12px "Consolas",monospace;color:var(--dim);width:42px;text-align:center}
 #message{font-size:13px;padding:7px 14px;color:#f5c392}
-#message:empty{display:none}#panels button{margin:0 4px 5px 0;font-size:13px}
+#message:empty{display:none}#panels button,#changes button{margin:0 4px 5px 0;font-size:13px}
+#changes button{color:var(--accent);padding:5px 9px}
+#changes button[aria-pressed=true]{color:var(--bg);background:var(--accent)}
+#changes .navhead{margin-bottom:6px}
 #counter{font-variant-numeric:tabular-nums}.compact{display:none}
 [hidden]{display:none!important}.links{display:flex;gap:6px;flex-wrap:wrap}.links a{font-size:13px;min-height:32px}
 @media(min-width:1500px){main{grid-template-columns:268px minmax(0,1fr) 300px}}
@@ -70,7 +73,7 @@ aside p{font-size:14px;color:#c4cbd5;margin:9px 0;overflow-wrap:anywhere}
 </section>
 <aside>
 <section><div class="kicker" id="mode"></div><h2 id="name"></h2><p class="dim" id="section"></p><div id="links" class="links"></div></section>
-<section id="note"></section><section id="stats"></section><section id="panels"></section><section id="help"></section>
+<section id="changes" hidden></section><section id="note"></section><section id="stats"></section><section id="panels"></section><section id="help"></section>
 <section><div class="navhead">Управление</div><p>Стрелки ← и → листают страницы. Пробел меняет варианты местами. Двойной щелчок увеличивает выбранную область.</p>
 <p>«Шторка» показывает обе версии поверх друг друга. Передвиньте разделитель прямо на изображении.</p></section>
 </aside>
@@ -80,7 +83,7 @@ aside p{font-size:14px;color:#c4cbd5;margin:9px 0;overflow-wrap:anywhere}
 const data=/*DATA*/null;
 const $=id=>document.getElementById(id);
 const elem=(tag,p,t,cl)=>{const a=document.createElement(tag);if(cl)a.className=cl;if(t!=null)a.textContent=t;p.append(a);return a};
-const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',moss:'MOSS 1.1',plus:'MOSS+ 1.2',beforebook:'До сверки по главе',beforehands:'До проверки кистей',prior:'До проверки кожи',second:'Второй черновик · V5',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
+const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',moss:'MOSS 1.1',plus:'MOSS+ 1.2',beforebook:'До сверки по главе',beforeseams:'До проверки тени на коже',beforeeyes:'До проверки глаз',beforehands:'До проверки кистей',prior:'До проверки кожи',second:'Второй черновик · V5',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
 const board=$('board'),viewer=$('canvas'),pages=data.pages;
 const compact=()=>matchMedia('(max-width:865px)').matches;
 let index=0,mode=compact()?'wipe':'split',wide=0,tall=0,factor=null,generation=0,drag=null;
@@ -120,7 +123,30 @@ function focus(rect){
  setMode('wipe');ratio(50);
  scale(.93*Math.min(viewer.clientWidth/(r-x),viewer.clientHeight/(b-y)),[(x+r)/(2*wide),(y+b)/(2*tall)]);
 }
+function changeLinks(p){
+ const holder=$('changes');holder.replaceChildren();holder.hidden=true;
+ const captions={prior:'Кожа',beforehands:'Кисть',beforeseams:'Тень',beforeeyes:'Глаза',beforebook:'Волосы'};
+ for(const v of p.changes||[]){
+  if(!(p.variants[v.start]&&p.variants[v.end]&&v.areas.length))continue;
+  if(holder.hidden){elem('div',holder,'Где изменился цвет','navhead');holder.hidden=false}
+  v.areas.forEach((a,i)=>{
+   const label=captions[v.start]||'Участок';
+   const text=label+(v.areas.length>1?' '+(i+1):'');
+   const button=elem('button',holder,text);
+   button.title=a.pixels.toLocaleString('ru-RU')+' пикс. · '+title(v.start)+' → '+title(v.end);
+   button.onclick=async()=>{
+    $('left').value=v.start;$('right').value=v.end;
+    if(!await refresh())return;
+    focus(a.rect);
+    ratio(100*a.center[0]/wide);
+    button.setAttribute('aria-pressed','true');
+    if(compact())viewer.scrollIntoView({block:'center'});
+   };
+  });
+ }
+}
 function details(){
+ changeLinks(page());
  const p=page();$('name').textContent=p.title;$('section').textContent=p.section||'';
  $('mode').textContent=p.mode||'Результат';$('mode').classList.toggle('warning',Boolean(p.warning));
  for(const k of ['note','links','stats','panels','help'])$(k).replaceChildren();
@@ -141,6 +167,7 @@ function details(){
  }
 }
 async function refresh(){
+ for(const button of $('changes').querySelectorAll('button'))button.removeAttribute('aria-pressed');
  const ticket=++generation, a=chosen('left'),b=chosen('right');
  $('message').textContent='Загружаю изображения…';board.style.visibility='hidden';
  const l=$('first'),r=$('second');l.src=href(a);r.src=href(b);
@@ -151,7 +178,7 @@ async function refresh(){
  const raw=(a==='raw'&&mode!=='solo')||b==='raw';
  $('message').textContent=raw?'Черновик может менять линии и лица. Для сравнения он показан в масштабе исходника.':'';
  $('size').textContent=wide+' × '+tall;
- l.alt=title(a);r.alt=title(b);size();board.style.visibility='';
+ l.alt=title(a);r.alt=title(b);size();board.style.visibility='';return true;
 }
 function openPage(i){
  index=limit(i,0,pages.length-1);const p=page();
@@ -164,7 +191,8 @@ function openPage(i){
  for(const side of ['left','right']){
   const input=$(side),last=input.value;input.replaceChildren();
   keys.forEach(k=>addOption(input,k,title(k)));
-  input.value=keys.includes(last)?last:(side==='left'?(keys.includes('beforebook')?'beforebook':keys.includes('moss')?'moss':keys.includes('context')?'context':'scan'):'result');
+  const before=['beforebook','beforeseams','beforeeyes','beforehands','prior','moss','context','scan'].find(k=>keys.includes(k));
+  input.value=keys.includes(last)?last:(side==='left'?before:'result');
  }
  if(chosen('left')===chosen('right'))$('left').value=chosen('right')==='scan'?'result':'scan';
  factor=null;wide=0;tall=0;ratio(50);details();refresh();

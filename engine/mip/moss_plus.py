@@ -148,7 +148,7 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         raise InterruptedError('MOSS+ остановлен')
     from . import hand_repair, moss_second
 
-    def verify(amended,report):
+    def validate(result,checks,amended,report):
         if amended is result:
             return result,checks,report
         if not (np.array_equal(amended[lock],result[lock]) and
@@ -158,6 +158,9 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         if len(verified)!=len(checks) or not all(q['passed'] for q in verified):
             raise ValueError('Контрольный проход изменил геометрию')
         return amended,verified,report
+
+    def verify(amended,report):
+        return validate(result,checks,amended,report)
 
     def second_pass():
         return verify(*moss_second.refine(root,folder,gray,base,result,lock,layout,
@@ -172,6 +175,14 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         raise InterruptedError('MOSS+ остановлен')
     result,checks,hands = _optional(warnings,'hands',hands_pass,
                                     (result,checks,dict(status='unavailable')))
+    version = VERSION
+    if job['config'].get('moss_checks') is True:
+        from . import moss_checks
+        result,checks,state,extra_checks = moss_checks.refine(
+            root,folder,gray,base,draft,result,checks,lock,labels,materials,owners,rows,layout,job,
+            routes,trace,history,state,stop,verify=validate,optional=_optional,warnings=warnings)
+        changes.update(extra_checks)
+        version = moss_checks.VERSION
     changes['total_pixels'] = int(np.any(first!=result,axis=2).sum())
     if stop():
         raise InterruptedError('MOSS+ остановлен')
@@ -183,7 +194,7 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
     if (digest(Path(job['source']))!=page or digest(work/'report.json')!=old['report_sha256']
             or digest(work/'baseline.png')!=old['baseline_sha256']):
         raise ValueError('Изменились материалы проверки MOSS+')
-    data = dict(version=VERSION,status='hypothesis',source=page,baseline=old['baseline_sha256'],
+    data = dict(version=version,status='hypothesis',source=page,baseline=old['baseline_sha256'],
                 parent=old['report_sha256'],maps=pins,model=model,traits=traits,owners=links,
                 light=light,trace=trace,checks=checks,warnings=warnings,second=second,hands=hands,**changes,
                 seconds=round(time.monotonic()-begin,3))

@@ -107,10 +107,11 @@ def open_page(root,record,original,entry,roster):
     source,after,info = atelier_color.read_run(root,path)
     raw = json.loads(_bytes(path,info['run']))
     if (info['page']!=entry['page'] or local(root/'input',Path(raw['source']))!=original
-            or info['engine']!='moss-plus-1.3' or raw.get('independent') is not False
+            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4')
+            or raw.get('independent') is not False
             or raw['config']['mode']!='chapter' or raw['config']['format']!='PNG'
             or raw.get('review_skipped') or raw.get('jpg')):
-        raise ValueError('Нужна полная чистая глава MOSS+ 1.3 в PNG без пропущенных страниц.')
+        raise ValueError('Нужна полная чистая глава MOSS+ 1.3 или 1.4 в PNG без пропущенных страниц.')
     size = source.size
     output = local(root,Path(raw['output']))
     moss = local(record,Path('color-engine/moss'))

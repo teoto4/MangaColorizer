@@ -9,6 +9,7 @@ from urllib.parse import quote
 import os
 
 from .runtime import local
+from . import color_changes
 
 
 MODES = dict(legacy='Start 2.2', precise='Precise', artistic='Artistic',
@@ -67,6 +68,8 @@ class Gallery:
         mode = MODES.get(actual,actual)
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.2':
             mode = 'MOSS+ 1.2'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.4':
+            mode = 'MOSS+ 1.4'
         second = plus.get('second') or {}
         if second.get('secondary'):
             directory = work/'moss/plus/second'
@@ -91,8 +94,30 @@ class Gallery:
                 variants['beforehands'] = self.image(record,work/'moss/plus/hands/prior.png',hands['prior'])
             except (OSError,ValueError,KeyError):
                 unavailable.append('beforehands')
-        variants['result'] = result
         notes = []
+        counts = {}
+        if second.get('status')=='applied':
+            counts['prior'] = second.get('transfer',{}).get('changed')
+        if hands.get('status')=='applied':
+            counts['beforehands'] = hands.get('changed') or sum(
+                x.get('changed',0) for x in hands.get('proposals',[]) if x.get('status')=='applied')
+        for step,alias,caption in [('seams','beforeseams','Оттенок кожи'),('eyes','beforeeyes','Глаза')]:
+            item = plus.get(step) or {}
+            n = item.get('changed',item.get('pixels',0))
+            counts[alias] = n
+            if item.get('prior') and n:
+                try:
+                    preview = local(record,work/'moss/plus'/step/'prior.png')
+                    with preview.open('rb') as origin:
+                        if hashlib.file_digest(origin,'sha256').hexdigest()!=item['prior']:
+                            raise ValueError('Изменилось изображение до проверки.')
+                    variants[alias] = self.image(record,preview,item['prior'])
+                    notes.append(f'{caption} · цвет уточнён на {n:,} пикс.'.replace(',',' '))
+                except (OSError,ValueError):
+                    unavailable.append(alias)
+            if step=='eyes' and item.get('status')=='no-profile':
+                notes.append('Проверка глаз пропущена. Нет активного локального профиля.')
+        variants['result'] = result
         if 'beforehands' in variants:
             for item in hands.get('proposals',[]):
                 if item.get('status')=='applied':
@@ -108,7 +133,7 @@ class Gallery:
             detail = plus['detail']
             notes.append(f"Ослабленные штрихи в пикселях · {detail['before']:,} → {detail['after']:,}".replace(',',' '))
             n = plus.get('palette_pixels',0)
-            notes.append(f"Палитра уточнена на {n:,} пикс.".replace(',',' ') if n else 'Для смены оттенков не хватило оснований.')
+            notes.append(f"Палитра уточнена на {n:,} пикс.".replace(',',' ') if n else 'Общая палитра оставлена без изменений.')
             if plus.get('model',{}).get('status')=='inactive':
                 notes.append('Использована исходная карта материалов. Профиль не выбран.')
             if second.get('status')=='applied':
@@ -131,6 +156,7 @@ class Gallery:
         boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
         self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
             mode=mode,warning=actual!=requested or bool(plus.get('warnings')),notes=notes,
+            changes=color_changes.describe(self.read,variants,counts),
             stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),
                        portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,
                        seconds=round(job.get('seconds',0),1) or None)))
@@ -156,8 +182,13 @@ class Gallery:
             n = out['changed']
             note = (f'Сверка по всей главе · уточнены оттенки волос на {n:,} пикс.'.replace(',',' ')
                     if n else 'Сверка по всей главе · оставлена исходная раскраска.')
+            def read(key):
+                return additions.read(key) if key in additions.assets else self.read(key)
+            changes = color_changes.describe(read,variants,{'beforebook':n})
+            for entry in page.get('changes',[]):
+                changes.append(dict(entry,end='beforebook') if entry['end']=='result' else entry)
             updated.append(dict(page,variants=variants,mode='MOSS+ · по главе',
-                                labels=labels,notes=[*page['notes'],note]))
+                                labels=labels,notes=[*page['notes'],note],changes=changes))
         self.assets.update(additions.assets)
         self.pages = updated
 
@@ -181,6 +212,9 @@ class Gallery:
             images = {key:'proof-image/'+key for key in self.assets}
         else:
             destination = local(self.root,destination)
+            # A static HTML page has no subsequent server-side read check.
+            for key in self.assets:
+                self.read(key)
             images = {key:quote(Path(os.path.relpath(path,destination.parent)).as_posix(),safe='/')
                       for key,(_,path,_) in self.assets.items()}
         state = dict(heading=heading,about=about or [],pages=self.pages,images=images)

@@ -416,7 +416,13 @@ def serve(session,launch=True,start_page=''):
                             cast_ready=visible_traits.available(ROOT)
                         except (OSError,ValueError,TypeError,KeyError):
                             cast_ready=False
-                        return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,cast_ready=cast_ready,
+                        from mip import iris_projection as eye
+                        try:
+                            rev=eye.active(ROOT)
+                            eyes_ready=bool(rev and eye.version_path(ROOT,rev).is_file())
+                        except (OSError,ValueError,TypeError,KeyError):
+                            eyes_ready=False
+                        return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,cast_ready=cast_ready,eyes_ready=eyes_ready,
                             judge_ready=cast_ready and portrait_judge.available(ROOT),
                             color_engine=cfg.get('color_engine','legacy'),color_generator=cfg.get('color_generator','flux')))
                     if key=='data' and phase=='ready':
@@ -449,6 +455,10 @@ def serve(session,launch=True,start_page=''):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
+                    if body.get('moss_checks') is True:
+                        if session.personal or engine!='moss_plus' or cfg['format']!='PNG':
+                            raise ValueError('Для расширенной проверки выберите чистый MOSS+ и PNG.')
+                        session.color_options['moss_checks']=True
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})
@@ -587,4 +597,4 @@ def serve(session,launch=True,start_page=''):
 if __name__=='__main__':
     serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv,
           'atelier' if '--atelier' in sys.argv else 'studio' if '--studio' in sys.argv else
-          '#moss_plus' if '--moss-plus' in sys.argv else '#moss' if '--moss' in sys.argv else '')
+          '#moss_next' if '--moss-next' in sys.argv else '#moss_plus' if '--moss-plus' in sys.argv else '#moss' if '--moss' in sys.argv else '')

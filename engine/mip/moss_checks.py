@@ -1,0 +1,85 @@
+"""Bounded optional checks after the normal MOSS+ colour and detail passes."""
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from . import iris_projection as ip, iris_review, limb_continuity
+from .runtime import digest
+
+VERSION = 'moss-plus-1.4'
+
+
+def configure(root,cfg,requested,mode,*,jpg=False):
+    """Pin optional resources to this run only. Never inherit a stale activation."""
+    cfg.pop('moss_checks',None)
+    cfg.pop('iris_profile',None)
+    if not requested:
+        return
+    if (requested is not True or mode!='moss_plus' or cfg.get('personal_guidance',True)
+            or cfg.get('character_studio',True) or cfg.get('fix_memory',True)
+            or jpg or cfg.get('format')!='PNG'):
+        raise ValueError('Для контроля границ и глаз выберите чистый MOSS+ и PNG.')
+    cfg['iris_profile'] = ip.active(root)
+    cfg['moss_checks'] = True
+
+
+def eyes(root,folder,gray,draft,image,lock,page,rows,routes,trace,history,state,cfg,stop):
+    rev = cfg['iris_profile']
+    if rev is None:
+        return image,dict(status='no-profile'),state
+    if ip.active(root)!=rev:
+        raise ValueError('Сменился профиль глаз в процессе обработки главы.')
+    memory = trace.get('memory',{}).get('groups',[])
+    after,report,proposal = iris_review.refine(
+        root,folder,gray,draft,image,lock,page,rows,routes,memory,history,state,stop,
+        enabled=True)
+    if report.get('revision',rev)!=rev or ip.active(root)!=rev:
+        raise ValueError('Не совпал профиль глаз.')
+    if after is not image:
+        if np.count_nonzero(np.any(after!=image,axis=2))!=report['pixels']:
+            raise ValueError('Не совпал охват проверки глаз.')
+        path = folder/'eyes'/'prior.png'
+        with path.open('xb') as f:
+            Image.fromarray(image).save(f,'PNG')
+        report = dict(report,prior=digest(path))
+    return after,report,proposal
+
+
+def refine(root,folder,gray,base,draft,image,checks,lock,labels,materials,owners,rows,
+           layout,job,routes,trace,history,state,stop,*,verify,optional,warnings):
+    """Only accept independently verified changes. Never publish failed eye history."""
+    cfg = job['config']
+    if cfg.get('moss_checks') is not True:
+        return image,checks,state,{}
+    if (job.get('personal_guidance',True) or cfg.get('fix_memory',True)
+            or cfg.get('character_studio',True) or job.get('chapter',{}).get('approved')):
+        raise ValueError('Сверка границ и глаз работает только в чистом режиме.')
+    if stop():
+        raise InterruptedError('Сверка границ остановлена.')
+    print('MOSS+ · проверяю переходы оттенка кожи',flush=True)
+
+    def skin_pass():
+        amended,report = limb_continuity.refine(folder,gray,base,image,lock,labels,
+                            materials,owners,rows,layout,job,stop)
+        return verify(image,checks,amended,report)
+
+    image,checks,seams = optional(warnings,'seams',skin_pass,
+                                  (image,checks,dict(status='unavailable')))
+    if stop():
+        raise InterruptedError('Проверка глаз остановлена.')
+    print('MOSS+ · сопоставляю цвет глаз',flush=True)
+
+    def eye_pass():
+        amended,report,proposal = eyes(root,folder,gray,draft,image,lock,job['source_hash'],
+                                      rows,routes,trace,history,state,cfg,stop)
+        return (*verify(image,checks,amended,report),proposal)
+
+    image,checks,eye,state = optional(warnings,'eyes',eye_pass,
+                                      (image,checks,dict(status='unavailable'),state))
+    if stop():
+        raise InterruptedError('Проверка глаз остановлена.')
+    modules = [Path(p) for p in (__file__,limb_continuity.__file__,iris_review.__file__,
+               iris_review.tint.__file__,iris_review.regions.__file__,ip.__file__)]
+    proof = dict(seams=seams,eyes=eye,review_code={p.stem:digest(p) for p in modules})
+    return image,checks,state,proof
