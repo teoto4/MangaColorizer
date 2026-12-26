@@ -296,7 +296,8 @@ def process(page,read,patches,stop=lambda:False):
             result=direction.correct(g,result,guarded,guide,job['chapter'],palette_mask=palette_mask,
                                      panels=job['boxes'][0])
             result=direction.grade(g,result,mask,guide,job['chapter'],palette_mask)
-        result,applied=verified_patches(result,mask,patches,job)
+        if job['config'].get('personal_guidance',True) is True:
+            result,applied=verified_patches(result,mask,patches,job)
     if np.any(result[mask]!=g[mask,None]):raise ValueError('Changed protected pixels')
     def describe(parts):
         return [{k:v for k,v in row.items() if k!='mask'} for row in parts]
@@ -384,6 +385,8 @@ def publish(entries,root,read,stop=lambda:False):
             if override.get(key):scene[key]='day' if override[key]=='daylight' else override[key]
         if override.get('cut'):scene['cut']='cut'
     palette(queue)
+    from mip.color_sources import Context
+    context=Context()
     for k,page in enumerate(queue):
         if stop():return failed+batch.export(entries[k:])
         job=page['job']
@@ -400,12 +403,25 @@ def publish(entries,root,read,stop=lambda:False):
                 print('Проверка пропущена для',src.name,job['review_error'],flush=True)
                 if digest(Path(job['draft']))!=job['draft_hash']:raise ValueError('Draft changed')
                 with Image.open(job['draft']) as im:a=np.array(im.convert('RGB'))
+            analysis=None
+            if (job.get('color_engine') in ('precise','artistic') and not job['chapter']['approved']
+                    and 'review_error' not in job and not stop()):
+                try:
+                    from mip.color_engine import publish_pass
+                    print('Проверяю палитру и линии ·',job['color_engine'],src.name,flush=True)
+                    a,analysis=publish_pass(read(src),a,job,record,root,context,stop)
+                except Exception as exc:
+                    job['color_fallback']=str(exc)
+                    print('Сохраняю предыдущий результат',src.name,exc,flush=True)
+            if analysis is None:
+                context=Context()
             dest=page['dest']
             dest.mkdir(parents=True,exist_ok=True)
-            file=record/'reviewed.png'
-            Image.fromarray(a).save(file)
+            ext='.jpg' if job.get('jpg') else '.png'
+            file=record/('reviewed'+ext)
+            Image.fromarray(a).save(file,quality=97,subsampling=0)
             for n in range(1,100000):
-                target=dest/(src.stem+('' if n==1 else f' ({n})')+'.png')
+                target=dest/(src.stem+('' if n==1 else f' ({n})')+ext)
                 if target.exists():continue
                 try:
                     file.rename(target)
@@ -420,8 +436,21 @@ def publish(entries,root,read,stop=lambda:False):
                 try:
                     from mip import understanding
                     print('Строю карту панелей и материалов для',target.name,flush=True)
-                    job['understanding']=understanding.record(read(src),a,job,record/'understanding',root)
-                    job['seconds']+=job['understanding']['seconds']
+                    if analysis is None:
+                        job['understanding']=understanding.record(read(src),a,job,record/'understanding',root)
+                        job['seconds']+=job['understanding']['seconds']
+                    else:
+                        start=time.perf_counter()
+                        graph=understanding.store(analysis['graph'],analysis['labels'],job,
+                            record/'understanding',root,start,analysis_seconds=analysis['seconds'])
+                        job['understanding']=graph
+                        db=understanding.Knowledge(root/'Logs'/'platform'/'knowledge.sqlite3')
+                        job['color_revision']=db.append(graph['work'],'page.color',job['source_hash'],
+                            dict(graph=graph['revision'],image=job['output_hash'],mode=job['color_engine'],
+                                 generator=job['color_generator'],seed=job['config']['seed'],
+                                 plan=digest(record/'color-engine'/'plan.json')),
+                            dict(source='color-engine',version=job['color_pass']['version']),status='measured')
+                        job['seconds']+=time.perf_counter()-start
                 except Exception as exc:
                     job['understanding_error']=str(exc)
                     print('Карта материалов недоступна для',target.name,exc,flush=True)

@@ -35,6 +35,9 @@ class Session:
         self.src=src.resolve()
         self.dest=dest.resolve()
         self.cache=cache
+        settings=self.src.parent/'Config/settings.json'
+        cfg=json.loads(settings.read_text('utf-8-sig')) if settings.is_file() else {}
+        self.personal=cfg.get('personal_guidance',True) is True
         self.lock=threading.Lock()
         self.groups={}
         for path in batch.inputs(self.src,True):
@@ -44,10 +47,11 @@ class Session:
         self.form_source=''
         self.current=0
         self.status=dict(phase='pick')
+        self.color_options={}
         self.studio=None
         self.preset=None
         last=cache/'last.json'
-        if last.is_file():
+        if self.personal and last.is_file():
             try:
                 entry=json.loads(last.read_text('utf8'))
                 if entry['group'] in self.groups and set(entry['names'])<=set(self.groups[entry['group']]):
@@ -83,6 +87,7 @@ class Session:
 
     def saved_selection(self):
         """Only inherit from a matching complete chapter in the same folder."""
+        if not self.personal:return None
         selected=self.cache/signature(self.files)
         exact=guide_selection.load(selected)
         if exact and (exact[1].get('saved_selection') or guide_selection.has_answers(exact[1])):
@@ -100,6 +105,8 @@ class Session:
         return None
 
     def automatic(self,blank=False):
+        if not self.personal:
+            return self.process(None,use_studio=False)
         plan=None
         if not blank and not self.singles and self.selection['mode']=='chapter':
             config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
@@ -114,6 +121,7 @@ class Session:
     def active(self):
         return self.singles[self.current] if self.singles else self
     def prepare(self,force=False):
+        if not self.personal:raise ValueError('Анкеты отключены в автоматическом режиме.')
         if self.singles:
             for i,child in enumerate(self.singles):
                 self.status.update(message=f'Отдельная анкета {i+1} из {len(self.singles)} · {child.files[0].name}')
@@ -153,6 +161,7 @@ class Session:
         self.answers=storyboard.defaults(data)
         self.status=dict(phase='ready',message='Можно начать с пустыми полями')
     def save(self,form):
+        if not self.personal:raise ValueError('Сохранение подсказок отключено.')
         if self.singles:
             self.active().save(form)
             write(self.cache/'last.json',self.selection)
@@ -171,6 +180,9 @@ class Session:
         return plan
     def process(self,plan,first=0,*,use_studio=True):
         config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
+        if not self.personal:
+            plan=None
+            use_studio=False
         if plan and config['mode']!='chapter':raise ValueError('Для подсказок нужен режим chapter в Config/settings.json')
         if type(first)!=int or not 0<=first<len(self.files):raise ValueError('Выберите начальную страницу')
         pages=self.files[first:]
@@ -188,19 +200,20 @@ class Session:
                 entry=plan[i] if plan else {}
                 if f.name in entry:entry[f.name]['independent']=True
                 self.status.update(message=f'Отдельная страница {i+1} · {f.name}',done=0)
-                result|=paint.run(self.folder,self.result,pages=[f],guide=entry,progress=self.status.update,independent=True)
+                result|=paint.run(self.folder,self.result,pages=[f],guide=entry,progress=self.status.update,
+                                  independent=True,**self.color_options)
                 completed+=self.status.get('done',0)
                 if self.status.get('stopped'):break
             self.status['done']=completed
         else:
-            result=paint.run(self.folder,self.result,pages=pages,guide=plan,progress=self.status.update,
-                             independent=self.selection['mode']=='single')
+            result=paint.run(self.folder,self.result,pages=pages,guide=plan or {},progress=self.status.update,
+                             independent=self.selection['mode']=='single',**self.color_options)
         done=self.status.get('done',0)
         msg='Есть ошибки, проверьте Logs. ' if result else ''
         if self.status.get('stopped'):
             msg+='Остановка по запросу. '
             if not result and done<len(pages):
-                msg+=f'В этой же анкете продолжите с {pages[done].name}. '
+                msg+=f'Продолжить можно со страницы {pages[done].name}. '
         self.status=dict(phase='done',message=f'{msg}Сохранено {done} из {len(pages)} · {self.result}')
     def picture(self,k,face):
         if face:
@@ -270,7 +283,10 @@ def serve(session,launch=True,start_page=''):
                 if not post:
                     if not key:return self.reply((ROOT/'engine/guide.html').read_bytes(),kind='text/html; charset=utf-8')
                     if key=='status':return self.reply(session.status)
-                    if key=='pick':return self.reply(dict(groups=session.groups,preset=session.preset))
+                    if key=='pick':
+                        cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
+                        return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,
+                            color_engine=cfg.get('color_engine','legacy'),color_generator=cfg.get('color_generator','flux')))
                     if key=='data' and phase=='ready':
                         active=session.active()
                         return self.reply(dict(pages=active.data['pages'],faces=active.data['faces'],form_source=active.form_source,
@@ -281,9 +297,15 @@ def serve(session,launch=True,start_page=''):
                         if op in ('face','page') and i.isdecimal():
                             return self.reply(session.active().picture(int(i),op=='face'),kind='image/jpeg')
                 elif key in ('scan','automatic') and phase in ('pick','ready','done','error'):
+                    if key=='scan' and not session.personal:
+                        raise ValueError('Анкеты отключены в автоматическом режиме.')
                     if session.studio and session.studio.status['phase']=='generating':
                         raise ValueError('Дождитесь генерации вариантов в Character Studio.')
+                    from mip.color_engine import options
+                    cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
+                    engine,generator=options(cfg,body.get('color_engine'),body.get('color_generator'))
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
+                    session.color_options=dict(color_engine=engine,color_generator=generator)
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})

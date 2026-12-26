@@ -19,10 +19,10 @@ Color: one or two color words"""
 MATERIALS='skin face hand arm leg foot neck body hair eyes iris shirt jacket suit dress tie clothing shoe boot hat trousers pants coat skirt ribbon belt leather metal wood glass floor roof wall furniture window door paper sky tree grass water stone road cloud car flower fabric cloth food fire shadow light fur bag animal'.split()
 COLORS=chapter.COLORS+'olive emerald coral cyan rust maroon caramel ivory salmon slate lilac mint tan cream graphite ochre'.split()
 
-def context(file,folder,rgb):
+def context(file,folder,rgb,*,personal=True):
     # Look up the original only by matching an output hash to a run record.
     key=hashlib.sha256(file.read_bytes()).hexdigest()
-    for path in (ROOT/'Logs'/'fixes').glob('*.json'):
+    for path in ((ROOT/'Logs'/'fixes').glob('*.json') if personal else ()):
         try:
             fix=json.loads(path.read_text(encoding='utf8'))
             if fix.get('output_sha256')==key and fix.get('parent_job'):
@@ -33,6 +33,8 @@ def context(file,folder,rgb):
         try:
             job=json.loads(path.read_text(encoding='utf8'))
             if job.get('output_hash')!=key:continue
+            if not personal:
+                job.get('chapter',{}).pop('guide',None)
             src=Path(job['source'])
             paths=[src,ROOT/'input'/file.relative_to(folder).parent/src.name]
             for f in paths:
@@ -48,7 +50,7 @@ def context(file,folder,rgb):
                         from mip.understanding import decisions,read_graph
                         try:
                             graph,labels=read_graph(path.parent,job)
-                            job['_understanding']=decisions(ROOT,job,graph),labels
+                            job['_understanding']=(decisions(ROOT,job,graph) if personal else graph),labels
                         except (OSError,ValueError,KeyError) as exc:
                             print('Карта материалов недоступна',exc,flush=True)
                     return g,job

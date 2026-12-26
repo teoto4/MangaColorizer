@@ -1,5 +1,18 @@
 # Реестр моделей
 
+## Colorization Engine 2.0 · фактические профили
+
+В `Config/platform.json` уже зарегистрированы `color.draft` и `color.fast`. Для этого этапа новых внешних весов, адаптеров и пакетов нет. Профиль выбирается в `paint.backend`. Режимы Precise и Artistic используют одинаковые интерфейсы. Версии ниже сокращены до первых 12 знаков проверенных SHA‑256. Полные контрольные суммы находятся в `artifacts.json`.
+
+| Профиль | Исполнение | Компоненты |
+|---|---|---|
+| `flux` | stable-diffusion.cpp, CUDA, Euler, 4 шага, CFG 1, seed из настроек | FLUX.2 klein 4B Q8_0 `24a812e8f9b6`, Qwen3 4B Q8_0 `8c2f07f26af9`, VAE `868fe7b343cc` |
+| `color-unet` | ONNX Runtime CPU в CE2, старый Fast сохраняет DirectML | `color.onnx` `6635a423146e`, два масштаба серого изображения, без текстового условия |
+| Интерпретация | ONNX Runtime, DirectML и CPU | `panels.onnx` `e66667bc6d5f`, `manga.onnx` `e8665cb3468a`, `skin.onnx` `069458f6b84e`, SAM 2.1 tiny encoder `667384d1e686`, decoder `c40f5aa7d37b` |
+| Сцена и распознавание | llama.cpp и ONNX Runtime | Qwen3-VL-4B-Instruct Q5_K_M `29b491c682da`, mmproj `1b9f4e92f0fb`, CCIP `4ea118d16496` и `7e4646fdfbe3` |
+
+Уточнение отдельного кадра ColorUNet после FLUX работает на CPU. В контрольном прогоне параметр `--max-vram 4.5` передавался только процессу sd-cli тестовой обёрткой. Он не задаёт потолок потребления всех процессов GPU. Рабочие настройки драйвера и ОС не менялись.
+
 ## Character Studio 4 · мимика
 
 В [studio-weights.json](studio-weights.json) закреплены ревизии и контрольные суммы двух файлов для анализа. Они используются вместе с [Anima](https://huggingface.co/circlestone-labs/Anima) и [SnapRef v3](https://huggingface.co/0ppxnhximxr/snapref-v3). Веса не требуются основному Start.

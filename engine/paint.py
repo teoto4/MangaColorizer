@@ -14,9 +14,9 @@ session=None
 def size(g,n):
     return tuple(max(32,round(d*n/max(g.shape)/32)*32) for d in g.shape[::-1])
 
-def quick(g):
+def quick(g,net=None):
     global session
-    if session is None:
+    if net is None and session is None:
         opt=rt.SessionOptions()
         opt.log_severity_level=3
         opt.enable_mem_pattern=False
@@ -27,7 +27,7 @@ def quick(g):
     scale=min(1,1800/max(h,w))
     gray=cv2.resize(g,(max(1,round(w*scale)),max(1,round(h*scale))),interpolation=cv2.INTER_AREA)
     def tensor(x): return x[None,None].astype('f')/255
-    a=session.run(None,dict(gray=tensor(gray),small=tensor(sm)))[0]
+    a=(session if net is None else net).run(None,dict(gray=tensor(gray),small=tensor(sm)))[0]
     if not np.isfinite(a).all(): raise ValueError('ONNX returned invalid values')
     return np.round(a[0].transpose(1,2,0)*255).clip(0,255).astype('uint8')
 
@@ -120,7 +120,22 @@ def finish(g,rgb,boxes,fast=False):
     return a,mask,dict(protected=int(mask.sum()),mean_luma_error=float(err.mean()),
         changed_over_24=int((err>24).sum()),ink_errors=int(np.any(a[g<=32]!=g[g<=32,None],axis=1).sum()))
 
-def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None,independent=False):
+def backend(name):
+    """Same image contract for a guided diffusion model and an unconditional ONNX model."""
+    if name=='flux':
+        return flux
+    if name!='color-unet':
+        raise ValueError('Unknown generator')
+    import semantic
+    net=semantic.session('color',False)
+    def unet(g,tmp,palette='',side=1152,seed=42):
+        image=quick(g,net)
+        Image.fromarray(image).save(tmp/'paint.png')
+        return image
+    return unet
+
+def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None,independent=False,
+        color_engine=None,color_generator=None):
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'-'+str(time.time_ns()%1000000))
     log.mkdir(parents=True)
     if pages is None:
@@ -129,12 +144,29 @@ def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=Fal
             print('Обрабатываю файлы из корня Input. Для выбора подпапки откройте Guide.cmd.')
     from mip.runtime import local_gpu_job
     with local_gpu_job(ROOT),batch.Stop(log) as stop:
-        return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress,independent)
+        return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress,independent,color_engine,color_generator,
+                    implicit_studio=guide is None)
 
-def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=False):
+def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=False,
+         color_engine=None,color_generator=None,*,implicit_studio=False):
     cfg=json.loads((ROOT/'Config/settings.json').read_text(encoding='utf-8-sig'))
+    personal=cfg.get('personal_guidance',True) is True
+    if not personal:
+        # A stale UI or external call may still supply a populated plan.
+        guide={}
+        cfg.update(fix_memory=False,character_studio=False)
     if independent:cfg['fix_memory']=False
     fast=fast or cfg['mode']=='fast'
+    from mip import color_engine as ce
+    mode,provider=('legacy','flux') if fast else ce.options(cfg,color_engine,color_generator)
+    generate=backend(provider)
+    enhanced=mode!='legacy'
+    if enhanced:
+        cfg.update(color_engine=mode,color_generator=provider)
+    # CLI calls have no interview. Keep lookups scoped to the current
+    # work, including when two subfolders contain identical file names.
+    implicit=(enhanced and implicit_studio and cfg.get('character_studio',True) and
+              (ROOT/'Logs/platform/knowledge.sqlite3').is_file())
     jpg=jpg or cfg['format'].lower() in ('jpg','jpeg')
     side=int(cfg['long_side'])
     if side not in (1024,1152,1280,1536): raise ValueError('long_side: 1024,1152,1280,1536')
@@ -167,12 +199,21 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                 seed=int(cfg['seed'])
                 info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
                     config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='2.2',independent=independent,
+                    personal_guidance=personal,
                     artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
                 palette=''
                 if not fast and cfg['mode']=='palette':
                     palette=plan(g,tmp)
                 story=not fast and cfg['mode']=='chapter'
                 page=guide.get(p.name) if story else None
+                if implicit and page is None:
+                    import sqlite3
+                    from mip.studio_cards import Studio
+                    try:
+                        approved=Studio(ROOT).enrich(p.parent,[p],{})
+                        page=approved.get(p.name)
+                    except (ValueError,OSError,sqlite3.Error) as exc:
+                        info['studio_warning']=str(exc)
                 if page and page['sha']!=info['source_hash']:
                     raise ValueError('Исходник изменился после анализа. Запустите Guide повторно.')
                 if page and page['scene']['cut']:
@@ -201,7 +242,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                             palette=' '.join(filter(None,[hints,palette]))[:950] if hints and not any(
                                 direction.describe(item['card']) for item in page['cast']) else hints or palette
                         pin=ROOT/'Logs'/'anchors'/(info['source_hash']+'.png')
-                        if pin.exists():
+                        if personal and pin.exists():
                             with Image.open(pin) as im:
                                 if im.size==g.shape[::-1]:pinned=np.array(im.convert('RGB'))
                         state['approved']=pinned is not None
@@ -211,19 +252,26 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                 info['palette']=palette
                 classic=not fast and cfg['mode']=='classic'
                 balanced=not fast and cfg['mode'] in ('balanced','chapter')
-                rgb=pinned if pinned is not None else (quick(g) if fast else flux(g,tmp,palette,1152 if classic else side,seed))
+                if enhanced and story:
+                    info.update(color_engine=mode,color_generator=provider)
+                    if pinned is None:
+                        try:
+                            info['color_panels']=ce.color_panels.plan(g,info)
+                        except Exception as exc:
+                            info['panel_warning']=str(exc)
+                rgb=pinned if pinned is not None else (quick(g) if fast else generate(g,tmp,palette,1152 if classic else side,seed))
                 if classic:info['used_side']=1152
                 if balanced and pinned is None:
                     from registration import align
                     rgb,check=align(g,rgb)
                     info['alignment']=check
                     info['used_side']=side
-                    if check['selected']<.58 and not stop():
+                    if check['selected']<.58 and not stop() and provider=='flux':
                         alt=tmp/'retry'
                         alt.mkdir()
                         alt_side=1024 if side==1152 else 1152
                         try:
-                            retry,score=align(g,flux(g,alt,palette,alt_side,seed))
+                            retry,score=align(g,generate(g,alt,palette,alt_side,seed))
                             info['retry']=score
                             if score['selected']>check['selected']+.02:
                                 rgb=retry
@@ -241,7 +289,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                         if min(r-l,b-t)<64: continue
                         sub=tmp/str(j)
                         sub.mkdir()
-                        crop=flux(g[t:b,l:r],sub,palette,1152,seed)
+                        crop=generate(g[t:b,l:r],sub,palette,1152,seed)
                         rgb[t:b,l:r]=cv2.resize(crop,(r-l,b-t))
                 if balanced or classic:
                     from registration import protect_text
@@ -262,7 +310,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                                 if page:direction.frame_overrides(state,boxes[0])
                                 print('Уточняю небольшие кадры...',flush=True)
                                 limit=max(0,min(12,int(cfg.get('detail_panels',3))))
-                                a=chapter.details(g,a,boxes,mask,state,tmp,flux,merge,seed,limit,guard,stop)
+                                a=chapter.details(g,a,boxes,mask,state,tmp,generate,merge,seed,limit,guard,stop)
                                 if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'details.png')
                             if cfg.get('repeat_art',True) and not stop():
                                 try:
@@ -280,7 +328,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                                     print('Проверяю локальные цветовые пятна...',flush=True)
                                     if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'before_check.png')
                                     import materials
-                                    a=continuity.inspect(g,a,materials.guarded(mask,state),boxes[0],state,tmp,flux,merge,seed,stop)
+                                    a=continuity.inspect(g,a,materials.guarded(mask,state),boxes[0],state,tmp,generate,merge,seed,stop)
                                 except Exception as exc:
                                     state['inspection_error']=str(exc)
                             if pinned is None and not stop():
@@ -289,8 +337,8 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                                     import materials
                                     print('Проверяю границы материалов по оригиналу...',flush=True)
                                     if cfg['save_intermediates']:Image.fromarray(a).save(tmp/'before_material.png')
-                                    a=materials.resolve(g,a,mask,boxes[0],state,tmp,flux,merge,seed,count,stop)
-                            if page and pinned is None and (jpg or not cfg.get('chapter_review',False)):
+                                    a=materials.resolve(g,a,mask,boxes[0],state,tmp,generate,merge,seed,count,stop)
+                            if page and pinned is None and ((jpg and not enhanced) or not cfg.get('chapter_review',False)):
                                 palette_mask=np.zeros_like(mask)
                                 a=direction.correct(g,a,mask,page,state,palette_mask=palette_mask,panels=boxes[0])
                                 a=direction.grade(g,a,mask,page,state,palette_mask)
@@ -312,7 +360,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                     a,mask,metrics=finish(g,rgb,boxes,fast)
                 if not fast and cfg['mode']=='semantic':
                     from semantic import process
-                    a,info['semantic']=process(g,a,boxes,mask,tmp,flux,side,seed,cfg.get('scene_check',True))
+                    a,info['semantic']=process(g,a,boxes,mask,tmp,generate,side,seed,cfg.get('scene_check',True))
                     err=cv2.absdiff(cv2.cvtColor(a,cv2.COLOR_RGB2GRAY),g)
                     metrics.update(mean_luma_error=float(err.mean()),changed_over_24=int((err>24).sum()),
                                    ink_errors=int(np.any(a[g<=32]!=g[g<=32,None],axis=1).sum()))
@@ -322,11 +370,13 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                     shutil.copytree(tmp,record/'stages')
                     Image.fromarray(rgb).save(record/'color.png')
                     Image.fromarray(mask).save(record/'protected.png')
-                ext='.jpg' if jpg else '.png'
+                elif enhanced and story:
+                    Image.fromarray(rgb).save(record/'color.png')
+                ext='.jpg' if jpg and not (enhanced and story) else '.png'
                 file=tmp/('finished'+ext)
                 image.save(file,quality=97,subsampling=0)
                 dest=result/p.relative_to(folder).parent
-                final=story and not jpg and cfg.get('chapter_review',False)
+                final=story and (not jpg or enhanced) and cfg.get('chapter_review',False)
                 if final:
                     publish_to=dest
                     dest=record/'draft'
@@ -368,8 +418,8 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
             traceback.print_exc()
     if reviews:
         import review
-        if progress:progress(message='Сохраняю готовую часть…' if stop() else 'Проверяю главу и сохраняю PNG…')
-        if not stop():print('Сверяю цвета по всей главе. Сохраняю проверенные PNG...',flush=True)
+        if progress:progress(message='Сохраняю готовую часть…' if stop() else 'Проверяю главу и сохраняю страницы…')
+        if not stop():print('Сверяю цвета по всей главе. Сохраняю проверенные страницы...',flush=True)
         for entries in reviews.values():
             try:
                 errors=review.publish(entries,ROOT,read,stop)
@@ -384,4 +434,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
     return int(bool(failed))
 
 if __name__=='__main__':
-    sys.exit(run(ROOT/'input',ROOT/'Result','--fast' in sys.argv,'--jpg' in sys.argv,recursive='--all' in sys.argv))
+    modes=[name for name in ('legacy','precise','artistic') if '--'+name in sys.argv]
+    if len(modes)>1:raise SystemExit('Choose one color mode')
+    sys.exit(run(ROOT/'input',ROOT/'Result','--fast' in sys.argv,'--jpg' in sys.argv,recursive='--all' in sys.argv,
+                 color_engine=next(iter(modes),None),color_generator='color-unet' if '--unet' in sys.argv else None))

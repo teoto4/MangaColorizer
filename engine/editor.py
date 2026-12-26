@@ -73,6 +73,8 @@ def graph_mapping(graph,labels):
 
 def serve(folder,launch=True):
     folder=folder.resolve()
+    cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
+    personal=cfg.get('personal_guidance',True) is True
     files=sorted((f for f in folder.rglob('*') if f.is_file() and f.suffix.lower() in ('.png','.jpg','.jpeg')
                   and f.resolve().is_relative_to(folder)),key=lambda f:f.stat().st_mtime,reverse=True)
     if not files:
@@ -104,12 +106,15 @@ def serve(folder,launch=True):
             if not write:
                 if not key:return self.send((ROOT/'engine/editor.html').read_bytes(),'text/html; charset=utf-8')
                 if key=='pages':return self.send([str(f.relative_to(folder)) for f in files])
+                if key=='settings':return self.send(dict(personal=personal))
             if write and key=='close':
                 self.send({})
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
                 return
             if key.count('/')!=1:return self.send({},code=404)
             op,n=key.split('/')
+            if write and not personal and op in ('anchor','graph-owner'):
+                return self.send({'error':'Память отключена. Можно сохранить отдельную копию.'},code=409)
             if not n.isdecimal() or int(n)>=len(files):return self.send({},code=404)
             file=files[int(n)]
             if not file.resolve().is_relative_to(folder):return self.send({},code=403)
@@ -117,14 +122,14 @@ def serve(folder,launch=True):
                 cache.clear()
                 with Image.open(file) as im:rgb=np.array(im.convert('RGB'))
                 import repair
-                context=repair.context(file,folder,rgb)
+                context=repair.context(file,folder,rgb,personal=personal)
                 graph=context[1].get('_understanding')
                 boxes=[p['rect'] for p in graph[0]['panels']] if graph else frames(context[0])
                 cache.update(file=file,rgb=rgb,boxes=boxes,context=context)
             rgb=cache['rgb']
             if write:
                 import repair
-                if 'context' not in cache:cache['context']=repair.context(file,folder,rgb)
+                if 'context' not in cache:cache['context']=repair.context(file,folder,rgb,personal=personal)
                 gray,job=cache['context']
                 if op=='graph-owner' and job.get('_understanding'):
                     from mip.understanding import decisions,owner_decision
@@ -195,6 +200,9 @@ def serve(folder,launch=True):
                     except FileExistsError:continue
                     files.append(dest)
                     print('Сохранено',dest,flush=True)
+                    if not personal:
+                        return self.send({'name':str(dest.relative_to(folder)),'learned':0,
+                                          'warning':'Копия сохранена без записи в память Fix.'})
                     try:
                         audit=ROOT/'Logs'/'fixes'
                         audit.mkdir(parents=True,exist_ok=True)

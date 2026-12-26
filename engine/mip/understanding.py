@@ -120,7 +120,7 @@ def owner_groups(gray, rgb, job, panels, net):
         k=item['panel']
         ref='a-'+fingerprint([job['source_hash'],item['face']])[:20]
         appearance=dict(id=ref,panel=panels[k]['id'],face=item['face'],guide_key=item['card']['key'],
-                        source='guide-link',status='hypothesis')
+                        source='chapter-track' if item.get('automatic') else 'guide-link',status='hypothesis')
         appearances.append(appearance)
         by_panel.setdefault(k,[]).append((appearance,masks))
     return by_panel,appearances
@@ -209,12 +209,19 @@ def sparse_skin(gray,folder):
         yield placed,round(agreement,3)
 
 
-def analyze(gray,rgb,job,folder,*,include_objects=True):
+def analyze(gray,rgb,job,folder,*,include_objects=True,panels=None,claim_sink=None):
     """Build complementary, nonoverlapping mask labels and a graph of their origins."""
     folder.mkdir(parents=True,exist_ok=True)
-    panels=identify(job['source_hash'],recover(gray,job['boxes'][0]))
+    if panels is None:
+        panels=identify(job['source_hash'],recover(gray,job['boxes'][0]))
     net=s.session('skin',True)
     owners,appearances=owner_groups(gray,rgb,job,panels,net)
+    if claim_sink is not None:
+        # A connected cloth region can include two people. Preserve agreeing
+        # per-person silhouettes for colour planning without changing region IDs.
+        for group in owners.values():
+            for entry, masks in group:
+                claim_sink[entry['id']] = masks
     pixel_labels=np.zeros_like(gray,'uint16')
     protected=registration.protect_text(gray,job['boxes'])
     regions=[]
@@ -293,9 +300,14 @@ def adjacency(labels,regions):
 def record(gray,rgb,job,folder,root):
     begin=time.perf_counter()
     data,labels=analyze(gray,rgb,job,folder)
+    return store(data,labels,job,folder,root,begin)
+
+
+def store(data,labels,job,folder,root,begin,*,analysis_seconds=0.):
+    """Keep the exact map used during composition available to Fix."""
     Image.fromarray(labels).save(folder/'regions.png')
     data['mask_sha256']=digest(folder/'regions.png')
-    data['timing']['seconds']=round(time.perf_counter()-begin,3)
+    data['timing']['seconds']=round(analysis_seconds+time.perf_counter()-begin,3)
     scope=Path(job['source']).resolve().parent.relative_to((root/'input').resolve())
     work='input/'+scope.as_posix().casefold()
     version=Knowledge(root/'Logs'/'platform'/'knowledge.sqlite3').append(

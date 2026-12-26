@@ -708,6 +708,14 @@ window.onkeyup=e=>{if(e.code==='Space')showOriginal(false)}
 window.onblur=()=>showOriginal(false)
 window.onresize=()=>resize()
 task('Открываем последнюю страницу…',async()=>{
+  const settings=await request('settings')
+  if(!settings.personal){
+    $('remember').checked=false
+    $('remember').disabled=true
+    $('remember').parentElement.lastChild.textContent=' Память отключена. Правки сохраняются только в копии.'
+    $('pin').closest('details').style.display='none'
+    $('ownerControls').style.display='none'
+  }
   const names=await request('pages')
   names.forEach((name,i)=>$('page').add(new Option(name,i)))
   await openPage(0)
