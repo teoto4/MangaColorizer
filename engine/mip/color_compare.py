@@ -70,6 +70,8 @@ class Gallery:
             mode = 'MOSS+ 1.2'
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.4':
             mode = 'MOSS+ 1.4'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.4.1':
+            mode = 'MOSS+ 1.4.1'
         second = plus.get('second') or {}
         if second.get('secondary'):
             directory = work/'moss/plus/second'
@@ -101,7 +103,8 @@ class Gallery:
         if hands.get('status')=='applied':
             counts['beforehands'] = hands.get('changed') or sum(
                 x.get('changed',0) for x in hands.get('proposals',[]) if x.get('status')=='applied')
-        for step,alias,caption in [('seams','beforeseams','Оттенок кожи'),('eyes','beforeeyes','Глаза')]:
+        for step,alias,caption in [('consensus','beforeconsensus','Крупный участок кожи'),
+                                   ('seams','beforeseams','Оттенок кожи'),('eyes','beforeeyes','Глаза')]:
             item = plus.get(step) or {}
             n = item.get('changed',item.get('pixels',0))
             counts[alias] = n

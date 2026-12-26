@@ -44,7 +44,7 @@ class TestFinalChecks(unittest.TestCase):
         self.active = flag.start()
         control.configure(self.root,self.cfg,True,'moss_plus')
 
-    def check(self,stop=lambda:False):
+    def check(self,stop=lambda:False,extra=None):
         def verify(before,checks,after,info):
             if after[0,0,0]!=before[0,0,0]:
                 raise ValueError('protected')
@@ -54,7 +54,7 @@ class TestFinalChecks(unittest.TestCase):
         return control.refine(self.root,self.folder,self.gray,self.color,self.color,
             self.color,[],marks,self.gray,self.gray,self.gray,[],{},self.job,
             {},self.trace,self.history,self.state,stop,verify=verify,optional=plus._optional,
-            warnings=self.warnings)
+            warnings=self.warnings,extra=extra)
 
     def skin(self,*args,**kw):
         img = args[3].copy()
@@ -68,6 +68,56 @@ class TestFinalChecks(unittest.TestCase):
         assert img[2,3,0]==77
         img[5,7] = 84
         return img,dict(status='eye',pixels=1,revision=self.rev),self.updated
+
+    def test_consensus_explicit_and_never_inherited(self):
+        for value in (1, 'true', {}):
+            with self.assertRaises(ValueError):
+                control.configure(self.root,configuration(),True,'moss_plus',consensus=value)
+        with self.assertRaises(ValueError):
+            control.configure(self.root,configuration(),False,'moss_plus',consensus=True)
+        control.configure(self.root,self.cfg,True,'moss_plus',consensus=True)
+        self.assertIs(self.cfg['skin_consensus'],True)
+        control.configure(self.root,self.cfg,True,'moss_plus')
+        self.assertNotIn('skin_consensus',self.cfg)
+        self.cfg['skin_consensus'] = True
+        control.configure(self.root,self.cfg,False,'legacy')
+        self.assertEqual(self.cfg,configuration())
+
+    def test_consensus_then_handoff_to_remaining_checks(self):
+        control.configure(self.root,self.cfg,True,'moss_plus',consensus=True)
+        donor = dict(match=.91)
+        def resolve(*args):
+            self.assertIs(args[-2],donor)
+            q = args[4].copy()
+            q[4,9] = 90
+            return q,dict(status='applied',changed=1)
+        with patch('mip.skin_conflict_pass.refine',resolve),patch.object(
+                control.limb_continuity,'refine',self.skin),patch.object(
+                control.iris_review,'refine',self.iris):
+            out,checks,state,proof = self.check(extra=({},{},{},donor))
+        self.assertEqual(self.accepted,['applied','skin','eye'])
+        self.assertEqual(checks,[1,1,1])
+        self.assertEqual(proof['consensus'],dict(status='applied',changed=1))
+        self.assertEqual((out[4,9,0],out[2,3,0],out[5,7,0]),(90,77,84))
+        self.assertEqual(self.warnings,{})
+        self.assertTrue(np.array_equal(self.color,self.original))
+        self.assertIs(state,self.updated)
+
+    def test_corrupt_consensus_is_isolated(self):
+        control.configure(self.root,self.cfg,True,'moss_plus',consensus=True)
+        def bad(*args):
+            q = args[4].copy()
+            q[0,0] = 55
+            return q,dict(status='applied',changed=1)
+        with patch('mip.skin_conflict_pass.refine',bad),patch.object(
+                control.limb_continuity,'refine',self.skin),patch.object(
+                control.iris_review,'refine',self.iris):
+            out,checks,state,proof = self.check(extra=({},{},{},{}))
+        self.assertEqual(self.accepted,['skin','eye'])
+        self.assertEqual(self.warnings,dict(consensus='protected'))
+        self.assertEqual(proof['consensus']['status'],'unavailable')
+        self.assertEqual((out[0,0,0],out[2,3,0],out[5,7,0]),(107,77,84))
+        self.assertIs(state,self.updated)
 
     def test_request_only(self):
         self.assertEqual(self.cfg['iris_profile'],self.rev)

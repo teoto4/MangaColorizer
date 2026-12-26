@@ -94,10 +94,15 @@ async function pick(){
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],castChoice?.color_generator||color_generator)
  const colorHelp=el(card,'p','','file-help')
+ const skinBox=box(card,'book-choice')
+ const skinCheck=check(skinBox,'Сверить крупные холодные участки кожи по двум черновикам · 1.4.1',
+    {active:!!castChoice?.skin_consensus},'active',()=>{})
+ el(skinBox,'p','Только для спорных участков. Сохраняет свет в кадрах, которые распознал как ночь. Для правки нужны две оценки материала и согласие по оттенку между Context и V5. Нужен пакет MossSecond.','file-help')
  const bookBox=box(card,'book-choice')
  const bookCheck=check(bookBox,'В конце сверить цвет волос по всей главе', {active:!!castChoice?.book_palette},'active',()=>{})
  const bookInfo=el(bookBox,'p','','file-help')
  function colorChanged(){
+   skinBox.hidden=engine.value!=='moss_next'
    model.style.display=['legacy','context','moss','moss_plus','moss_next'].includes(engine.value)?'none':''
    if(engine.value==='moss_next'){
      colorHelp.textContent='После MOSS+ 1.3 проверяет холодные пятна внутри одного участка кожи. '+(eyes_ready?'Сравнивает оттенки глаз на одном лице и на соседних страницах.':'Проверка глаз пропущена. Нет активного локального профиля глаз.')+' Сохраняет промежуточный результат, если меняет цвет. Нужен вывод в PNG.'
@@ -119,6 +124,7 @@ async function pick(){
  }
  engine.onchange=()=>{colorChanged();sync()};colorChanged()
  const setup=()=>({color_engine:engine.value==='moss_next'?'moss_plus':engine.value,moss_checks:engine.value==='moss_next',
+    skin_consensus:engine.value==='moss_next'&&skinCheck.checked,
     book_palette:bookCheck.checked&&!bookCheck.disabled,color_generator:['context','moss','moss_plus','moss_next'].includes(engine.value)?'flux':generator.value})
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')

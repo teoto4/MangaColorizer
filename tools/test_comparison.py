@@ -41,6 +41,27 @@ class Comparison(unittest.TestCase):
         (self.record/'run.json').write_text(json.dumps(self.job),encoding='utf8')
         self.view.add_run(self.record)
 
+    def test_consensus_in_context_with_each_actual_before_image(self):
+        image = Image.new('RGB',(480,250),(80,70,100))
+        plus = dict(version='moss-plus-1.4.1',detail=dict(before=15,after=7))
+        for i,k in enumerate(('hands','consensus','seams','eyes')):
+            path = self.work/'moss/plus'/k/'prior.png'
+            path.parent.mkdir(parents=True)
+            image.save(path)
+            plus[k] = dict(changed=3600,prior=digest(path),status='applied')
+            image.paste((50,96,116),(10+i*80,10,70+i*80,70))
+        image.save(self.dst)
+        self.job.update(output_hash=digest(self.dst),color_engine='moss_plus')
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.visit()
+        entry = self.view.pages[-1]
+        self.assertEqual(entry['mode'],'MOSS+ 1.4.1')
+        keys = ['beforehands','beforeconsensus','beforeseams','beforeeyes','result']
+        self.assertEqual([(r['start'],r['end']) for r in entry['changes']],list(zip(keys,keys[1:])))
+        plus['consensus']['prior'] = 'f'*64
+        self.visit()
+        self.assertEqual([r['start'] for r in self.view.pages[-1]['changes']],keys[2:4])
+
     def test_select_only_verified_adjacent_pixel_differences(self):
         image = Image.new('RGB',(480,250),(60,110,120))
         paths = {k:self.work/'moss/plus'/k/'prior.png' for k in ('eyes','seams')}

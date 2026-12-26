@@ -137,7 +137,7 @@ def backend(name):
     return unet
 
 def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None,independent=False,
-        color_engine=None,color_generator=None,moss_checks=False):
+        color_engine=None,color_generator=None,moss_checks=False,skin_consensus=False):
     log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'-'+str(time.time_ns()%1000000))
     log.mkdir(parents=True)
     if pages is None:
@@ -147,10 +147,10 @@ def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=Fal
     from mip.runtime import local_gpu_job
     with local_gpu_job(ROOT),batch.Stop(log) as stop:
         return _run(folder,result,fast,jpg,pages,log,stop,guide or {},progress,independent,color_engine,color_generator,
-                    implicit_studio=guide is None,moss_checks=moss_checks)
+                    implicit_studio=guide is None,moss_checks=moss_checks,skin_consensus=skin_consensus)
 
 def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=False,
-         color_engine=None,color_generator=None,*,implicit_studio=False,moss_checks=False):
+         color_engine=None,color_generator=None,*,implicit_studio=False,moss_checks=False,skin_consensus=False):
     cfg=json.loads((ROOT/'Config/settings.json').read_text(encoding='utf-8-sig'))
     personal=cfg.get('personal_guidance',True) is True
     if not personal:
@@ -161,9 +161,9 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
     fast=fast or cfg['mode']=='fast'
     from mip import color_engine as ce
     mode,provider=('legacy','flux') if fast else ce.options(cfg,color_engine,color_generator)
-    if moss_checks or 'moss_checks' in cfg or 'iris_profile' in cfg:
+    if moss_checks or skin_consensus or any(k in cfg for k in ('moss_checks','iris_profile','skin_consensus')):
         from mip.moss_checks import configure
-        configure(ROOT,cfg,moss_checks,mode,jpg=jpg)
+        configure(ROOT,cfg,moss_checks,mode,jpg=jpg,consensus=skin_consensus)
     generate=backend(provider)
     enhanced=mode!='legacy'
     if enhanced:

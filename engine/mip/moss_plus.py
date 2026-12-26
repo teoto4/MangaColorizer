@@ -162,9 +162,13 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
     def verify(amended,report):
         return validate(result,checks,amended,report)
 
+    retained = {} if (job['config'].get('moss_checks') is True and
+                      job['config'].get('skin_consensus') is True) else None
+
     def second_pass():
         return verify(*moss_second.refine(root,folder,gray,base,result,lock,layout,
-                                           light,materials,model,raw.shape[:2][::-1],stop))
+                                           light,materials,model,raw.shape[:2][::-1],stop,
+                                           handoff=retained))
 
     def hands_pass():
         return verify(*hand_repair.refine(root,folder,gray,base,result,labels,lock,layout,light,stop))
@@ -180,9 +184,10 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         from . import moss_checks
         result,checks,state,extra_checks = moss_checks.refine(
             root,folder,gray,base,draft,result,checks,lock,labels,materials,owners,rows,layout,job,
-            routes,trace,history,state,stop,verify=validate,optional=_optional,warnings=warnings)
+            routes,trace,history,state,stop,verify=validate,optional=_optional,warnings=warnings,
+            extra=(light,model,second,retained))
         changes.update(extra_checks)
-        version = moss_checks.VERSION
+        version = moss_checks.CONSENSUS_VERSION if retained is not None else moss_checks.VERSION
     changes['total_pixels'] = int(np.any(first!=result,axis=2).sum())
     if stop():
         raise InterruptedError('MOSS+ остановлен')

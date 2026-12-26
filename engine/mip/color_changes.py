@@ -39,7 +39,7 @@ def _areas(first, second, n):
 
 def describe(read, variants, counts):
     """A missing or stale image invalidates only its two adjacent comparisons."""
-    keys = [k for k in ('prior','beforehands','beforeseams','beforeeyes','beforebook')
+    keys = [k for k in ('prior','beforehands','beforeconsensus','beforeseams','beforeeyes','beforebook')
             if k in counts and counts[k]]+['result']
     rows = []
     for start,end in zip(keys,keys[1:]):

@@ -100,7 +100,7 @@ def load_result(folder,manifest,model,source,geometry,size):
         return np.array(im),proof
 
 
-def refine(root,folder,gray,base,result,lock,layout,light,materials,model,size,stop):
+def refine(root,folder,gray,base,result,lock,layout,light,materials,model,size,stop,*,handoff=None):
     """The input is the complete, verified 1.2 result. An abstention is a no-op."""
     from . import moss_color,surface_maps,surface_warmth
     from PIL import Image
@@ -150,6 +150,8 @@ def refine(root,folder,gray,base,result,lock,layout,light,materials,model,size,s
     if alignment['selected']<=.81:
         return result,dict(record,status='alignment')
     out,change = view.apply(base,source)
+    if handoff is not None and not change['changed']:
+        handoff.update(field=field,source=source,match=float(alignment['selected']))
     if change['changed']:
         path = directory/'prior.png'
         Image.fromarray(result).save(path)

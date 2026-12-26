@@ -455,10 +455,14 @@ def serve(session,launch=True,start_page=''):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
+                    if body.get('skin_consensus') is True and body.get('moss_checks') is not True:
+                        raise ValueError('Для сверки кожи нужны расширенные проверки.')
                     if body.get('moss_checks') is True:
                         if session.personal or engine!='moss_plus' or cfg['format']!='PNG':
                             raise ValueError('Для расширенной проверки выберите чистый MOSS+ и PNG.')
                         session.color_options['moss_checks']=True
+                        if body.get('skin_consensus') is True:
+                            session.color_options['skin_consensus']=True
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})

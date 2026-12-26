@@ -8,12 +8,16 @@ from . import iris_projection as ip, iris_review, limb_continuity
 from .runtime import digest
 
 VERSION = 'moss-plus-1.4'
+CONSENSUS_VERSION = 'moss-plus-1.4.1'
 
 
-def configure(root,cfg,requested,mode,*,jpg=False):
+def configure(root,cfg,requested,mode,*,jpg=False,consensus=False):
     """Pin optional resources to this run only. Never inherit a stale activation."""
     cfg.pop('moss_checks',None)
     cfg.pop('iris_profile',None)
+    cfg.pop('skin_consensus',None)
+    if type(consensus) is not bool or (consensus and requested is not True):
+        raise ValueError('Вторая карта кожи доступна только с расширенной проверкой.')
     if not requested:
         return
     if (requested is not True or mode!='moss_plus' or cfg.get('personal_guidance',True)
@@ -22,6 +26,8 @@ def configure(root,cfg,requested,mode,*,jpg=False):
         raise ValueError('Для контроля границ и глаз выберите чистый MOSS+ и PNG.')
     cfg['iris_profile'] = ip.active(root)
     cfg['moss_checks'] = True
+    if consensus:
+        cfg['skin_consensus'] = True
 
 
 def eyes(root,folder,gray,draft,image,lock,page,rows,routes,trace,history,state,cfg,stop):
@@ -47,7 +53,7 @@ def eyes(root,folder,gray,draft,image,lock,page,rows,routes,trace,history,state,
 
 
 def refine(root,folder,gray,base,draft,image,checks,lock,labels,materials,owners,rows,
-           layout,job,routes,trace,history,state,stop,*,verify,optional,warnings):
+           layout,job,routes,trace,history,state,stop,*,verify,optional,warnings,extra=None):
     """Only accept independently verified changes. Never publish failed eye history."""
     cfg = job['config']
     if cfg.get('moss_checks') is not True:
@@ -57,6 +63,20 @@ def refine(root,folder,gray,base,draft,image,checks,lock,labels,materials,owners
         raise ValueError('Сверка границ и глаз работает только в чистом режиме.')
     if stop():
         raise InterruptedError('Сверка границ остановлена.')
+    consensus = None
+    if cfg.get('skin_consensus') is True:
+        def resolve():
+            from . import skin_conflict_pass
+            if extra is None or extra[-1] is None:
+                raise ValueError('Не найдены карты этого прохода.')
+            amended,report = skin_conflict_pass.refine(
+                root,folder,gray,base,image,lock,labels,materials,owners,layout,*extra,stop)
+            return verify(image,checks,amended,report)
+
+        image,checks,consensus = optional(warnings,'consensus',resolve,
+                                  (image,checks,dict(status='unavailable')))
+        if stop():
+            raise InterruptedError('Сверка кожи остановлена.')
     print('MOSS+ · проверяю переходы оттенка кожи',flush=True)
 
     def skin_pass():
@@ -82,4 +102,6 @@ def refine(root,folder,gray,base,draft,image,checks,lock,labels,materials,owners
     modules = [Path(p) for p in (__file__,limb_continuity.__file__,iris_review.__file__,
                iris_review.tint.__file__,iris_review.regions.__file__,ip.__file__)]
     proof = dict(seams=seams,eyes=eye,review_code={p.stem:digest(p) for p in modules})
+    if consensus is not None:
+        proof['consensus'] = consensus
     return image,checks,state,proof
