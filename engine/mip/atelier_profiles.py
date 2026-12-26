@@ -51,6 +51,8 @@ def metadata(root,path):
 
 
 def _identity(item):
+    if item.get('source')=='atelier-manga':
+        return fingerprint([KIND,VERSION,{k:v for k,v in item.items() if k!='id'}])
     return fingerprint([KIND,VERSION,item['anchor'],item['original'],item['sha256'],item['strength']])
 
 
@@ -67,7 +69,7 @@ def _verify(root,r,*,source=None):
         raise ValueError('Изменились веса адаптера персонажа.')
     meta,layers = metadata(root,path)
     if (meta['trigger']!=r['trigger'] or meta['dataset']!=r['dataset'] or int(meta['steps'])!=r['steps']
-            or (r.get('source')=='atelier-local' and meta['trainer']!=r.get('trainer'))
+            or (r.get('source') in ('atelier-local','atelier-manga') and meta['trainer']!=r.get('trainer'))
             or not (0<float(r['strength'])<=1.3)):
         raise ValueError('Сведения об обучении и профиль не совпадают.')
     return layers
@@ -184,6 +186,9 @@ def _bundle(files, manifest):
 
 
 def backup(root,item):
+    if item.get('source')=='atelier-manga':
+        from . import atelier_learned
+        return atelier_learned.backup(root,item)
     _verify(root,item)
     if item['id']!=_identity(item):
         raise ValueError('Идентификатор профиля изменился.')
@@ -207,6 +212,9 @@ def restore(root,directory,*,db=None):
     if manifest.stat().st_size>8*1024**2:
         raise ValueError('Слишком большой профиль.')
     record = store.read(manifest)
+    if record.get('source')=='atelier-manga':
+        from . import atelier_learned
+        return atelier_learned.restore(root,directory,record,db=db)
     path = local(directory,Path('character.safetensors'))
     _verify(root,record,source=path)
     if record.get('id')!=_identity(record) or record.get('kind')!='character' or record.get('version')!=VERSION:
@@ -233,6 +241,10 @@ def restore(root,directory,*,db=None):
 def candidates(root,groups,token,*,db=None):
     """IDs are returned to the browser. The browser never supplies a weights path."""
     if not token or token.startswith('scan-'):
+        return
+    if token.startswith('learn-'):
+        from . import atelier_learned
+        yield from atelier_learned.options(root,token,db=db)
         return
     if token.startswith('card-'):
         repo = store.Studio(root)

@@ -450,6 +450,9 @@ def serve(session,launch=True,start_page=''):
                         return self.reply(atelier_originals.menu(ctl.originals))
                     return self.reply(atelier_originals.preview(ROOT,session.groups,data['id'],ctl.originals),
                                       kind='image/jpeg')
+                if key=='learned':
+                    from mip import atelier_learned
+                    return self.reply(atelier_learned.catalogue(ROOT))
                 if key=='profiles':
                     from mip import atelier_profiles
                     return self.reply(atelier_profiles.menu(ROOT,session.groups,data['id']))

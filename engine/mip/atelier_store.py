@@ -149,6 +149,9 @@ def frame(root,token):
 
 
 def image(root,token,preview):
+    if token.startswith('learn-'):
+        from . import atelier_learned
+        return atelier_learned.image(root,token,preview)
     path,_,_ = frame(root,token)
     if not preview:
         return path.read_bytes()
@@ -211,6 +214,9 @@ def chosen_card(root,groups,token):
 
 
 def source(root,groups,token):
+    if token.startswith('learn-'):
+        from . import atelier_learned
+        return atelier_learned.choose(root,token)
     if token.startswith('scan-'):
         from . import atelier_originals
         return atelier_originals.choose(root,groups,token)

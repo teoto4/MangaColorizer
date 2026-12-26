@@ -228,7 +228,7 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 </div>
 <dialog id="choose" aria-labelledby="pickTitle">
 <div class="top"><h2 id="pickTitle">Образец</h2><button class="ghost" id="dismiss" aria-label="Закрыть выбор">✕</button>
-<nav id="pickSources" aria-label="Источник образца"><button class="lite" id="series">Серии</button><button id="originals" class="lite">Оригиналы</button><button id="cards" class="lite">Карточки</button></nav>
+<nav id="pickSources" aria-label="Источник образца"><button class="lite" id="series">Серии</button><button id="originals" class="lite">Оригиналы</button><button id="cards" class="lite">Карточки</button><button id="learned" class="lite">С обучением</button></nav>
 <div id="paperFilters" hidden>
 <select id="paperBook" aria-label="Папка оригиналов"></select><select id="paperPerson" aria-label="Группа портретов"></select>
 <label><input id="paperWide" type="checkbox">С плечами</label>
@@ -433,6 +433,7 @@ function init(){
  get('clearRefs').onclick=()=>{config.first=config.second=config.look=config.gesture='';sync()}
  get('dismiss').onclick=()=>get('choose').close()
  get('cards').onclick=loadCards
+ get('learned').onclick=loadLearned
  get('series').onclick=()=>select(picker)
  get('originals').onclick=loadOriginals
  get('paperBook').onchange=fillPeople
@@ -568,7 +569,7 @@ function sync(){
   if(tok){
    if(tok.startsWith('card-'))add(b,'span','К','reficon')
    else image(b,tok,'')
-   add(b,'span',studio.find(x=>x.id===tok)?.name||originals.find(x=>x.id===tok||x.wide===tok)?.page||label)
+   add(b,'span',studio.find(x=>x.id===tok)?.name||learned.find(x=>x.id===tok)?.name||originals.find(x=>x.id===tok||x.wide===tok)?.page||label)
    const x=btn(div,'×',()=>{config[key]='';if(key==='first')config.second=config.gesture='';sync()},'remove')
    x.setAttribute('aria-label','Убрать образец «'+label+'»')
   }else{
@@ -594,7 +595,7 @@ function select(key){
  if(!list.children.length)add(list,'p',key==='gesture'?'Нужен ещё один кадр с одной фигурой в полный рост.':'Подходящих кадров пока нет. Создайте портрет или выберите подтверждённую карточку Character Studio.')
  if(!get('choose').open)get('choose').showModal()
 }
-let originals=[],selectVersion=0
+let originals=[],learned=[],selectVersion=0
 function pickMode(mode){
  selectVersion++
  const list=get('options');clear(list)
@@ -650,6 +651,30 @@ function fillPortraits(){
   add(b,'small','Группа '+r.group)
   b.setAttribute('aria-pressed',String(id===config[picker]))
  }
+}
+async function loadLearned(){
+ const list=pickMode('learned'),stamp=selectVersion
+ add(list,'p','Проверяю образцы…')
+ try{
+  const fresh=await api('learned')
+  if(stamp!==selectVersion)return
+  learned=fresh;clear(list)
+  const rows=learned.filter(c=>!c.adult||(config.adult&&get('reveal').checked))
+  if(!rows.length){
+   add(list,'p',learned.length?'Для просмотра образцов 18+ включите режим взрослых и показ таких работ.':'Здесь появятся сохранённые фрагменты манги после регистрации локального профиля.')
+   return
+  }
+  add(list,'p',picker==='first'&&!isDuo(config.cast)&&config.backbone==='base'
+   ?'Сначала выберите фрагмент. Чтобы сравнить его с обученной версией, подключите «Профиль героя · LoRA» в настройках.'
+   :'Будет использован сам фрагмент. Подключить обучение можно для одного героя в Anima Base через «Внешность».')
+  for(const c of rows){
+   const b=btn(list,'',()=>accept(c.id),'fromPaper')
+   image(b,c.id,'Учебный портрет')
+   add(b,'b',c.name)
+   add(b,'small',(c.cast==='woman'?'Женщина':'Мужчина')+' · '+c.samples+' фрагм.')
+   add(b,'small',c.versions?'Версий LoRA · '+c.versions:'Только образец')
+  }
+ }catch(e){if(stamp===selectVersion){clear(list);add(list,'p',e.message)}}
 }
 async function loadCards(){
  const list=pickMode('cards'),stamp=selectVersion
