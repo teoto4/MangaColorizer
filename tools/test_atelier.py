@@ -303,8 +303,16 @@ class Atelier(unittest.TestCase):
                 self.assertEqual(status('atelier/pose',{'id':'x'},False),403)
                 self.assertEqual(status('atelier/pose',{'id':'../foo.01'}),400)
                 self.assertEqual(status('atelier/status'),200)
+                self.assertEqual(status('atelier/direct',{},False),403)
+                self.assertEqual(status('atelier/direct',{}),400)
+                session.atelier.status = dict(phase='directing',run=atelier.new_run())
+                self.assertEqual(status('atelier/generate',{}),409)
+                self.assertEqual(status('atelier/stop',{'run':'old'}),409)
+                self.assertFalse(session.atelier.status.get('stopping'))
+                self.assertEqual(status('atelier/stop',{'run':session.atelier.status['run']}),200)
+                self.assertTrue(session.atelier.status.get('stopping'))
                 session.atelier.status = dict(phase='drawing',run=atelier.new_run())
-                for route in ['close','paint','automatic','studio/train','studio/generate','atelier/generate','atelier/pose']:
+                for route in ['close','paint','automatic','studio/train','studio/generate','atelier/generate','atelier/pose','atelier/direct']:
                     self.assertEqual(status(route,{}),409)
                 self.assertEqual(status('atelier/stop',{}),200)
                 self.assertTrue(session.atelier.status.get('stopping'))

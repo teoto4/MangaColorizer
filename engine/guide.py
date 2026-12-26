@@ -345,7 +345,7 @@ def serve(session,launch=True,start_page=''):
                     return self.atelier_route(key.split('/',1)[1],data,post,phase)
                 if (post and session.atelier and session.atelier.busy and
                         key in ('close','automatic','scan','cast','paint','studio/generate','studio/train')):
-                    return self.reply(dict(error='Сейчас Ателье создаёт иллюстрацию.'),409)
+                    return self.reply(dict(error='Дождитесь завершения задания в Ателье.'),409)
                 if key=='studio' and not post:
                     return self.reply((ROOT/'engine/studio.html').read_bytes(),kind='text/html; charset=utf-8')
                 if key.startswith('studio/'):
@@ -437,7 +437,9 @@ def serve(session,launch=True,start_page=''):
             ctl=session.atelier
             if not post:
                 if key=='index':
-                    return self.reply(dict(**atelier_plan.choices(),runs=atelier_store.archive(ROOT),status=ctl.status))
+                    from mip import portrait_judge
+                    return self.reply(dict(**atelier_plan.choices(),runs=atelier_store.archive(ROOT),
+                                           status=ctl.status,director=portrait_judge.available(ROOT)))
                 if key=='status':
                     return self.reply(ctl.status)
                 if key=='cards':
@@ -461,6 +463,8 @@ def serve(session,launch=True,start_page=''):
                     return self.reply(atelier_store.image(ROOT,data['id'],preview),
                                       kind='image/jpeg' if preview else 'image/png')
             elif key=='stop':
+                if not isinstance(data,dict) or data.get('run',ctl.status.get('run'))!=ctl.status.get('run'):
+                    return self.reply(dict(error='Текущее задание изменилось.'),409)
                 ctl.stop()
                 return self.reply({})
             elif key=='pose' and phase not in ('scan','paint') and not ctl.busy:
@@ -471,10 +475,10 @@ def serve(session,launch=True,start_page=''):
                 if meta.get('cast') in atelier_plan.DUOS:
                     raise ValueError('Для схемы выберите кадр с одной фигурой.')
                 return self.reply(atelier_pose.transfer(picture))
-            elif key=='generate' and phase not in ('scan','paint') and not ctl.busy:
+            elif key in ('generate','direct') and phase not in ('scan','paint') and not ctl.busy:
                 if session.studio and session.studio.status['phase']=='generating':
                     raise ValueError('Дождитесь генерации в Character Studio.')
-                return self.reply(ctl.start(data))
+                return self.reply(ctl.direct(data) if key=='direct' else ctl.start(data))
             return self.reply(dict(error='Команда недоступна во время обработки.'),409)
         def studio_route(self,key,data,post,phase):
             if session.studio is None:

@@ -145,6 +145,22 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 #editBody{justify-content:flex-start;flex:1;padding:8px 10px;gap:7px;min-width:0;background:#222429;color:var(--sub);font-size:12px}
 #editBody.active{border-color:var(--accent);color:var(--accent);background:#37261f}
+#textTools{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#openDirect{border-color:#507f76;color:#bcf5e1;background:#203530}
+#openDirect:hover{background:#2c4741}
+#compose{width:min(590px,94vw);max-height:92dvh}
+#compose .writing,#written{display:grid;gap:11px}
+#compose .writing{padding:10px 20px 20px}
+#compose .flex{flex-wrap:wrap}
+#compose small{line-height:1.55}
+#compose label{font-size:13px;color:var(--sub)}
+#compose textarea{font-size:14px;min-height:84px;margin-top:6px;max-height:26dvh}
+#compose #proposal{color:#e0fff8;border-color:#427369}
+#directMode{width:auto;max-width:100%;font-size:13px}
+#directStatus:not(:empty){padding:9px 11px;background:#1a2930;color:#d4ede8;border-radius:8px}
+#directStatus:empty{display:none}
+#directStatus[data-bad="1"]{color:#ffd2c2;background:#3a2322}
+#applyDirect{color:#152521;background:var(--mint);border-color:transparent;font-weight:650}
 #bodyPad{width:min(94vw,560px);padding:16px;max-height:94dvh;color:#f6f7fb}
 #bodyPad[open]{display:grid;gap:12px;justify-items:stretch}
 #bodyPad select,#bodyPad input{max-width:100%;margin:0}
@@ -176,6 +192,7 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <nav id="tabs" aria-label="Что создать"></nav>
 <div class="flex between"><h3>Сцена</h3><select id="example" aria-label="Взять готовый пример" style="width:auto;max-width:70%;padding:5px 7px;font-size:12px"></select></div>
 <label class="field"><textarea id="text" maxlength="1200" aria-label="Сценарий" rows="3" placeholder="Действие и детали, лучше на английском"></textarea></label>
+<div id="textTools" hidden><button type="button" class="lite" id="openDirect">Постановка по-русски</button><button type="button" class="lite" id="undoDirect" hidden>Вернуть исходное</button></div>
 <small id="planHint"></small>
 <div class="pair" id="scene"></div>
 <label class="check"><input type="checkbox" id="adult">18+ · рисованные взрослые персонажи</label>
@@ -226,6 +243,22 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <div class="history-foot"><label class="check"><input type="checkbox" id="reveal">Показать 18+</label><small>Папка Result / Atelier<br>PNG и параметры серии</small><button class="lite" id="exit">Закрыть</button></div>
 </aside>
 </div>
+<dialog id="compose" aria-labelledby="directTitle">
+<div class="top"><h2 id="directTitle">Постановка кадра</h2><button class="lite" id="cancelDirect">Закрыть</button></div>
+<div class="writing">
+<label class="field">Действие, предметы и ракурс<textarea rows="3" maxlength="1200" id="brief" placeholder="Например, она наливает чай из фарфорового чайника в чашку у окна."></textarea></label>
+<div class="flex between"><label for="directMode">Вариант описания</label><select id="directMode"><option value="body">Действие и поза</option><option value="focus">Коротко о предмете</option></select></div>
+<small>Qwen на этом ПК подготовит текст на английском. Модель получает только описание и состав героев. Можно писать по-русски.</small>
+<div id="written" hidden>
+<label class="field">Предложение модели · можно изменить<textarea rows="5" maxlength="1200" lang="en" id="proposal"></textarea></label>
+<small id="directInfo"></small>
+<label id="stageChoices" class="check"><input type="checkbox" id="freeStage">Взять позу и обстановку из текста</label>
+<small id="directChange">Заменит настройки позы и обстановки. Схема тела и образец позы сохранят приоритет.</small>
+</div>
+<small id="directStatus" role="status"></small>
+<div class="flex between"><button id="prepareDirect">Подготовить</button><button id="applyDirect" class="accent" hidden>Применить к кадру</button></div>
+</div>
+</dialog>
 <dialog id="choose" aria-labelledby="pickTitle">
 <div class="top"><h2 id="pickTitle">Образец</h2><button class="ghost" id="dismiss" aria-label="Закрыть выбор">✕</button>
 <nav id="pickSources" aria-label="Источник образца"><button class="lite" id="series">Серии</button><button id="originals" class="lite">Оригиналы</button><button id="cards" class="lite">Карточки</button><button id="learned" class="lite">С обучением</button></nav>
@@ -383,7 +416,124 @@ function setupBody(){
  }
 }
 
+let composing=false,directId='',directUndo=null,draftText='',composeStamp=null
+const editorSnapshot=()=>({text:get('text').value,cast:config.cast,setting:config.setting,pose:config.pose,media:config.media,adult:config.adult})
+const sceneMatches=x=>!!x&&JSON.stringify(x)===JSON.stringify(editorSnapshot())
+function directNotice(message,bad=false){
+ get('directStatus').textContent=message
+ get('directStatus').dataset.bad=bad?'1':'0'
+}
+function directorControls(){
+ const eligible=config.media==='scene'
+ get('textTools').hidden=!eligible
+ get('openDirect').disabled=composing||!!activeJob||!catalog.director
+ get('openDirect').title=catalog.director?'Превратить описание в действия и позу':'Для постановки нужны локальные веса Qwen в пакете CastJudge'
+ get('undoDirect').hidden=!sceneMatches(directUndo?.applied)
+ get('undoDirect').disabled=composing||!!activeJob
+}
+function hideProposal(){
+ get('written').hidden=true
+ get('applyDirect').hidden=true
+}
+function workingBrief(on){
+ composing=on
+ for(const key of ['brief','directMode','prepareDirect'])get(key).disabled=on
+ get('cancelDirect').textContent=on?'Остановить':'Закрыть'
+ get('cancelDirect').disabled=false
+ get('generate').disabled=on||!!activeJob
+ get('exit').disabled=on||!!activeJob
+ directorControls()
+}
+function restoreScene(info){
+ for(const f of ['pose','setting','text']){
+  config[f]=info[f];get(f).value=info[f]
+ }
+ sync();get('text').focus()
+}
+function previewBrief(s){
+ const item=s.proposal
+ get('brief').value=item.original.text
+ get('directMode').value=item.original.method
+ get('proposal').value=item.text
+ get('written').hidden=false
+ get('applyDirect').hidden=false
+ get('freeStage').checked=config.setting==='portrait'&&config.pose==='head'
+ get('stageChoices').hidden=get('directChange').hidden=config.setting==='custom'&&config.pose==='free'
+ get('directInfo').textContent='Локально · '+item.seconds.toLocaleString('ru-RU')+' с. Проверьте действия, руки и предметы.'
+ directNotice('')
+}
+async function followBrief(id){
+ directId=id;workingBrief(true)
+ const start=Date.now()
+ try{
+  for(;;){
+   const state=await api('status')
+   if(id!==directId)return
+   if(state.run!==id)throw Error('Открыто другое задание. Ваша сцена не менялась.')
+   if(state.phase==='directing'){
+    directNotice(state.message+' · '+Math.floor((Date.now()-start)/1000)+' с')
+    await new Promise(resolve=>setTimeout(resolve,950));continue
+   }
+   if(state.phase==='cancelled')directNotice('Подготовка остановлена.')
+   else if(state.phase==='error')directNotice(state.message,true)
+   else if(state.phase==='preview'&&state.proposal?.original.cast===config.cast)previewBrief(state)
+   else directNotice('Проверьте выбранных героев и повторите подготовку.',true)
+   break
+  }
+ }catch(err){directNotice(err.message,true)}
+ finally{if(id===directId){directId='';workingBrief(false)}}
+}
+function setupDirector(){
+ const modal=get('compose')
+ get('openDirect').onclick=()=>{
+  if(composing||activeJob||config.media!=='scene')return
+  composeStamp=editorSnapshot()
+  get('brief').value=sceneMatches(directUndo?.applied)?directUndo.brief:composeStamp.text||draftText
+  hideProposal();directNotice('');modal.showModal();get('brief').focus()
+ }
+ get('text').addEventListener('input',directorControls)
+ get('undoDirect').onclick=()=>{
+  if(!sceneMatches(directUndo?.applied))return
+  const back=directUndo.previous
+  directUndo=null;restoreScene(back)
+ }
+ get('brief').oninput=get('directMode').onchange=()=>{hideProposal();directNotice('')}
+ get('prepareDirect').onclick=async()=>{
+  const text=get('brief').value
+  if(!text.trim()){directNotice('Опишите, что происходит в кадре.',true);get('brief').focus();return}
+  if(!sceneMatches(composeStamp)){directNotice('Параметры изменились. Откройте постановку заново.',true);return}
+  if(composing||activeJob)return
+  hideProposal();workingBrief(true);directNotice('Подготовка модели…');get('cancelDirect').disabled=true
+  try{
+   const r=await api('direct',{cast:config.cast,text,method:get('directMode').value})
+   await followBrief(r.run)
+  }catch(err){directNotice(err.message,true);workingBrief(false)}
+ }
+ get('cancelDirect').onclick=async()=>{
+  if(!composing){modal.close();return}
+  if(!directId)return
+  get('cancelDirect').disabled=true
+  try{await api('stop',{run:directId})}
+  catch(err){get('cancelDirect').disabled=false;directNotice(err.message,true)}
+ }
+ modal.oncancel=e=>{if(composing)e.preventDefault()}
+ modal.onclose=()=>{draftText=get('brief').value}
+ get('applyDirect').onclick=()=>{
+  if(!sceneMatches(composeStamp)||composing||activeJob){directNotice('Сцена изменилась. Откройте постановку заново.',true);return}
+  const text=get('proposal').value.trim()
+  if(!text){directNotice('Введите итоговое описание.',true);return}
+  const free=get('freeStage').checked
+  const previous={...composeStamp,text:composeStamp.text||get('brief').value}
+  directUndo={previous,brief:get('brief').value}
+  const changed=free?{pose:'free',setting:'custom'}:{}
+  modal.close();restoreScene({...composeStamp,...changed,text})
+  directUndo.applied=editorSnapshot()
+  directorControls()
+ }
+}
+
 function init(){
+ setupDirector()
  setupBody()
  get('profile').onchange=()=>{config.profile=get('profile').value;presentProfiles()}
  for(const [id,title] of catalog.menus.sides)option(get('sides'),title,id)
@@ -449,14 +599,14 @@ function init(){
  get('mainImg').onkeydown=e=>{if(e.key==='Enter')get('mainImg').click()}
  get('large').onclick=()=>get('zoom').close()
  get('mainImg').onerror=()=>{if(get('mainImg').hasAttribute('src'))alertText('Файл недоступен или изменился. Выберите другой кадр.')}
- get('stop').onclick=async()=>{try{await api('stop',{});get('stop').disabled=true}catch(e){alertText(e.message)}}
+ get('stop').onclick=async()=>{try{await api('stop',{run:activeJob});get('stop').disabled=true}catch(e){alertText(e.message)}}
  get('exit').onclick=async()=>{
   try{await request('close',{});window.close();document.body.textContent='Ателье закрыто. Запустите Atelier.cmd для новой сессии.'}
   catch(e){alertText(e.message)}
  }
  get('config').onsubmit=start
  document.addEventListener('keydown',e=>{
-  if(!current||get('bodyPad').open||get('choose').open||get('zoom').open||hidden(current)||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return
+  if(!current||get('compose').open||get('bodyPad').open||get('choose').open||get('zoom').open||hidden(current)||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
    const a=current.frames
    const i=(a.indexOf(frame)+(e.key==='ArrowRight'?1:-1)+a.length)%a.length
@@ -465,6 +615,7 @@ function init(){
  })
 }
 function fill(values={}){
+ directUndo=null;draftText=''
  config={...catalog.defaults,...values}
  for(const key of [...Object.keys(fields),'text','traits','steps','seed','count'])get(key).value=config[key]
  get('adult').checked=config.adult
@@ -508,7 +659,7 @@ async function syncProfiles(){
  }
 }
 function sync(){
- syncProfiles()
+ directorControls();syncProfiles()
  const duo=isDuo(config.cast)
  const moss=config.backbone==='moss'
  if(moss&&config.style==='nero')config.style='comic'
@@ -837,6 +988,7 @@ async function refresh(run){
  display(r)
 }
 function busy(value){
+ directorControls()
  get('generate').hidden=value
  get('generate').disabled=value
  get('stop').hidden=!value
@@ -857,10 +1009,10 @@ async function poll(){
    await refresh(s.run||activeJob)
    if(s.phase==='error')alertText(s.message)
    if(s.stopped)alertText('Серия остановлена. Готовые кадры сохранены.')
-   busy(false);activeJob=null
+   activeJob=null;busy(false)
   }
  }catch(e){
-  clearInterval(interval);interval=0;alertText('Связь прервалась. Обновите страницу для проверки серии.');busy(false)
+  clearInterval(interval);interval=0;activeJob=null;alertText('Связь прервалась. Обновите страницу для проверки серии.');busy(false)
  }
 }
 function watch(id){
@@ -872,7 +1024,8 @@ function watch(id){
 }
 async function start(e){
  e.preventDefault();alertText('')
- get('generate').disabled=true
+ if(composing||activeJob||get('compose').open)return
+ get('generate').disabled=true;get('openDirect').disabled=true
  const req={...config,text:get('text').value,traits:get('traits').value}
  for(const field of ['steps','count','seed'])req[field]=Number(get(field).value)
  try{
@@ -885,7 +1038,9 @@ async function main(){
  init();fill();archive()
  display(catalog.runs.find(r=>!r.request.adult)||catalog.runs[0])
  if(catalog.status.phase==='drawing')watch(catalog.status.run)
- else busy(false)
+ else if(catalog.status.phase==='directing'){
+  composeStamp=editorSnapshot();get('compose').showModal();followBrief(catalog.status.run)
+ }else busy(false)
 }
 main().catch(e=>{alertText('Не удалось загрузить Ателье. '+e.message);get('generate').textContent='Недоступно'})
 </script>

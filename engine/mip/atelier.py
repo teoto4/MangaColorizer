@@ -315,14 +315,44 @@ class Controller:
 
     @property
     def busy(self):
-        return self.status['phase']=='drawing'
+        return self.status['phase'] in ('drawing','directing')
 
     def stop(self):
-        if self.busy:
-            directory = self.root/store.LOGS/self.status['run']
+        current = self.status
+        if current['phase']=='directing':
+            current.update(stopping=True,message='Останавливаю подготовку')
+        elif current['phase']=='drawing':
+            directory = self.root/store.LOGS/current['run']
             if directory.exists():
                 (directory/'stop.request').touch()
-            self.status.update(stopping=True)
+            current.update(stopping=True)
+
+    def direct(self,data):
+        """One local preview. Only applying it in the editor can change a future render."""
+        from . import atelier_director
+        if self.busy:
+            raise ValueError('Дождитесь завершения текущего задания.')
+        brief = atelier_director.prepare(data)
+        key = new_run()
+        active = dict(phase='directing',run=key,message='Подготавливаю описание сцены')
+        self.status = active
+
+        def cancelled():
+            return bool(active.get('stopping'))
+
+        def work():
+            try:
+                reply = atelier_director.propose(self.root,brief,cancelled)
+                if cancelled():
+                    raise InterruptedError()
+                self.status = dict(phase='preview',run=key,proposal=reply)
+            except InterruptedError:
+                self.status = dict(phase='cancelled',run=key)
+            except Exception as exc:
+                self.status = dict(phase='error',run=key,message=str(exc)[:320])
+
+        threading.Thread(target=work,daemon=False).start()
+        return dict(run=key)
 
     def start(self,data):
         if self.busy:

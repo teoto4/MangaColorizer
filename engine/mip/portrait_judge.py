@@ -1,7 +1,7 @@
-"""Short-lived, loopback-only Qwen worker for original portrait pairs.
+"""Short-lived, loopback-only Qwen worker. The caller holds local_gpu_job.
 
-The caller holds local_gpu_job. The process sees two small anonymous crops
-at a time. Never include a path, recognized text or a user's instructions.
+The default request compares anonymous portrait crops. Atelier can supply
+a text-only request builder and response validator for a single scene brief.
 """
 import base64
 from contextlib import contextmanager
@@ -83,8 +83,12 @@ def parse(result):
 
 
 @contextmanager
-def worker(root,stop):
+def worker(root,stop,*,make_body=None,read_reply=None):
     """One bounded worker, no app-level HTTP proxy or image logs."""
+    if make_body is None:
+        make_body = payload
+    if read_reply is None:
+        read_reply = parse
     if stop():
         raise InterruptedError('Сопоставление прервано')
     server,paths,proof = files(root)
@@ -119,8 +123,10 @@ def worker(root,stop):
         def check(png,prompt):
             if stop():
                 raise InterruptedError('Сопоставление прервано')
-            out = request('/v1/chat/completions',payload(alias,png,prompt))
-            return dict(answer=parse(out),image=hashlib.sha256(png).hexdigest(),
+            out = request('/v1/chat/completions',make_body(alias,png,prompt))
+            if stop():
+                raise InterruptedError('Запрос остановлен')
+            return dict(answer=read_reply(out),image=hashlib.sha256(png).hexdigest(),
                         prompt=hashlib.sha256(prompt.encode()).hexdigest())
 
         try:
