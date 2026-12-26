@@ -1,5 +1,9 @@
 # Manga Intelligence Platform
 
+## Повторяемость обучения на локальном GPU
+
+[Детерминированные алгоритмы PyTorch](https://docs.pytorch.org/docs/2.12/notes/randomness.html) и [условия воспроизводимости cuBLAS](https://docs.nvidia.com/cuda/cublas/index.html#results-reproducibility) проверены на двух отдельных процессах одной машины. [Формат SafeTensors](https://github.com/huggingface/safetensors) позволяет упорядочить строковые метаданные при сохранении фиксированной длины заголовка. Старые веса с персональными примерами остаются отдельным резервным экземпляром.
+
 ## Детектор кистей
 
 [deepghs/anime_hand_detection](https://huggingface.co/deepghs/anime_hand_detection), ревизия `dba2c5bec15fcee9ac4909b244a84e8783cf46a2`, в карточке указана OpenRAIL. Сравнили варианты 1.0 N, 1.0 S и 0.6 S локально в ONNX Runtime. Выбран дополнительный пакет 1.0 S объёмом 44 583 229 байт вместе с уже установленными моделями сегментации. Точные файлы, URL и SHA-256 находятся в `Config/hand-weights.json` и `artifacts.json`. Обнаружение кисти не устанавливает, обнажена ли кожа или кто её владелец. Весов и страниц в репозитории нет.

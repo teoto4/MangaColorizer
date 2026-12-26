@@ -2,12 +2,19 @@
 import argparse
 import hashlib
 import json
+import os
 import sys
 import random
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mip import training_replay as replay
+
+if __name__=='__main__' and '--repeatable' in sys.argv:
+    # Must be set before the first CUDA context, in this child only.
+    os.environ['CUBLAS_WORKSPACE_CONFIG'] = replay.WORKSPACE
+
 from studio_anima import MODELS, comfy, pixels, torch
 from safetensors.torch import save_file
 from torch import nn
@@ -57,7 +64,14 @@ def checkpoint(folder, modules, metadata, step):
         weights[key + '.alpha'] = torch.tensor(float(module.up.in_features))
     target = folder / f'step-{step:04d}.safetensors'
     temp = target.with_suffix('.partial')
-    save_file(weights, temp, metadata={**metadata, 'steps':str(step)})
+    proof = {**metadata,'steps':str(step)}
+    save_file(weights,temp,metadata=proof)
+    if proof.get('replay')==replay.VERSION:
+        replay.order_header(temp,proof)
+        from safetensors import safe_open
+        with safe_open(str(temp),framework='pt',device='cpu') as src:
+            if src.metadata()!=proof or set(src.keys())!=set(weights):
+                raise ValueError('Не удалось проверить сохранённые веса.')
     temp.rename(target)
     print('Saved', target, sha(target), flush=True)
 
@@ -108,6 +122,10 @@ def train(args):
     from comfy_kitchen.backends.eager.rope import rms_rope_split_half
     comfy.quant_ops.ck.rms_rope_split_half = rms_rope_split_half
     comfy.model_management.in_training = True
+    if args.repeatable:
+        if os.environ.get('CUBLAS_WORKSPACE_CONFIG')!=replay.WORKSPACE:
+            raise RuntimeError('Для повторения запустите отдельный процесс с --repeatable.')
+        replay.configure(torch)
     torch.set_num_threads(3)
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)
@@ -122,6 +140,10 @@ def train(args):
     args.output.mkdir(parents=True, exist_ok=False)
     metadata = dict(dataset=sha(args.dataset), base=sha(BASE), kind=data['kind'], trigger=data['trigger'],
                     trainer=sha(Path(__file__)), rank=str(args.rank), lr=str(args.lr), seed=str(args.seed))
+    if args.repeatable:
+        metadata.update(replay=replay.VERSION,replay_sha=sha(Path(replay.__file__)),
+                        torch=str(torch.__version__),cuda=str(torch.version.cuda),
+                        gpu=torch.cuda.get_device_name(0),python=sys.version.split()[0])
     (args.output/'recipe.json').write_text(json.dumps({**metadata,'steps':args.steps,
         'save_every':args.save_every,'torch':torch.__version__,'samples':len(data['samples'])}, indent=2))
     print('Preparing', metadata, flush=True)
@@ -169,7 +191,8 @@ def train(args):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument('--repeatable',action='store_true',help='Strict replay on this runtime and GPU')
     parser.add_argument('dataset',type=Path)
     parser.add_argument('output',type=Path)
     parser.add_argument('--steps',type=int,required=True)
