@@ -126,6 +126,16 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
     receipt = dict(version=plan.VERSION,run=run,request=request,weights=weights,references=refs,
                    worker=digest(worker_script(root,jobs)),planner=digest(Path(plan.__file__)),
                    frames=[],status='draft',peak_mib=peak,seconds=0,provenance='alternative')
+    auditor = None
+    try:
+        from . import atelier_check, visible_traits
+        if visible_traits.available(root):
+            progress(message='Сверяю отдельные признаки персонажей',done=0,total=len(jobs))
+            auditor = atelier_check.Auditor(root)
+            receipt['visual_check'] = auditor.proof
+    except Exception as exc:
+        # A local evaluation add-on is optional. Never discard an existing render.
+        receipt['visual_error'] = str(exc)[:200]
     page_images = []
     for job,(key,layout,title) in zip(jobs,layouts):
         source = Path(job['output'])
@@ -168,6 +178,13 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             observations = reader.compare(scoring,result,expected=2 if layout['cast'] in plan.DUOS else 1)
         except Exception as exc:
             observations = dict(status='unavailable',reason=str(exc)[:200])
+        if auditor is not None:
+            try:
+                observations['appearance'] = auditor.inspect(scoring,image,observations,layout['mood'])
+            except Exception as exc:
+                observations['appearance_error'] = str(exc)[:200]
+        elif 'visual_error' in receipt:
+            observations['appearance_error'] = receipt['visual_error']
         if job.get('body'):
             try:
                 observations['pose'] = atelier_pose.measure(image,request['body'])

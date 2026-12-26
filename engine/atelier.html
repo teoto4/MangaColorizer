@@ -150,6 +150,9 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 #limbMap{position:absolute;inset:12px;width:calc(100% - 24px);height:calc(100% - 24px);object-fit:contain;pointer-events:none}
 #metrics .showMap{padding:1px 9px;border-radius:20px;line-height:20px;font-size:12px}
 #metrics .showMap[aria-pressed=true]{color:var(--accent);border-color:currentColor}
+#metrics .notes{flex-basis:100%;margin:1px 0;padding:5px 10px;background:#282127;border-radius:7px;max-height:100px;overflow:auto}
+#metrics .notes summary{color:#ffb98e;cursor:pointer;font-weight:600}
+#metrics .notes div{color:#dfd3cb;margin-top:3px}
 #metrics .mapLegend{border:0;padding:2px 0}
 </style>
 </head>
@@ -626,6 +629,22 @@ function display(r,f){
  }else if(q.status==='assembly')add(get('metrics'),'span','Порядок чтения — сверху, справа, слева')
  else if(q.status==='unavailable')add(get('metrics'),'span','Оценка сходства недоступна','warn')
  else add(get('metrics'),'span','Без образца внешности')
+ if(q.appearance_error)add(get('metrics'),'span','Дополнительная сверка недоступна','warn')
+ const observed=q.appearance
+ if(!observed)return
+ if(observed.status==='uncertain')add(get('metrics'),'span','Нельзя уверенно связать признаки с портретом','warn')
+ const report=observed.notes.map(n=>{
+  const side={left:'Слева',right:'Справа',full:'В кадре'}[n.side]
+  return side+(n.type==='also_here'?' возможен перенос от второго героя · ':' не виден признак · ')+n.label
+ })
+ if(observed.expression && !observed.expression.observed)report.push('Не удалось подтвердить эмоцию · '+observed.expression.label)
+ if(report.length){
+  const block=add(get('metrics'),'details','','notes')
+  block.open=true
+  add(block,'summary','Стоит проверить · '+report.length)
+  for(const note of report)add(block,'div',note)
+  block.title='Гипотезы по видимым признакам. Перекрытия, тень и смена костюма могут ввести проверку в заблуждение.'
+ }
 }
 async function refresh(run){
  catalog=await api('index')

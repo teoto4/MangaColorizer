@@ -51,6 +51,7 @@ class Session:
         self.gallery=None
         self.studio=None
         self.atelier=None
+        self.cast_files={}
         self.preset=None
         last=cache/'last.json'
         if self.personal and last.is_file():
@@ -86,6 +87,35 @@ class Session:
                 child=copy.copy(self)
                 child.choose(group,[f.name],mode='single')
                 self.singles.append(child)
+
+    def cast_index(self):
+        from datetime import datetime
+        from mip import cast_index
+        from mip.runtime import digest
+        stamp=datetime.now().strftime('%Y%m%d-%H%M%S-')+secrets.token_hex(4)
+        folder=self.dest/'Cast'/stamp
+        def progress(i,total,title):
+            self.status.update(message=f'Портреты по оригиналам · {i} из {total} · {title}')
+        index=cast_index.build(ROOT,self.files,folder,progress=progress)
+        links={stamp+'/index.html':(folder/'index.html',digest(folder/'index.html'),'text/html; charset=utf-8')}
+        for row in index['portraits']:
+            links[stamp+'/'+row['crop']] = (folder/row['crop'],row['thumbnail'],'image/png')
+        with self.lock:
+            self.cast_files.update(links)
+            self.status=dict(phase='done',cast=stamp,
+                message=f"Портретов {len(index['portraits'])}, групп сходства {len(index['groups'])}. "
+                        f"Исходники и цвета не изменились. Копия отчёта сохранена в {folder}.")
+
+    def cast_file(self,stamp):
+        item=self.cast_files.get(stamp)
+        if item is None:return
+        path,expected,mime=item
+        if not path.resolve().is_relative_to((self.dest/'Cast').resolve()) or not path.is_file():
+            raise ValueError('Недоступная вырезка портрета.')
+        content=path.read_bytes()
+        if hashlib.sha256(content).hexdigest()!=expected:
+            raise ValueError('Обновите отчёт по изменившейся вырезке.')
+        return content,mime
 
     def saved_selection(self):
         """Only inherit from a matching complete chapter in the same folder."""
@@ -301,7 +331,7 @@ def serve(session,launch=True,start_page=''):
                     data=body if post else {k:v[0] for k,v in parse_qs(uri.query).items()}
                     return self.atelier_route(key.split('/',1)[1],data,post,phase)
                 if (post and session.atelier and session.atelier.busy and
-                        key in ('close','automatic','scan','paint','studio/generate','studio/train')):
+                        key in ('close','automatic','scan','cast','paint','studio/generate','studio/train')):
                     return self.reply(dict(error='Сейчас Ателье создаёт иллюстрацию.'),409)
                 if key=='studio' and not post:
                     return self.reply((ROOT/'engine/studio.html').read_bytes(),kind='text/html; charset=utf-8')
@@ -310,6 +340,10 @@ def serve(session,launch=True,start_page=''):
                     return self.studio_route(key.split('/',1)[1],data,post,phase)
                 if not post:
                     if not key:return self.reply((ROOT/'engine/guide.html').read_bytes(),kind='text/html; charset=utf-8')
+                    if key.startswith('portraits/'):
+                        item=session.cast_file(key.split('/',1)[1])
+                        if not item:return self.reply({},404)
+                        return self.reply(item[0],kind=item[1])
                     gallery=session.gallery
                     if gallery and phase in ('paint','done','error'):
                         if key=='compare':
@@ -320,7 +354,12 @@ def serve(session,launch=True,start_page=''):
                     if key=='status':return self.reply(session.status)
                     if key=='pick':
                         cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
-                        return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,
+                        from mip import visible_traits
+                        try:
+                            cast_ready=visible_traits.available(ROOT)
+                        except (OSError,ValueError,TypeError,KeyError):
+                            cast_ready=False
+                        return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,cast_ready=cast_ready,
                             color_engine=cfg.get('color_engine','legacy'),color_generator=cfg.get('color_generator','flux')))
                     if key=='data' and phase=='ready':
                         active=session.active()
@@ -331,6 +370,16 @@ def serve(session,launch=True,start_page=''):
                         op,i=key.split('/')
                         if op in ('face','page') and i.isdecimal():
                             return self.reply(session.active().picture(int(i),op=='face'),kind='image/jpeg')
+                elif key=='cast' and phase in ('pick','done','error'):
+                    if session.studio and session.studio.status['phase']=='generating':
+                        raise ValueError('Дождитесь генерации вариантов в Character Studio.')
+                    from mip import cast_index
+                    session.choose(body['group'],body['names'],body.get('mode','auto'))
+                    if session.selection['mode']=='single' and len(session.files)>1:
+                        raise ValueError('Для общего указателя выберите одну главу.')
+                    cast_index.validate_files(ROOT,session.files)
+                    session.start('scan',session.cast_index)
+                    return self.reply({})
                 elif key in ('scan','automatic') and phase in ('pick','ready','done','error'):
                     if key=='scan' and not session.personal:
                         raise ValueError('Анкеты отключены в автоматическом режиме.')
