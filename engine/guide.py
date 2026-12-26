@@ -455,6 +455,14 @@ def serve(session,launch=True,start_page=''):
                 if key=='learned':
                     from mip import atelier_learned
                     return self.reply(atelier_learned.catalogue(ROOT))
+                if key in ('tints','tinted'):
+                    from mip import atelier_color
+                    token=data['id']
+                    book=ctl.originals if token in ctl.originals else None
+                    if key=='tints':
+                        return self.reply(atelier_color.menu(ROOT,session.groups,token,book=book))
+                    return self.reply(atelier_color.preview(ROOT,session.groups,token,data['tint'],book=book),
+                                      kind='image/jpeg')
                 if key=='profiles':
                     from mip import atelier_profiles
                     return self.reply(atelier_profiles.menu(ROOT,session.groups,data['id']))

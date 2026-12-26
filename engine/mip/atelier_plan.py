@@ -93,7 +93,7 @@ MENU = dict(media=MEDIA,cast=CHARS,style=STYLES,setting=SETTINGS,outfit=WEAR,pos
 DEFAULTS = dict(media='scene',cast='woman',style='cel',setting='portrait',outfit='automatic',pose='head',
                 angle='free',light='auto',mood='free',identity='auto',backbone='base',size='portrait',
                 seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',gesture='',
-                profile='',body=None,sides='off')
+                profile='',body=None,sides='off',tint='')
 NEGATIVE = ('worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, '
             'watermark, signature, photo, photorealistic, 3d, live action, young, child, teen, chibi, school uniform, '
             'deformed hands, extra fingers, extra arms, multiple views, speech bubble, text')
@@ -155,6 +155,12 @@ def validate(data):
         raise ValueError('Для двоих нужны разные образцы персонажей.')
     if duo and obj['first'] and not obj['second']:
         raise ValueError('Выберите второй портрет или создайте пару по описанию.')
+    if not isinstance(obj['tint'],str):
+        raise ValueError('Некорректный выбор цвета образца.')
+    if obj['tint']:
+        from . import atelier_color
+        if duo or not atelier_color.anchor(obj['first']) or not atelier_color.TOKEN.fullmatch(obj['tint']):
+            raise ValueError('Для цветной версии выберите одного героя и портрет из манги.')
     if obj['sides']!='off':
         if not duo or obj['backbone']=='moss' or not obj['second'] or obj['look']:
             raise ValueError('Для расстановки выберите двух героев с портретами в Anima без отдельного стиля.')

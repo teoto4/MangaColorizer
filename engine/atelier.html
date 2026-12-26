@@ -200,6 +200,10 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <div class="block">
 <div class="flex between"><h3>Внешность и рисунок</h3><button type="button" class="ghost lite" id="clearRefs">Сбросить</button></div>
 <div class="refgrid" id="sources"></div>
+<div id="tintBox" hidden>
+<label class="field" for="tint">Цвет образца<select id="tint" aria-label="Цвет образца" aria-describedby="tintHint"></select></label>
+<small id="tintHint" aria-live="polite"></small>
+</div>
 <small id="gestureInfo" hidden></small>
 <div id="spaceBox" hidden>
 <label class="field" for="sides">Герои в кадре<select id="sides" aria-label="Герои в кадре" aria-describedby="spaceHint"></select></label>
@@ -535,6 +539,7 @@ function setupDirector(){
 function init(){
  setupDirector()
  setupBody()
+ get('tint').onchange=()=>{config.tint=get('tint').value;sync()}
  get('profile').onchange=()=>{config.profile=get('profile').value;presentProfiles()}
  for(const [id,title] of catalog.menus.sides)option(get('sides'),title,id)
  get('sides').onchange=()=>{config.sides=get('sides').value}
@@ -559,7 +564,7 @@ function init(){
  get('example').onchange=e=>{
   if(e.target.value==='')return
   const p=examples[Number(e.target.value)][1]
-  const stay=config.first&&!isDuo(p.cast)?{first:config.first,traits:''}:{}
+  const stay=config.first&&!isDuo(p.cast)?{first:config.first,tint:config.tint,traits:''}:{}
   fill({...p,...stay})
   e.target.value=''
  }
@@ -658,8 +663,38 @@ async function syncProfiles(){
   if(config.profile)alertText('Профиль не удалось прочитать. '+err.message)
  }
 }
+let tintFor='',tintRows=[],tintSeq=0
+function presentTints(){
+ const list=get('tint')
+ clear(list);option(list,'Оригинал','')
+ for(const r of tintRows)option(list,'MOSS+ '+r.engine.replace('moss-plus-','')+' · '+r.code,r.id)
+ if(config.tint&&!tintRows.some(t=>t.id===config.tint)){
+  option(list,'Нет копии · восстановите или выберите оригинал',config.tint)
+ }
+ list.value=config.tint
+ get('tintBox').hidden=!tintRows.length&&!config.tint
+ get('tintHint').textContent=config.tint?'Показан цвет из автоматической раскраски. Он останется гипотезой только для этой серии.':'Можно сравнить исходный портрет с его цветной версией. Карточка героя не изменится.'
+}
+async function syncTints(){
+ const tok=config.first
+ if(!/^(scan|learn)-/.test(tok)||isDuo(config.cast)){
+  config.tint='';tintFor='';tintRows=[];tintSeq++;presentTints();return
+ }
+ if(tok===tintFor){presentTints();return}
+ const seq=++tintSeq
+ tintFor='';get('tintBox').hidden=true
+ try{
+  const rows=await api('tints?id='+encodeURIComponent(tok))
+  if(seq!==tintSeq)return
+  tintFor=tok;tintRows=rows;presentTints()
+ }catch(err){
+  if(seq!==tintSeq)return
+  tintRows=[];presentTints()
+  if(config.tint)alertText('Цветной образец недоступен. '+err.message)
+ }
+}
 function sync(){
- directorControls();syncProfiles()
+ directorControls();syncProfiles();syncTints()
  const duo=isDuo(config.cast)
  const moss=config.backbone==='moss'
  if(moss&&config.style==='nero')config.style='comic'
@@ -719,7 +754,11 @@ function sync(){
   b.title=key==='gesture'?'Движение из другого кадра · Role Ref':label
   if(tok){
    if(tok.startsWith('card-'))add(b,'span','К','reficon')
-   else image(b,tok,'')
+   else if(key==='first'&&config.tint){
+    const pic=add(b,'img')
+    pic.alt='Цвет MOSS+ · гипотеза'
+    pic.src='atelier/tinted?id='+encodeURIComponent(tok)+'&tint='+encodeURIComponent(config.tint)
+   }else image(b,tok,'')
    add(b,'span',studio.find(x=>x.id===tok)?.name||learned.find(x=>x.id===tok)?.name||originals.find(x=>x.id===tok||x.wide===tok)?.page||label)
    const x=btn(div,'×',()=>{config[key]='';if(key==='first')config.second=config.gesture='';sync()},'remove')
    x.setAttribute('aria-label','Убрать образец «'+label+'»')
@@ -840,7 +879,7 @@ async function loadCards(){
 }
 function accept(id){
  if(picker==='gesture'){config.body=null;config.identity='auto';get('identity').value='auto'}
- if(picker==='first'&&id!==config.first)config.profile=''
+ if(picker==='first'&&id!==config.first)config.profile=config.tint=''
  config[picker]=id;get('choose').close();sync()
 }
 function useSelected(key){
@@ -850,7 +889,7 @@ function useSelected(key){
   config.cast=current.request.cast;get('cast').value=config.cast
  }
  if(key==='look'&&['looks','acting'].includes(config.media))config.media='scene'
- if(key==='first'&&itemId(current,frame)!==config.first)config.profile=''
+ if(key==='first'&&itemId(current,frame)!==config.first)config.profile=config.tint=''
  config[key]=itemId(current,frame);sync()
  get('sources').scrollIntoView({block:'nearest'})
 }

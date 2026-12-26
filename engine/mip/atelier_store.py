@@ -236,6 +236,9 @@ def store_sources(root,groups,request,folder):
         if not request.get(key):
             continue
         picture,meta = source(root,groups,request[key])
+        if key=='first' and request.get('tint'):
+            from . import atelier_color
+            picture,meta = atelier_color.choose(root,meta,request['tint'])
         if key!='look' and meta.get('cast') in plan.DUOS:
             raise ValueError('Для персонажа нужен отдельный портрет.')
         if meta.get('adult') and not request['adult']:
