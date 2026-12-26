@@ -36,6 +36,11 @@ def plan_batch(root, request, folder, references):
         job = plan.recipe(layout,refs)
         if layout['style']=='nero':
             job.update(adapters=[store.nero(root)])
+        if layout.get('profile'):
+            from . import atelier_profiles
+            if references['profile']['id']!=layout['profile']:
+                raise ValueError('Изменился профиль персонажа.')
+            atelier_profiles.attach(job,references['profile'])
         job.update(output=str(folder/(key+'.png')))
         label = (plan.MOODS[layout['mood']][0] if request['media']=='acting' else
                  plan.STYLES[layout['style']][0])
@@ -180,6 +185,15 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             except (OSError,ValueError,TypeError,KeyError) as exc:
                 receipt['frame_error'] = str(exc)[:200]
                 break
+        adapters = []
+        if job.get('adapters'):
+            from . import atelier_profiles
+            try:
+                adapters = atelier_profiles.check_trace(job,store.read(source.with_suffix('.adapters.json')),
+                                                         sha,refs.get('profile'))
+            except (OSError,ValueError,TypeError,KeyError) as exc:
+                receipt['frame_error'] = str(exc)[:200]
+                break
         if layout['style']=='ink':
             image = image.convert('L').convert('RGB')
         result = results/(key+'.png')
@@ -216,6 +230,8 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             recipe=compact(job),observations=observations,monochrome=layout['style']=='ink',state='hypothesis'))
         if trace is not None:
             receipt['frames'][-1]['runtime'] = trace
+        if adapters:
+            receipt['frames'][-1]['adapters'] = adapters
     complete = len(receipt['frames'])==len(jobs)
     if request.get('body'):
         receipt['geometry_code'] = digest(Path(atelier_pose.__file__))
@@ -248,6 +264,9 @@ def render(root,groups,run,request,progress,*,cache=None,db=None):
     folder.mkdir(parents=True)
     progress(message='Проверяю источники и версии моделей')
     references = store.store_sources(root,groups,request,folder)
+    if request.get('profile'):
+        from . import atelier_profiles
+        references['profile'] = atelier_profiles.resolve(root,groups,request,db=db)
     jobs,layouts = plan_batch(root,request,folder,references)
     peaks = []
     event = threading.Event()

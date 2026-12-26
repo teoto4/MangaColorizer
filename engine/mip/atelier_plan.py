@@ -91,7 +91,8 @@ MENU = dict(media=MEDIA,cast=CHARS,style=STYLES,setting=SETTINGS,outfit=WEAR,pos
             light=LIGHTS,mood=MOODS,identity=MODES,backbone=BACKBONES)
 DEFAULTS = dict(media='scene',cast='woman',style='cel',setting='portrait',outfit='automatic',pose='head',
                 angle='free',light='auto',mood='free',identity='auto',backbone='base',size='portrait',
-                seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',gesture='',body=None)
+                seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',gesture='',
+                profile='',body=None)
 NEGATIVE = ('worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, '
             'watermark, signature, photo, photorealistic, 3d, live action, young, child, teen, chibi, school uniform, '
             'deformed hands, extra fingers, extra arms, multiple views, speech bubble, text')
@@ -129,6 +130,11 @@ def validate(data):
     if obj['media'] in ('looks','acting') and obj['look']:
         raise ValueError('Отключите образец стиля, чтобы сравнить настройки серии.')
     duo = obj['cast'] in DUOS
+    if not isinstance(obj['profile'],str) or (obj['profile'] and (
+            len(obj['profile'])!=64 or any(c not in 'abcdef0123456789' for c in obj['profile']))):
+        raise ValueError('Неверный код профиля персонажа.')
+    if obj['profile'] and (not obj['first'] or duo or obj['backbone']!='base'):
+        raise ValueError('Для профиля персонажа выберите его портрет и одного героя в Anima Base.')
     if obj['gesture']:
         if duo or obj['media']!='scene' or obj['backbone']!='base':
             raise ValueError('Образец позы доступен для одной фигуры в иллюстрации Anima Base.')
@@ -191,7 +197,7 @@ def recipe(layout,ref_paths):
     if style_ref:
         mode = 'mix' if has_cast else 'style'
     elif mode=='auto':
-        mode = 'cs' if duo or (style in ('cel','comic') and layout['media']!='looks') else 'char'
+        mode = 'cs' if duo or layout.get('profile') or (style in ('cel','comic') and layout['media']!='looks') else 'char'
     adult = layout['adult']
     tags = ['masterpiece','best quality']
     if layout['backbone']=='base':

@@ -69,8 +69,21 @@ def verify(root, jobs, cache):
                                 else 'anima-aesthetic-v1.1')+'.safetensors']
     if any(job['refs'] and job['engine']!='role31' for job in jobs):
         keys.append('loras/snapref_v3.safetensors')
-    if any(job.get('adapters') for job in jobs):
-        keys.append('loras/neromashin_v1.safetensors')
+    for job in jobs:
+        for record in job.get('adapters',[]):
+            key = 'loras/'+record['file']
+            sha = record['sha256']
+            if record['file']=='neromashin_v1.safetensors':
+                if catalog[key]['sha256']!=sha:
+                    raise ValueError('Изменился адаптер стиля.')
+            elif (job['backbone']=='base' and re.fullmatch('[a-f0-9]{64}',sha)
+                  and record['file']=='library/'+sha+'.safetensors'):
+                path = local(root/'engine/studio_runtime/comfy/models',Path(key))
+                catalog[key] = dict(path=key,sha256=sha,bytes=path.stat().st_size)
+            else:
+                raise ValueError('Неизвестный адаптер.')
+            if key not in keys:
+                keys.append(key)
     if any(job.get('body') for job in jobs):
         body = read(root/'Config/atelier-pose.json')['adapter']
         catalog[body['path']] = body

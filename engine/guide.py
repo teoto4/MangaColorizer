@@ -428,6 +428,9 @@ def serve(session,launch=True,start_page=''):
                     return self.reply(ctl.status)
                 if key=='cards':
                     return self.reply(atelier_store.studio_list(ROOT,session.groups))
+                if key=='profiles':
+                    from mip import atelier_profiles
+                    return self.reply(atelier_profiles.menu(ROOT,session.groups,data['id']))
                 if key=='asset':
                     preview=data.get('small')=='1'
                     return self.reply(atelier_store.image(ROOT,data['id'],preview),
