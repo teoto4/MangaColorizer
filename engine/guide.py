@@ -88,7 +88,7 @@ class Session:
                 child.choose(group,[f.name],mode='single')
                 self.singles.append(child)
 
-    def cast_index(self):
+    def cast_index(self,recheck=False):
         from datetime import datetime
         from mip import cast_index
         from mip.runtime import digest
@@ -96,7 +96,7 @@ class Session:
         folder=self.dest/'Cast'/stamp
         def progress(i,total,title):
             self.status.update(message=f'Портреты по оригиналам · {i} из {total} · {title}')
-        index=cast_index.build(ROOT,self.files,folder,progress=progress)
+        index=cast_index.build(ROOT,self.files,folder,progress=progress,recheck=recheck)
         links={stamp+'/index.html':(folder/'index.html',digest(folder/'index.html'),'text/html; charset=utf-8')}
         for row in index['portraits']:
             links[stamp+'/'+row['crop']] = (folder/row['crop'],row['thumbnail'],'image/png')
@@ -367,12 +367,13 @@ def serve(session,launch=True,start_page=''):
                     if key=='status':return self.reply(session.status)
                     if key=='pick':
                         cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
-                        from mip import visible_traits
+                        from mip import visible_traits,portrait_judge
                         try:
                             cast_ready=visible_traits.available(ROOT)
                         except (OSError,ValueError,TypeError,KeyError):
                             cast_ready=False
                         return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,cast_ready=cast_ready,
+                            judge_ready=cast_ready and portrait_judge.available(ROOT),
                             color_engine=cfg.get('color_engine','legacy'),color_generator=cfg.get('color_generator','flux')))
                     if key=='data' and phase=='ready':
                         active=session.active()
@@ -391,7 +392,7 @@ def serve(session,launch=True,start_page=''):
                     if session.selection['mode']=='single' and len(session.files)>1:
                         raise ValueError('Для общего указателя выберите одну главу.')
                     cast_index.validate_files(ROOT,session.files)
-                    session.start('scan',session.cast_index)
+                    session.start('scan',session.cast_index,body.get('recheck') is True)
                     return self.reply({})
                 elif key in ('scan','automatic') and phase in ('pick','ready','done','error'):
                     if key=='scan' and not session.personal:

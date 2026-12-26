@@ -79,7 +79,7 @@ function mark(){dirty=true;if($('#saved'))$('#saved').textContent='Есть не
 function step(t,title,hint){el(V,'div',t,'step');el(V,'h1',title);el(V,'p',hint)}
 let castChoice
 async function pick(){
- clear();const {groups,preset:stored,color_engine,color_generator,personal,cast_ready}=await api('pick'),names=Object.keys(groups)
+ clear();const {groups,preset:stored,color_engine,color_generator,personal,cast_ready,judge_ready}=await api('pick'),names=Object.keys(groups)
  const preset=castChoice||stored
  step(personal?'Подготовка':'Автоматическая раскраска','Какие страницы раскрасить?',personal?'Выберите папку из Input. Сохранённые ответы главы доступны и при раскраске отдельных страниц.':'Выберите папку из Input. Цвета и освещение определяются по оригиналам без анкет, карточек Studio и памяти Fix.')
  if(!names.length){el(V,'p','Добавьте страницы в Input и заново откройте Guide.cmd.');return}
@@ -115,13 +115,15 @@ async function pick(){
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
  el(row,'div',null,'spacer')
- const files=box(card,'files'),settings={}
+ const settings={recheck:!!castChoice?.recheck}
+ if(judge_ready)check(row,'Сверить похожие лица · только для «Кто в главе»',settings,'recheck',()=>{})
+ const files=box(card,'files')
  const explain=el(card,'p','','file-help')
  const selected=()=>[...files.querySelectorAll('input:checked')].map(i=>i.value)
  const foot=bar(),count=el(foot,'strong');el(foot,'div',null,'spacer')
  const cast=cast_ready?btn(foot,'Кто в главе',async()=>{
    skip.disabled=run.disabled=cast.disabled=true
-   const choice={group:chooser.value,names:selected(),mode:mode.value}
+   const choice={group:chooser.value,names:selected(),mode:mode.value,recheck:!!judge_ready&&settings.recheck}
    try{
     await api('cast',choice)
     castChoice={...choice,...setup()}

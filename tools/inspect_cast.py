@@ -32,11 +32,12 @@ def main():
     parser = argparse.ArgumentParser(description='Отдельные предположения о сходстве портретов одной главы')
     parser.add_argument('folder',help='Название подпапки под input')
     parser.add_argument('--pages',nargs='+',help='Имена файлов внутри папки')
+    parser.add_argument('--recheck',action='store_true',help='Повторная сверка похожих групп через локальную Qwen3.5')
     args = parser.parse_args()
     entries = select(ROOT,args.folder,args.pages)
     folder = ROOT/'Result'/'Cast'/(datetime.now().strftime('%Y%m%d-%H%M%S-')+uuid4().hex[:8])
     with local_gpu_job(ROOT):
-        out = cast_index.build(ROOT,entries,folder,progress=report)
+        out = cast_index.build(ROOT,entries,folder,progress=report,recheck=args.recheck)
     print(f"Портретов {len(out['portraits'])}. Групп сходства {len(out['groups'])}.")
     print(folder/'index.html')
 

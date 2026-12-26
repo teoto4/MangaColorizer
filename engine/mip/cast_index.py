@@ -1,4 +1,5 @@
 """Visual chapter index. Grouping and conflict checks use only source scans."""
+from contextlib import nullcontext
 from html import escape
 import json
 from pathlib import Path
@@ -92,7 +93,7 @@ def observe(root,paths,folder,reader,layout,stop,progress):
         yield entry,rows,pc.describe(gray,rows),scores
 
 
-def build(root,paths,folder,*,layout=None,stop=lambda:False,progress=lambda *a:None,db=None):
+def build(root,paths,folder,*,layout=None,stop=lambda:False,progress=lambda *a:None,db=None,recheck=False):
     """Write an independent, append-only index. No confirmations or Fix reads."""
     start = time.monotonic()
     files,work = validate_files(root,paths)
@@ -112,11 +113,16 @@ def build(root,paths,folder,*,layout=None,stop=lambda:False,progress=lambda *a:N
                            detector=digest(root/'Config/portrait-weights.json'),
                            features=digest(root/'models/identity.onnx'),distance=digest(root/'models/distance.onnx'),
                            layout=fingerprint(layout)))
-    for block,(pages,rows,groups) in enumerate(segment(sequence,summarize),1):
-        data['pages'].extend(dict(entry,block=block) for entry in pages)
-        data['portraits'].extend(rows)
-        data['groups'].extend(dict(g,block=block) for g in groups)
-        data['blocks'] = block
+    compare = nullcontext(summarize)
+    if recheck:
+        from . import cast_recheck
+        compare = cast_recheck.scorer(root,files,data,progress,stop)
+    with compare as scoring:
+        for block,(pages,rows,groups) in enumerate(segment(sequence,scoring),1):
+            data['pages'].extend(dict(entry,block=block) for entry in pages)
+            data['portraits'].extend(rows)
+            data['groups'].extend(dict(g,block=block) for g in groups)
+            data['blocks'] = block
     for path,item in zip(files,data['pages']):
         if digest(path)!=item['page']:
             raise ValueError('Глава изменилась во время сборки указателя')
@@ -153,7 +159,8 @@ def render(data,folder):
             faces.append(f'<a href="{stamp}" title="{detail}"><img width="146" height="152" loading="lazy" '
                          f'src="{stamp}" alt="{line}"><span>{line}</span><small>{detail}</small></a>')
         key = 'single' if len(members)==1 else 'repeat'
-        cards.append(f'<article class="{key}"><h2>Группа {i:02} <small>портретов {len(members)} · страниц {count}</small></h2>'
+        marker = ' · после сверки' if 'parents' in group else ''
+        cards.append(f'<article class="{key}"><h2>Группа {i:02} <small>портретов {len(members)} · страниц {count}{marker}</small></h2>'
                      f'<div>{"".join(faces)}</div></article>')
     skipped = [p for p in data['pages'] if p.get('duplicate_of')]
     present = {r['offset'] for r in rows.values()}
@@ -166,6 +173,13 @@ def render(data,folder):
               '<p>Здесь только фрагменты оригинала. Группа означает сходство по рисунку. '
               'Один герой может встретиться в нескольких группах. Совпадения не подтверждены.</p>'
               '<p>Под портретом указаны файл, левый верхний угол и размер вырезки в пикселях.</p>')
+    if 'comparisons' in data:
+        info = data['comparisons']
+        initial = sum(len(c['before']) for c in info)
+        n = sum(c['tested'] for c in info)
+        total = sum(c['proposed'] for c in info)
+        header += (f'<p>Повторная сверка · проверено пар групп {n} из {total} после отбора. '
+                   f'Групп до сверки {initial}, после {len(groups)}. Это гипотезы о сходстве.</p>')
     if data['blocks']>1:
         header += f"<p>Глава разбита на независимые части ({data['blocks']}). Связи между ними не проверялись.</p>"
     if skipped:

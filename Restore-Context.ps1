@@ -1,9 +1,9 @@
 # Optional model pack for Context. Run after Restore.ps1. No installer or admin rights.
-param([switch]$VerifyOnly, [switch]$MossProbe, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures)
+param([switch]$VerifyOnly, [switch]$CastJudge, [switch]$MossProbe, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures)
 $ErrorActionPreference = 'Stop'
-$pack = if ($MossProbe) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
-if (@(@($Portraits, $MossProbe, $Traits, $Surfaces, $Figures) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
-$file = if ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
+$pack = if ($CastJudge) { 'cast-judge' } elseif ($MossProbe) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
+if (@(@($Portraits, $CastJudge, $MossProbe, $Traits, $Surfaces, $Figures) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
+$file = if ($CastJudge) { 'cast-judge.json' } elseif ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
 $root = Join-Path $PSScriptRoot "models/$pack"
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Config/$file") -Raw | ConvertFrom-Json
 $files = @($spec.PSObject.Properties | ForEach-Object { $_.Value })
