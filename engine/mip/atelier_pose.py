@@ -81,7 +81,62 @@ def check(source,job,sha):
     return meta
 
 
-def detect(im):
+def _estimate(rgb,net,flip,angle,scale,color):
+    """RTMPose on a single affine resampling with a mirrored consistency check."""
+    h,w = rgb.shape[:2]
+    center = (w/2,h/2)
+    transform = cv2.getRotationMatrix2D(center,angle,1/(scale*max(w/192,h/256)))
+    transform[:,2] += [96-center[0],128-center[1]]
+    src = rgb if color else cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    tile = cv2.warpAffine(src,transform,(192,256),borderValue=(128,128,128))
+    if not color:
+        tile = tile[:,:,None]
+    x = (tile.astype('f')-np.float32([123.675,116.28,103.53]))/np.float32([58.395,57.12,57.375])
+
+    def infer(view):
+        u,v = net.run(None,{'input':view.transpose(2,0,1)[None].copy()})
+        if (u.shape!=(1,17,384) or v.shape!=(1,17,512) or
+                not np.isfinite(u).all() or not np.isfinite(v).all()):
+            raise ValueError('Неожиданный формат оценки позы')
+        return np.stack((.5*u[0].argmax(1),.5*v[0].argmax(1),
+                         np.minimum(u[0].max(1),v[0].max(1))),axis=1)
+
+    front,mirror = infer(x),infer(x[:,::-1])[flip]
+    mirror[:,0] = 191-mirror[:,0]
+    agree = np.linalg.norm((front-mirror)[:,:2],axis=1)<15.
+    points = .5*(front+mirror)
+    points[:,2] = np.minimum(front[:,2],mirror[:,2])*agree
+    inverse = cv2.invertAffineTransform(transform)
+    points[:,:2] = points[:,:2]@inverse[:,:2].T+inverse[:,2]
+    return points
+
+
+def _more_visible(first,candidates):
+    """A rescue needs a usable pose with strictly more visible joints."""
+    def count(item):
+        return int((item[1][5:,2]>=.36).sum())
+    def confidence(item):
+        turn,points = item
+        return float(np.clip(points[5:,2],0,.85).sum())+(turn==0)
+    if count(first)>=11:
+        return first
+    other = max(candidates,key=confidence,default=first)
+    if count(other)>=max(9,count(first)+1):
+        return other
+    return first
+
+
+def _survey(im):
+    import pose
+    image = np.asarray(im.convert('RGB'))
+    net = pose.model()
+    for color in (False,True):
+        for scale in (1.15,.88):
+            for turn in (0,-90,90,180,-45,45,-135,135,-68,68,-112,112):
+                yield turn,_estimate(image,net,pose.FLIP,turn,scale,color)
+
+
+def direct(im):
     """Select by keypoint visibility. Never fit the prediction to the goal."""
     import pose
     gray = np.asarray(im.convert('L'))
@@ -94,13 +149,17 @@ def detect(im):
                key=score)
 
 
+def detect(im):
+    return _more_visible(direct(im),_survey(im))
+
+
 def measure(im,body):
     angle,found = detect(im)
     target = np.asarray(body['points'],'f')*np.float32(im.size)/1024
     error = np.linalg.norm(found[5:,:2]-target[5:],axis=1)/max(im.size)
     visible = found[5:,2]>=.36
     ok = visible & (error<=.085)
-    return dict(version='limb12-085-v1',visible=int(visible.sum()),hits=int(ok.sum()),of=12,
+    return dict(version='limb12-085-v2',visible=int(visible.sum()),hits=int(ok.sum()),of=12,
                 limbs=['hit' if good else 'miss' if seen else 'absent' for good,seen in zip(ok,visible)],
                 estimate=angle,penalty=round(float(np.minimum(np.where(visible,error,1),.29).mean()),4),
                 points=[[int(round(x)),int(round(y)),round(float(q),3)] for x,y,q in found])
@@ -114,4 +173,4 @@ def transfer(im):
     data = (kp[:,:2]-np.float32(im.size)/2)*(1024/max(im.size))+512
     pts = np.rint(data).clip(0,1023).astype(int).tolist()
     checked = validate({'points':pts})
-    return dict(body=checked,rotation=angle,uncertain=np.flatnonzero(kp[:,2]<.36).tolist())
+    return dict(body=checked,rotation=angle,method='limb12-085-v2',uncertain=np.flatnonzero(kp[:,2]<.36).tolist())

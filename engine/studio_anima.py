@@ -91,6 +91,18 @@ def condition(model, clip, vae, job):
                            ref_end=job.get('ref_end', 1.), two_characters=duo, **extra)[0]
 
 
+def reset_references():
+    """Never reuse keys from another frame's base, adapter or pose patches.
+
+    SnapRef caches by diffusion object and reference. Comfy clones can share
+    that object while their effective weights differ. Call between jobs,
+    never during a diffusion step.
+    """
+    module = sys.modules.get('snap.comfyui_nodes.snapref')
+    if module is not None:
+        module._drop_reference_caches()
+
+
 @torch.inference_mode()
 def run(jobs):
     torch.set_num_threads(3)
@@ -111,6 +123,7 @@ def run(jobs):
         path=Path(job['output'])
         if path.exists():
             raise FileExistsError(path)
+        reset_references()
         torch.cuda.reset_peak_memory_stats()
         start=time.perf_counter()
         torch.manual_seed(job['seed'])
