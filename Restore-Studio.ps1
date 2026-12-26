@@ -1,5 +1,5 @@
 # Optional local research runtime. Requires the original Restore.ps1 environment.
-param([switch]$VerifyOnly)
+param([switch]$VerifyOnly,[switch]$Atelier)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $runtime = Join-Path $PSScriptRoot 'engine/studio_runtime'
@@ -52,7 +52,11 @@ if (!$VerifyOnly -and !(Test-Path -LiteralPath "$face/anime_face_detector")) {
 }
 & $py -X utf8 engine/studio_landmarks.py --verify
 if ($LASTEXITCODE) { throw 'Check isolated Studio landmarks runtime.' }
-foreach ($row in (Get-Content 'studio-weights.json' -Raw | ConvertFrom-Json)) {
+$weights = @(Get-Content 'studio-weights.json' -Raw | ConvertFrom-Json)
+if ($Atelier) {
+    $weights += @(Get-Content 'Config/atelier-weights.json' -Raw | ConvertFrom-Json)
+}
+foreach ($row in $weights) {
     $dest = Join-Path "$runtime/comfy/models" $row.path
     if (!(Test-Path -LiteralPath $dest)) {
         if ($VerifyOnly) { throw "Missing $dest" }

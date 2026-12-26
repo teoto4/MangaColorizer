@@ -1,0 +1,112 @@
+"""Read-only comparison of local job artifacts. Never expose a filesystem path over HTTP."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import secrets
+from urllib.parse import quote
+import os
+
+from .runtime import local
+
+
+MODES = dict(legacy='Start 2.2', precise='Precise', artistic='Artistic',
+             context='Context 2.1', moss='MOSS', draft='Черновик')
+
+
+class Gallery:
+    """Only images bound to a page by a checksum may be served."""
+
+    def __init__(self,root):
+        self.root = root.resolve()
+        self.pages = []
+        self.assets = {}
+
+    def image(self,base,path,sha):
+        if not isinstance(sha,str) or not re.fullmatch('[a-f0-9]{64}',sha):
+            raise ValueError('У снимка нет контрольной суммы.')
+        path = local(base,Path(path))
+        path.relative_to(self.root)
+        if path.suffix.casefold() not in ('.jpg','.jpeg','.png','.webp','.bmp') or not path.is_file():
+            raise ValueError('Нет локального изображения.')
+        # IDs contain neither paths nor digests of the original pages.
+        key = secrets.token_urlsafe(15)
+        self.assets[key] = (base.resolve(),path,sha)
+        return key
+
+    def add_run(self,record):
+        logs = self.root/'Logs'
+        record = local(logs,Path(record))
+        path = local(record,Path('run.json'))
+        job = json.loads(path.read_text('utf8'))
+        work = record/'color-engine'
+        report = job.get('color_pass',{})
+        moss = report.get('moss',{})
+        requested = job.get('color_engine','legacy')
+        actual = 'draft' if job.get('review_skipped') else report.get('mode','legacy')
+        source = Path(job['source'])
+        output = Path(job['output'])
+        scan = self.image(self.root/'input',source,job['source_hash'])
+        result = self.image(self.root/'Result',output,job['output_hash'])
+        variants = dict(scan=scan)
+        unavailable = []
+        for name,file,sha in [
+            ('legacy',work/'legacy.png',report.get('legacy_sha256')),
+            ('precise',work/'precise.png',report.get('precise_sha256')),
+            ('context',work/'context-2.1.png',report.get('context_sha256')),
+            ('raw',work/'moss'/'raw.png',moss.get('draft',{}).get('sha256'))]:
+            if sha is not None and sha!=job['output_hash']:
+                try:
+                    variants[name] = self.image(logs,file,sha)
+                except (ValueError,OSError):
+                    unavailable.append(name)
+        variants['result'] = result
+        notes = []
+        if actual!=requested:
+            notes.append(f'Запрошен {MODES.get(requested,requested)}. Сохранён {MODES.get(actual,actual)}.')
+        if report.get('context_fallback') and actual=='moss':
+            notes.append('Context был недоступен. Свет наложен поверх Precise.')
+        if unavailable:
+            notes.append('Некоторые промежуточные файлы недоступны.')
+        panels = job.get('color_panels',[])
+        if moss.get('layout',{}).get('sha256'):
+            try:
+                layout = local(logs,work/'moss/layout.json').read_bytes()
+                if hashlib.sha256(layout).hexdigest()==moss['layout']['sha256']:
+                    panels = json.loads(layout)['panels']
+            except (OSError,ValueError,TypeError,KeyError):
+                pass
+        boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
+        self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
+            mode=MODES.get(actual,actual),warning=actual!=requested,notes=notes,
+            stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),
+                       portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,
+                       seconds=round(job.get('seconds',0),1) or None)))
+
+    def read(self,key):
+        if key not in self.assets:
+            raise ValueError('Нет такого изображения.')
+        parent,path,sha = self.assets[key]
+        path = local(parent,path)
+        path.relative_to(self.root)
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=sha:
+            raise ValueError('Файл изменился после проверки.')
+        mime = {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.bmp':'image/bmp'}
+        return data,mime[path.suffix.casefold()]
+
+    def render(self,*,destination=None,heading='Сравнение раскраски',about=None):
+        """For offline export, paths are local and relative to the generated HTML."""
+        if not self.pages:
+            raise ValueError('Ещё нет обработанных страниц.')
+        if destination is None:
+            images = {key:'proof-image/'+key for key in self.assets}
+        else:
+            destination = local(self.root,destination)
+            images = {key:quote(Path(os.path.relpath(path,destination.parent)).as_posix(),safe='/')
+                      for key,(_,path,_) in self.assets.items()}
+        state = dict(heading=heading,about=about or [],pages=self.pages,images=images)
+        value = json.dumps(state,ensure_ascii=False,allow_nan=False).replace('<','\\u003c')
+        template = (self.root/'engine/comparison.html').read_text('utf8')
+        return template.replace('/*DATA*/null',value).encode('utf8')

@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сравнение раскраски</title>
+<style>
+:root {color-scheme:dark;--bg:#101317;--panel:#171b20;--border:#30353d;--fg:#ebeff5;--dim:#a6afbd;--accent:#b4edcf;--hi:#213d36}
+*{box-sizing:border-box}body{margin:0;color:var(--fg);background:var(--bg);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+button,select,a,.control{font:inherit;color:inherit;background:#21262d;border:1px solid var(--border);border-radius:8px;cursor:pointer;min-height:36px;padding:6px 12px;text-decoration:none}
+button:hover,a:hover,select:hover{border-color:#738190}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],.current{background:var(--hi);color:var(--accent);border-color:#45655a}
+header{height:64px;display:flex;align-items:center;gap:14px;padding:0 22px;background:#14181d;border-bottom:1px solid var(--border)}
+.logo{display:flex;gap:3px;transform:skew(-12deg)}.logo i{width:7px;height:21px;border-radius:1px;background:var(--accent)}.logo i:nth-child(2){height:15px;align-self:end;background:#5fa58e}
+h1,h2,p{margin:0}h1{font-size:18px;font-weight:600;letter-spacing:-.3px}h2{font-size:18px;font-weight:600}
+.dim,small{color:var(--dim)}.spacer{flex:1}
+main{height:calc(100dvh - 64px);display:grid;grid-template-columns:244px minmax(0,1fr) 274px}
+nav,aside{overflow:auto;background:var(--panel);padding:16px;border-right:1px solid var(--border);scrollbar-width:thin}
+aside{border-left:1px solid var(--border);border-right:0;padding:20px}
+nav button{text-align:left;display:flex;width:100%;margin-bottom:5px;line-height:1.35;gap:10px;padding:9px;background:transparent;border-color:transparent;overflow-wrap:anywhere;align-items:center}
+nav button>span{display:flex;flex-direction:column;flex:1}
+nav .num{font-size:12px;line-height:26px;min-width:28px;text-align:center;background:#10131880;border-radius:5px;color:var(--dim);font-variant-numeric:tabular-nums}
+nav button.current .num{color:var(--accent)}
+.navhead,.kicker{font-weight:600;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;font-size:11px;margin:6px 0 12px}
+h2{overflow-wrap:anywhere}.kicker{color:var(--accent)}
+aside section+section{padding-top:16px;margin-top:18px;border-top:1px solid var(--border)}
+aside p{font-size:14px;color:#c4cbd5;margin:9px 0;overflow-wrap:anywhere}
+#note:empty,#stats:empty,#panels:empty,#help:empty{display:none}
+.stat{display:flex;gap:12px;justify-content:space-between;font-size:13px;margin:9px 0;align-items:baseline;color:var(--dim)}
+.stat strong{text-align:right;font-size:14px;color:var(--fg);font-variant-numeric:tabular-nums}
+.stat strong.better{color:var(--accent)}.warning{color:#f3c293}
+.view{display:flex;min-width:0;min-height:0;flex-direction:column;background:#0a0c0f}
+.tools,.bottom,.group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.tools,.bottom{padding:10px 14px;min-height:57px;background:#181c22;border-bottom:1px solid var(--border)}
+.tools select{max-width:205px;min-width:0}.tools button,.bottom button{padding:5px 11px}.bottom{border:0;border-top:1px solid var(--border)}
+#canvas{flex:1;display:grid;min-width:0;min-height:160px;overflow:auto;overscroll-behavior:contain}
+#board{position:relative;display:grid;margin:auto;gap:8px;--ratio:50%;isolation:isolate;touch-action:pan-x pan-y}
+#board.split{grid-template-columns:1fr 1fr}
+#board.wipe .second,#board.wipe .first{position:absolute;inset:0}
+#board.wipe .first{z-index:2;clip-path:inset(0 calc(100% - var(--ratio)) 0 0)}
+#board.wipe:after{content:'';position:absolute;left:var(--ratio);height:100%;z-index:3;top:0;width:2px;background:#b4edcf;box-shadow:0 0 6px #000;pointer-events:none}
+#board img{width:100%;height:100%;display:block;object-fit:fill;user-select:none;-webkit-user-drag:none;min-width:0;min-height:0}
+#board.solo .first{display:none}
+#board.wipe{cursor:ew-resize}
+#seek{accent-color:var(--accent);width:100%;min-width:80px}
+#slide{flex:1;display:flex;align-items:center;gap:10px;padding:0 6px}
+#zoom{font:12px "Consolas",monospace;color:var(--dim);width:42px;text-align:center}
+#message{font-size:13px;padding:7px 14px;color:#f5c392}
+#message:empty{display:none}#panels button{margin:0 4px 5px 0;font-size:13px}
+#counter{font-variant-numeric:tabular-nums}.compact{display:none}
+[hidden]{display:none!important}.links{display:flex;gap:6px;flex-wrap:wrap}.links a{font-size:13px;min-height:32px}
+@media(min-width:1500px){main{grid-template-columns:268px minmax(0,1fr) 300px}}
+@media(max-width:1190px){main{grid-template-columns:minmax(0,1fr) 248px}nav{display:none}.compact{display:block;max-width:40vw}header{padding:0 14px;gap:8px}}
+@media(max-width:865px){main{display:block;height:auto}header{height:auto;min-height:60px;flex-wrap:wrap;padding:9px 10px}h1{font-size:16px}.logo{display:none}header .dim{display:none}.view{height:84dvh}aside{border:0}.tools{gap:6px;padding:8px}.tools select{max-width:39vw}.tools .group{width:100%}.tools button{flex:1}.bottom{padding:8px}#slide{flex:1 0 100%}}
+</style></head>
+<body><header><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1 id="title"></h1><div class="spacer"></div>
+<select id="jump" class="compact" aria-label="Страница"></select>
+<span class="dim" id="counter"></span><button id="prev" title="Стрелка влево" aria-label="Назад">←</button><button id="next" title="Стрелка вправо" aria-label="Вперёд">→</button></header>
+<main><nav aria-label="Страницы"><div class="navhead">Страницы</div><div id="list"></div></nav>
+<section class="view">
+<div class="tools"><select id="left" aria-label="Слева"></select><button id="swap" title="Поменять стороны" aria-label="Поменять стороны">⇄</button><select id="right" aria-label="Справа"></select>
+<div class="spacer"></div><div class="group" id="modes">
+<button id="split">Рядом</button><button id="wipe">Шторка</button><button id="solo">Один</button></div></div>
+<div id="message" role="status"></div>
+<div id="canvas"><div id="board" class="split"><img class="first" id="first" alt="Вариант слева"><img class="second" id="second" alt="Вариант справа"></div></div>
+<div class="bottom"><button id="fit">Вписать</button><button id="original">1:1</button>
+<button id="minus" aria-label="Уменьшить">−</button><span id="zoom"></span><button id="plus" aria-label="Увеличить">+</button>
+<span id="slide" hidden><input type="range" min="0" max="100" step="0.2" value="50" id="seek" aria-label="Положение шторки"></span>
+<span class="spacer"></span><span class="dim" id="size"></span></div>
+</section>
+<aside>
+<section><div class="kicker" id="mode"></div><h2 id="name"></h2><p class="dim" id="section"></p><div id="links" class="links"></div></section>
+<section id="note"></section><section id="stats"></section><section id="panels"></section><section id="help"></section>
+<section><div class="navhead">Управление</div><p>Стрелки ← и → листают страницы. Пробел меняет варианты местами. Двойной щелчок увеличивает выбранную область.</p>
+<p>«Шторка» показывает обе версии поверх друг друга. Передвиньте разделитель прямо на изображении.</p></section>
+</aside>
+</main>
+<script>
+'use strict';
+const data=/*DATA*/null;
+const $=id=>document.getElementById(id);
+const elem=(tag,p,t,cl)=>{const a=document.createElement(tag);if(cl)a.className=cl;if(t!=null)a.textContent=t;p.append(a);return a};
+const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
+const board=$('board'),viewer=$('canvas'),pages=data.pages;
+const compact=()=>matchMedia('(max-width:865px)').matches;
+let index=0,mode=compact()?'wipe':'split',wide=0,tall=0,factor=null,generation=0,drag=null;
+const buttons=[];
+function addOption(el,value,text){el.add(new Option(text,value))}
+function page(){return pages[index]}
+function chosen(side){return $(side).value}
+function href(k){return data.images[page().variants[k]]}
+function title(k){return page().labels?.[k]||((k==='result')?page().mode||names[k]:names[k]||k)}
+function limit(v,lo,hi){return Math.max(lo,Math.min(v,hi))}
+function cursor(){
+ const r=board.getBoundingClientRect(),v=viewer.getBoundingClientRect();
+ return [(v.left+v.width/2-r.left)/r.width,(v.top+v.height/2-r.top)/r.height];
+}
+function size(spot){
+ if(!wide||!tall||!viewer.clientWidth)return;
+ const twice=mode==='split'?2:1,space=twice===2?8:0;
+ const fit=Math.min((viewer.clientWidth-16-space)/(twice*wide),(viewer.clientHeight-12)/tall,1);
+ const z=factor||fit;
+ const w=Math.round(wide*z),h=Math.round(tall*z);
+ board.style.width=(w*twice+space)+'px';board.style.height=h+'px';$('zoom').textContent=Math.round(z*100)+'%';
+ if(spot){
+   viewer.scrollLeft=spot[0]*board.offsetWidth-viewer.clientWidth/2;
+   viewer.scrollTop=spot[1]*board.offsetHeight-viewer.clientHeight/2;
+ }
+}
+function scale(z,spot=cursor()){
+ factor=z==null?null:limit(z,.08,4);size(spot);
+}
+function ratio(n){$('seek').value=limit(n,0,100);board.style.setProperty('--ratio',$('seek').value+'%')}
+function setMode(m){
+ mode=m;board.className=m;for(const b of $('modes').children)b.setAttribute('aria-pressed',String(m===b.id));
+ $('slide').hidden=mode!=='wipe';size();viewer.scrollLeft=viewer.scrollTop=0;
+}
+function focus(rect){
+ const [x,y,r,b]=rect;if(!wide)return;
+ setMode('wipe');ratio(50);
+ scale(.93*Math.min(viewer.clientWidth/(r-x),viewer.clientHeight/(b-y)),[(x+r)/(2*wide),(y+b)/(2*tall)]);
+}
+function details(){
+ const p=page();$('name').textContent=p.title;$('section').textContent=p.section||'';
+ $('mode').textContent=p.mode||'Результат';$('mode').classList.toggle('warning',Boolean(p.warning));
+ for(const k of ['note','links','stats','panels','help'])$(k).replaceChildren();
+ for(const txt of p.notes||[])elem('p',$('note'),txt,p.warning?'warning':'');
+ const labels={panels:'Панелей',portraits:'Портретов',transfers:'Поправок волос',seconds:'Весь проход, с',points:'Материалы',pairs:'Границы',lines:'Сохранено штрихов',ink:'Нарушений защиты'};
+ for(const [k,v] of Object.entries(p.stats||{})){
+  if(v==null)continue;const row=elem('div',$('stats'),null,'stat');
+  elem('span',row,labels[k]||k);elem('strong',row,String(v));
+ }
+ if((p.panels||[]).length){
+   elem('div',$('panels'),'Увеличить панель','navhead');
+   p.panels.forEach((rect,i)=>{const button=elem('button',$('panels'),String(i+1).padStart(2,'0'));button.onclick=()=>focus(rect)});
+ }
+ for(const txt of data.about||[])elem('p',$('help'),txt);
+ for(const k of ['scan','result']){
+   const a=elem('a',$('links'),k==='scan'?'Исходник':'Готовый PNG');a.href=href(k);a.target='_blank';a.rel='noopener';
+   if(k==='result'&&/\.jpe?g$/i.test(p.title))a.textContent='Готовый JPG';
+ }
+}
+async function refresh(){
+ const ticket=++generation, a=chosen('left'),b=chosen('right');
+ $('message').textContent='Загружаю изображения…';board.style.visibility='hidden';
+ const l=$('first'),r=$('second');l.src=href(a);r.src=href(b);
+ try{await Promise.all([l.decode(),r.decode()])}catch(e){if(ticket===generation)$('message').textContent='Файл перемещён, изменился или не читается. Выберите другой вариант.';return}
+ if(ticket!==generation)return;
+ const p=page(),main=(b==='raw'?l:r);
+ wide=p.width||main.naturalWidth;tall=p.height||main.naturalHeight;
+ const raw=(a==='raw'&&mode!=='solo')||b==='raw';
+ $('message').textContent=raw?'Черновик может менять линии и лица. Для сравнения он показан в масштабе исходника.':'';
+ $('size').textContent=wide+' × '+tall;
+ l.alt=title(a);r.alt=title(b);size();board.style.visibility='';
+}
+function openPage(i){
+ index=limit(i,0,pages.length-1);const p=page();
+ $('jump').value=index;$('prev').disabled=index===0;$('next').disabled=index===pages.length-1;
+ $('counter').textContent=(index+1)+' / '+pages.length;
+ buttons.forEach((btn,j)=>{btn.classList.toggle('current',j===index);if(j===index)btn.setAttribute('aria-current','page');else btn.removeAttribute('aria-current')});
+ const nav=buttons[index].closest('nav'),btn=buttons[index];
+ if(btn.offsetTop<nav.scrollTop+64||btn.offsetTop+btn.offsetHeight>nav.clientHeight+nav.scrollTop+64)nav.scrollTop=btn.offsetTop-94;
+ const keys=Object.keys(p.variants);
+ for(const side of ['left','right']){
+  const input=$(side),last=input.value;input.replaceChildren();
+  keys.forEach(k=>addOption(input,k,title(k)));
+  input.value=keys.includes(last)?last:(side==='left'?(keys.includes('context')?'context':'scan'):'result');
+ }
+ if(chosen('left')===chosen('right'))$('left').value=chosen('right')==='scan'?'result':'scan';
+ factor=null;wide=0;tall=0;ratio(50);details();refresh();
+}
+function swap(){const a=chosen('left');$('left').value=chosen('right');$('right').value=a;refresh()}
+$('title').textContent=document.title=data.heading;
+pages.forEach((p,i)=>{
+ const b=elem('button',$('list'));elem('b',b,String(i+1).padStart(2,'0'),'num');
+ const t=elem('span',b,p.title);elem('small',t,p.section||p.mode);
+ b.onclick=()=>openPage(i);buttons.push(b);addOption($('jump'),i,p.title+' · '+(p.section||p.mode));
+});
+$('left').onchange=$('right').onchange=refresh;
+$('jump').onchange=()=>openPage(+$('jump').value);
+$('prev').onclick=()=>openPage(index-1);$('next').onclick=()=>openPage(index+1);
+$('swap').onclick=swap;
+for(const b of $('modes').children)b.onclick=()=>{setMode(b.id);refresh()};
+$('seek').oninput=e=>ratio(+e.target.value);
+function slide(e){const r=board.getBoundingClientRect();ratio(100*(e.clientX-r.left)/r.width)}
+board.addEventListener('pointerdown',e=>{if(mode==='wipe'){drag=e.pointerId;board.setPointerCapture(drag);slide(e)}});
+board.addEventListener('pointermove',e=>{if(e.pointerId===drag)slide(e)});
+board.addEventListener('lostpointercapture',()=>drag=null);
+board.ondblclick=e=>{
+ const r=e.target.getBoundingClientRect();
+ const at=[(e.clientX-r.left)/board.offsetWidth+(e.target.id==='second'&&mode==='split'?.5:0),(e.clientY-r.top)/r.height];
+ scale(factor?null:1.5,at);
+};
+$('minus').onclick=()=>scale(board.offsetHeight/tall/1.3);
+$('plus').onclick=()=>scale(board.offsetHeight/tall*1.3);
+$('original').onclick=()=>scale(1);$('fit').onclick=()=>scale(null);
+window.onresize=()=>size();
+window.addEventListener('keydown',e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if(e.key==='ArrowRight')openPage(index+1);else if(e.key==='ArrowLeft')openPage(index-1);
+ else if(e.key===' '&&e.target.tagName!=='BUTTON')swap();else return;
+ e.preventDefault();
+});
+setMode(mode);openPage(0);
+</script>
+</body></html>

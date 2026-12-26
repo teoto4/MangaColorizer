@@ -1,0 +1,8 @@
+[
+  {
+    "path": "diffusion_models/anima-aesthetic-v1.1.safetensors",
+    "url": "https://huggingface.co/circlestone-labs/Anima/resolve/1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101/split_files/diffusion_models/anima-aesthetic-v1.1.safetensors",
+    "sha256": "3c1868387a3a1ff504bbb87c33678321965ead381fcf87afbd0264daa600c082",
+    "bytes": 4182230656
+  }
+]

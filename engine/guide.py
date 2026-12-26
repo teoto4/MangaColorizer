@@ -48,7 +48,9 @@ class Session:
         self.current=0
         self.status=dict(phase='pick')
         self.color_options={}
+        self.gallery=None
         self.studio=None
+        self.atelier=None
         self.preset=None
         last=cache/'last.json'
         if self.personal and last.is_file():
@@ -178,7 +180,21 @@ class Session:
         write(self.cache/'last.json',self.selection)
         self.answers=form
         return plan
+    def progress(self,*,record=None,**changes):
+        self.status.update(**changes)
+        if record is None or self.gallery is None:
+            return
+        # A missing optional preview must not turn a saved rendering into a failure.
+        try:
+            with self.lock:
+                self.gallery.add_run(record)
+                self.status['proofs']=len(self.gallery.pages)
+        except Exception as exc:
+            print('Обработанная страница недоступна для сравнения.',exc,flush=True)
+
     def process(self,plan,first=0,*,use_studio=True):
+        from mip.color_compare import Gallery
+        self.gallery=Gallery(ROOT)
         config=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
         if not self.personal:
             plan=None
@@ -200,13 +216,13 @@ class Session:
                 entry=plan[i] if plan else {}
                 if f.name in entry:entry[f.name]['independent']=True
                 self.status.update(message=f'Отдельная страница {i+1} · {f.name}',done=0)
-                result|=paint.run(self.folder,self.result,pages=[f],guide=entry,progress=self.status.update,
+                result|=paint.run(self.folder,self.result,pages=[f],guide=entry,progress=self.progress,
                                   independent=True,**self.color_options)
                 completed+=self.status.get('done',0)
                 if self.status.get('stopped'):break
             self.status['done']=completed
         else:
-            result=paint.run(self.folder,self.result,pages=pages,guide=plan or {},progress=self.status.update,
+            result=paint.run(self.folder,self.result,pages=pages,guide=plan or {},progress=self.progress,
                              independent=self.selection['mode']=='single',**self.color_options)
         done=self.status.get('done',0)
         msg='Есть ошибки, проверьте Logs. ' if result else ''
@@ -214,7 +230,11 @@ class Session:
             msg+='Остановка по запросу. '
             if not result and done<len(pages):
                 msg+=f'Продолжить можно со страницы {pages[done].name}. '
-        self.status=dict(phase='done',message=f'{msg}Сохранено {done} из {len(pages)} · {self.result}')
+        changes=sum(bool(v.get('warning')) for v in self.gallery.pages)
+        if changes:
+            msg+=f'Резервный режим на {changes} стр. '
+        self.status=dict(phase='done',proofs=len(self.gallery.pages),
+                         message=f'{msg}Сохранено {done} из {len(pages)} · {self.result}')
     def picture(self,k,face):
         if face:
             row=self.data['faces'][k]
@@ -275,6 +295,14 @@ def serve(session,launch=True,start_page=''):
                 body=json.loads(self.rfile.read(length))
             with session.lock:
                 phase=session.status['phase']
+                if key=='atelier' and not post:
+                    return self.reply((ROOT/'engine/atelier.html').read_bytes(),kind='text/html; charset=utf-8')
+                if key.startswith('atelier/'):
+                    data=body if post else {k:v[0] for k,v in parse_qs(uri.query).items()}
+                    return self.atelier_route(key.split('/',1)[1],data,post,phase)
+                if (post and session.atelier and session.atelier.busy and
+                        key in ('close','automatic','scan','paint','studio/generate','studio/train')):
+                    return self.reply(dict(error='Сейчас Ателье создаёт иллюстрацию.'),409)
                 if key=='studio' and not post:
                     return self.reply((ROOT/'engine/studio.html').read_bytes(),kind='text/html; charset=utf-8')
                 if key.startswith('studio/'):
@@ -282,6 +310,13 @@ def serve(session,launch=True,start_page=''):
                     return self.studio_route(key.split('/',1)[1],data,post,phase)
                 if not post:
                     if not key:return self.reply((ROOT/'engine/guide.html').read_bytes(),kind='text/html; charset=utf-8')
+                    gallery=session.gallery
+                    if gallery and phase in ('paint','done','error'):
+                        if key=='compare':
+                            return self.reply(gallery.render(),kind='text/html; charset=utf-8')
+                        if key.startswith('proof-image/'):
+                            data,mime=gallery.read(key.split('/',1)[1])
+                            return self.reply(data,kind=mime)
                     if key=='status':return self.reply(session.status)
                     if key=='pick':
                         cfg=json.loads((ROOT/'Config/settings.json').read_text('utf-8-sig'))
@@ -332,6 +367,30 @@ def serve(session,launch=True,start_page=''):
                     return
             return self.reply(dict(error='Эта команда сейчас недоступна'),409)
 
+        def atelier_route(self,key,data,post,phase):
+            from mip import atelier,atelier_store,atelier_plan
+            if session.atelier is None:
+                session.atelier=atelier.Controller(ROOT,session.groups)
+            ctl=session.atelier
+            if not post:
+                if key=='index':
+                    return self.reply(dict(**atelier_plan.choices(),runs=atelier_store.archive(ROOT),status=ctl.status))
+                if key=='status':
+                    return self.reply(ctl.status)
+                if key=='cards':
+                    return self.reply(atelier_store.studio_list(ROOT,session.groups))
+                if key=='asset':
+                    preview=data.get('small')=='1'
+                    return self.reply(atelier_store.image(ROOT,data['id'],preview),
+                                      kind='image/jpeg' if preview else 'image/png')
+            elif key=='stop':
+                ctl.stop()
+                return self.reply({})
+            elif key=='generate' and phase not in ('scan','paint') and not ctl.busy:
+                if session.studio and session.studio.status['phase']=='generating':
+                    raise ValueError('Дождитесь генерации в Character Studio.')
+                return self.reply(ctl.start(data))
+            return self.reply(dict(error='Команда недоступна во время обработки.'),409)
         def studio_route(self,key,data,post,phase):
             if session.studio is None:
                 from mip.studio_service import Controller
@@ -385,4 +444,5 @@ def serve(session,launch=True,start_page=''):
 
 if __name__=='__main__':
     serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv,
-          'studio' if '--studio' in sys.argv else '')
+          'atelier' if '--atelier' in sys.argv else 'studio' if '--studio' in sys.argv else
+          '#moss' if '--moss' in sys.argv else '')

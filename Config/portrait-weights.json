@@ -1,0 +1,20 @@
+{
+  "face": {
+    "name": "face_detect_v1.4_s.onnx",
+    "bytes": 44583229,
+    "sha256": "403b5bc93b6ff789b7d183418df4a1364049bac00c24acd927604a7ff6891483",
+    "url": "https://huggingface.co/deepghs/anime_face_detection/resolve/784dc4c0bb692351ddcdbe6131a050b17d3025d5/face_detect_v1.4_s/model.onnx"
+  },
+  "layout": {
+    "name": "manga-panel-rfdetr-med-576.onnx",
+    "bytes": 120592688,
+    "sha256": "38d42cd9717359914aa40376ec554c7741e4abf37c989ce8a16e6c7c9bc37a29",
+    "url": "https://huggingface.co/forkger/manga-panel-rfdetr/resolve/4affe8220ac7869e8b0ae9469364147ab9e7d7a5/manga-panel-rfdetr-med-576.onnx"
+  },
+  "head": {
+    "name": "head_detect_v2.0_s_yv11.onnx",
+    "bytes": 37805003,
+    "sha256": "414cf265070fe150c5824c9ca48c2786e563865a65a5417e66362d4c84b77405",
+    "url": "https://huggingface.co/deepghs/anime_head_detection/resolve/06604feee81983792a57c21081e539c0ae229833/head_detect_v2.0_s_yv11/model.onnx"
+  }
+}

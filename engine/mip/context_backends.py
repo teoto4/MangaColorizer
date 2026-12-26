@@ -18,15 +18,20 @@ MATTE = ('Convert the exact drawing to a flat semantic color segmentation mask. 
          'Preserve the exact layout, boundaries and ink lines of the reference. Only add these flat colors.')
 
 
-def weights(root, keys, cache):
-    path = root/'Config/context-weights.json'
+def weights(root, keys, cache, *, pack='context'):
+    file, folder = {
+        'context': ('context-weights.json', 'context'),
+        'portraits': ('portrait-weights.json', 'context'),
+        'moss': ('moss-probe.json', 'moss-probe')
+    }[pack]
+    path = root/'Config'/file
     registry = json.loads(path.read_text('utf-8-sig'))
     resolved = {}
     for key in keys:
         spec = registry[key]
-        loc = local(root/'models/context', Path(spec['name']))
+        loc = local(root/'models'/folder, Path(spec['name']))
         stat = loc.stat()
-        stamp = (str(loc), stat.st_size, stat.st_mtime_ns)
+        stamp = (str(loc), stat.st_size, stat.st_mtime_ns, spec['sha256'], spec['bytes'])
         if stamp not in cache:
             if spec['bytes'] != stat.st_size or digest(loc) != spec['sha256']:
                 raise ValueError(f'Bad context weight: {loc.name}')

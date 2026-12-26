@@ -352,7 +352,7 @@ def light_conflict(scene,part):
     night=scene.get('light')=='night'
     return night and part.get('light') in ('daylight','artificial')
 
-def publish(entries,root,read,stop=lambda:False):
+def publish(entries,root,read,stop=lambda:False,*,progress=None):
     """Review all pages from one input folder. Never overwrite existing results."""
     queue=[]
     failed=0
@@ -392,6 +392,8 @@ def publish(entries,root,read,stop=lambda:False):
         job=page['job']
         record=page['record']
         src=Path(job['source'])
+        if progress:
+            progress(message=f'Финальная проверка {k+1} из {len(queue)} · {src.name}')
         t=time.perf_counter()
         try:
             try:
@@ -404,7 +406,7 @@ def publish(entries,root,read,stop=lambda:False):
                 if digest(Path(job['draft']))!=job['draft_hash']:raise ValueError('Draft changed')
                 with Image.open(job['draft']) as im:a=np.array(im.convert('RGB'))
             analysis=None
-            if (job.get('color_engine') in ('precise','artistic','context') and not job['chapter']['approved']
+            if (job.get('color_engine') in ('precise','artistic','context','moss') and not job['chapter']['approved']
                     and 'review_error' not in job and not stop()):
                 try:
                     from mip.color_engine import publish_pass
@@ -446,7 +448,8 @@ def publish(entries,root,read,stop=lambda:False):
                         job['understanding']=graph
                         db=understanding.Knowledge(root/'Logs'/'platform'/'knowledge.sqlite3')
                         job['color_revision']=db.append(graph['work'],'page.color',job['source_hash'],
-                            dict(graph=graph['revision'],image=job['output_hash'],mode=job['color_engine'],
+                            dict(graph=graph['revision'],image=job['output_hash'],mode=job['color_pass']['mode'],
+                                 requested_mode=job['color_engine'],
                                  generator=job['color_generator'],seed=job['config']['seed'],
                                  plan=digest(record/'color-engine'/'plan.json')),
                             dict(source='color-engine',version=job['color_pass']['version']),status='measured')
@@ -456,6 +459,8 @@ def publish(entries,root,read,stop=lambda:False):
                     print('Карта материалов недоступна для',target.name,exc,flush=True)
             (record/'run.json').write_text(json.dumps(job,ensure_ascii=False,indent=2),encoding='utf8')
             print('Проверено',target.name,job.get('review',{}).get('changed',0),flush=True)
+            if progress:
+                progress(record=record)
         except Exception as exc:
             (record/'error.txt').write_text(str(exc),encoding='utf8')
             print('Ошибка сохранения',src.name,exc,flush=True)

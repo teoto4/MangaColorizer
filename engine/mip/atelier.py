@@ -1,0 +1,237 @@
+"""Local illustration experiments for Character Studio. No guide or colour changes."""
+from datetime import datetime
+from pathlib import Path
+import subprocess
+import threading
+import time
+from uuid import uuid4
+
+import numpy as np
+from PIL import Image, ImageOps
+
+from . import atelier_plan as plan, atelier_store as store, portrait_score
+from .runtime import digest, local_gpu_job
+from .studio_render import vram_monitor
+
+
+def plan_batch(root, request, folder, references):
+    """For a solo series with no source, stage a separate neutral portrait first."""
+    jobs = []
+    layouts = []
+    anchor = None
+    if request['media']!='scene' and not request['first'] and request['cast'] not in plan.DUOS:
+        pose = dict(request,style='cel',setting='portrait',light='day',outfit='formal',
+                    adult=False,mood='neutral',pose='head',size='portrait',angle='front',text='',look='')
+        job = plan.recipe(pose,[])
+        anchor = folder/'anchor.png'
+        job.update(output=str(anchor))
+        jobs.append(job)
+        layouts.append(('anchor',pose,'Пробный портрет'))
+    for i,layout in enumerate(plan.layouts(request),1):
+        key = f'{i:02d}'
+        refs = [folder/(k+'.png') for k in ('first','second','look') if k in references]
+        if anchor:
+            refs.insert(0,anchor)
+            layout = dict(layout,first='anchor')
+        job = plan.recipe(layout,refs)
+        if layout['style']=='nero':
+            job.update(adapters=[store.nero(root)])
+        job.update(output=str(folder/(key+'.png')))
+        label = (plan.MOODS[layout['mood']][0] if request['media']=='acting' else
+                 plan.STYLES[layout['style']][0])
+        if request['media']=='triptych':
+            label = 'Кадр '+str(i)
+        jobs.append(job)
+        layouts.append((key,layout,label))
+    for job in jobs:
+        job.update(stop_file=str(folder/'stop.request'))
+    return jobs,layouts
+
+
+def execute(root,folder,jobs,progress):
+    py = root/'engine/studio_runtime/py/python.exe'
+    worker = root/'engine/studio_anima.py'
+    store.write(folder/'jobs.json',jobs)
+    with (folder/'engine.log').open('xb') as log:
+        proc = subprocess.Popen([str(py),'-X','utf8','-u',str(worker),str(folder/'jobs.json')],
+                                cwd=root/'engine',stdout=log,stderr=subprocess.STDOUT)
+        try:
+            while proc.poll() is None:
+                count = sum(Path(job['output']).is_file() for job in jobs)
+                progress(done=count,total=len(jobs),message=f'Рисую кадр {min(count+1,len(jobs))} из {len(jobs)}')
+                time.sleep(.65)
+            return proc.returncode
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+
+def page(images):
+    """A complete top panel followed by the right and left panels. No cropping."""
+    gap,margin,edge = 24,36,4
+    (w,h),(side,height),last = [im.size for im in images]
+    if last!=(side,height) or w<h:
+        raise ValueError('Неожиданный формат трёх панелей.')
+    width = 2*side+gap
+    top = round(h*width/w)
+    height_out = top+height+gap+2*margin
+    out = Image.new('RGB',(width+2*margin,height_out),'white')
+    layout = []
+    for im,(x,y) in zip(images,[(margin,margin),(margin+side+gap,margin+top+gap),(margin,margin+top+gap)]):
+        if not layout:
+            im = im.resize((width,top),Image.Resampling.LANCZOS)
+        out.paste(ImageOps.expand(im,border=edge,fill=(16,18,22)),(x-edge,y-edge))
+        layout.append([x,y,x+im.width,y+im.height])
+    return out,layout
+
+
+def read_art(path,job):
+    with Image.open(path) as im:
+        if im.mode!='RGB' or im.size!=(job['width'],job['height']):
+            raise ValueError('Неожиданный размер кадра.')
+        im.load()
+        if np.asarray(im.convert('L')).std()<2:
+            raise ValueError('Пустой кадр.')
+        return im.copy()
+
+
+def copy_image(image,target):
+    with target.open('xb') as stream:
+        image.save(stream,format='PNG')
+    return digest(target)
+
+
+def compact(job):
+    return dict({k:v for k,v in job.items() if k not in ('output','stop_file','refs')},
+                refs=[Path(v).name for v in job['refs']])
+
+
+def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,code,peak,progress,db=None):
+    results.mkdir(parents=True)
+    reader = None
+    error = None
+    try:
+        reader = portrait_score.Reader(root)
+    except Exception as exc:
+        error = str(exc)[:200]
+    receipt = dict(version=plan.VERSION,run=run,request=request,weights=weights,references=refs,
+                   worker=digest(root/'engine/studio_anima.py'),planner=digest(Path(plan.__file__)),
+                   frames=[],status='draft',peak_mib=peak,seconds=0,provenance='alternative')
+    page_images = []
+    for job,(key,layout,title) in zip(jobs,layouts):
+        source = Path(job['output'])
+        if not source.exists():
+            break
+        progress(message='Проверяю лица и целостность кадров',done=len(receipt['frames']),total=len(jobs))
+        try:
+            image = read_art(source,job)
+        except (ValueError,OSError) as exc:
+            receipt['frame_error'] = str(exc)[:200]
+            break
+        sha = digest(source)
+        if layout['style']=='ink':
+            image = image.convert('L').convert('RGB')
+        result = results/(key+'.png')
+        published = copy_image(image,result)
+        if key!='anchor':
+            page_images.append(image)
+        scoring = [Path(p) for p in job['refs'] if Path(p).name!='look.png']
+        try:
+            if reader is None:
+                raise ValueError(error)
+            observations = reader.compare(scoring,result,expected=2 if layout['cast'] in plan.DUOS else 1)
+        except Exception as exc:
+            observations = dict(status='unavailable',reason=str(exc)[:200])
+        receipt['frames'].append(dict(id=key,title=title,seed=job['seed'],sha256=published,raw_sha256=sha,
+            recipe=compact(job),observations=observations,monochrome=layout['style']=='ink',state='hypothesis'))
+    complete = len(receipt['frames'])==len(jobs)
+    if complete and request['media']=='triptych':
+        output,boxes = page(page_images)
+        proof = copy_image(output,results/'page.png')
+        receipt['frames'].append(dict(id='page',title='Страница',seed=request['seed'],sha256=proof,
+            observations=dict(status='assembly',order=['01','02','03'],rects=boxes),state='hypothesis'))
+    if not complete or code:
+        receipt.update(status='stopped' if (worker/'stop.request').exists() and not code else 'incomplete')
+    receipt['seconds'] = round(time.perf_counter()-start,2)
+    store.write(results/'receipt.json',receipt)
+    if receipt['frames']:
+        store.record(root,run,receipt,db=db)
+    if receipt['status']=='incomplete':
+        raise ValueError('Серия неполная. Готовые кадры сохранены. Подробности в Logs/atelier/'+run)
+    return receipt
+
+
+def render(root,groups,run,request,progress,*,cache=None,db=None):
+    if not store.RUN.fullmatch(run):
+        raise ValueError('Неверный номер серии.')
+    request = plan.validate(request)
+    start = time.perf_counter()
+    folder = store.local(root,store.LOGS/run)
+    output = store.local(root,store.AREA/run)
+    if output.exists():
+        raise FileExistsError(run)
+    folder.mkdir(parents=True)
+    progress(message='Проверяю источники и версии моделей')
+    references = store.store_sources(root,groups,request,folder)
+    jobs,layouts = plan_batch(root,request,folder,references)
+    peaks = []
+    event = threading.Event()
+    with local_gpu_job(root):
+        weights = store.verify(root,jobs,cache if cache is not None else {})
+        monitor = threading.Thread(target=vram_monitor,args=(event,peaks),daemon=True)
+        monitor.start()
+        try:
+            if (folder/'stop.request').is_file():
+                code = 0
+            else:
+                code = execute(root,folder,jobs,progress)
+        finally:
+            event.set()
+            monitor.join(5)
+    return submit_art(root,folder,output,run,request,jobs,layouts,references,weights,start,code,
+                      max(peaks,default=0),progress,db=db)
+
+
+def new_run():
+    return datetime.now().strftime('%Y%m%d-%H%M%S-')+uuid4().hex[:10]
+
+
+class Controller:
+    """Started under the existing loopback session lock. Only one job at a time."""
+    def __init__(self,root,groups):
+        self.root,self.groups = root,groups
+        self.status = dict(phase='idle')
+        self.cache = {}
+
+    @property
+    def busy(self):
+        return self.status['phase']=='drawing'
+
+    def stop(self):
+        if self.busy:
+            directory = self.root/store.LOGS/self.status['run']
+            if directory.exists():
+                (directory/'stop.request').touch()
+            self.status.update(stopping=True)
+
+    def start(self,data):
+        if self.busy:
+            raise ValueError('Дождитесь завершения серии.')
+        request = plan.validate(data)
+        run = new_run()
+        self.status = dict(phase='drawing',run=run,done=0,total=request['count'],message='Подготовка')
+        def progress(**kwargs):
+            self.status.update(**kwargs)
+            if self.status.get('stopping'):
+                self.stop()
+                self.status.update(message='Завершаю текущий кадр')
+        def work():
+            try:
+                output = render(self.root,self.groups,run,request,progress,cache=self.cache)
+                self.status = dict(phase='done',run=run,stopped=output['status']=='stopped',
+                                   count=len(output['frames']),seconds=output['seconds'])
+            except Exception as exc:
+                self.status = dict(phase='error',run=run,message=str(exc)[:320])
+        threading.Thread(target=work,daemon=False).start()
+        return dict(run=run)

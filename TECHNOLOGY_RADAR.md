@@ -1,5 +1,17 @@
 # Manga Intelligence Platform
 
+## 26.12.2026 · используемые ветки и исследовательские пробы
+
+| Ветка | Решение |
+|---|---|
+| [MOSS-Image](https://huggingface.co/Comfy-Org/MOSS-Image) и [MangaColorist](https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1) | Локальная генерация донора света и цветности, отдельный контроль исходного рисунка. Кэшируются только два фиксированных текста. |
+| [RF-DETR для манги](https://huggingface.co/forkger/manga-panel-rfdetr), [DeepGHS Face](https://huggingface.co/deepghs/anime_face_detection) и [Head](https://huggingface.co/deepghs/anime_head_detection) | Проверки пропущенных рамок, голов и перекрытий. Для RF-DETR учитывать происхождение Manga109-s. Модели и контрольные суммы в `Config/portrait-weights.json`. |
+| [Anima](https://huggingface.co/circlestone-labs/Anima) и [SnapRef v3](https://huggingface.co/0ppxnhximxr/snapref-v3) | Две версии Anima с референсами. Для локального некоммерческого использования. Проверять действующие условия каждого адаптера. |
+| [DINOv2](https://github.com/facebookresearch/dinov2) | Проверены Small и Base, отдельно признаки исходника и совмещённого черновика. Классификатор только для исследований, без распространения личных данных или обученных на них весов. |
+| [See-Through](https://github.com/shitagaki-lab/see-through) и [FASHN](https://huggingface.co/fashn-ai/fashn-human-parser) | Проверены отдельно. Не подключены к выпуску. Учитывать [условия SegFormer](https://github.com/NVlabs/SegFormer/blob/master/LICENSE) и неполное соответствие классов материалов. |
+
+Источники кандидатов и лицензии отражают карточки на дату проверки. Условия исходных наборов данных учитываются отдельно. Результаты замеров приведены в [экспериментах](EXPERIMENTS.md).
+
 ## Автономная раскраска · Context 2.1
 
 Дополнительно испытан [MOSS MangaColorist v1](https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1). Ему достаточно чёрно-белой страницы. Специальный цветной образец не требуется. Локальная сборка ComfyUI поддерживает MOSS и переиспользует наш VAE FLUX.2. Взяты [веса Comfy-Org](https://huggingface.co/Comfy-Org/MOSS-Image) и оригинальная LoRA. Оба репозитория помечены Apache 2.0. Рецепт отличается от [опубликованной реализации](https://github.com/sorryhyun/anima_lora) типом точности и средой исполнения. Образы MOSS полезны для проверки художественного света, но модель меняла лица и контуры. В Context автоматически не подключена.

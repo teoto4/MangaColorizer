@@ -1,8 +1,9 @@
 # Optional model pack for Context. Run after Restore.ps1. No installer or admin rights.
-param([switch]$VerifyOnly, [switch]$MossProbe)
+param([switch]$VerifyOnly, [switch]$MossProbe, [switch]$Portraits)
 $ErrorActionPreference = 'Stop'
 $pack = if ($MossProbe) { 'moss-probe' } else { 'context' }
-$file = if ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
+if ($Portraits -and $MossProbe) { throw 'Choose a single pack' }
+$file = if ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
 $root = Join-Path $PSScriptRoot "models/$pack"
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Config/$file") -Raw | ConvertFrom-Json
 $files = @($spec.PSObject.Properties | ForEach-Object { $_.Value })

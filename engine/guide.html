@@ -42,7 +42,7 @@ progress{width:100%;height:8px;accent-color:var(--green)}.waiting{max-width:680p
 button,input,select,textarea,dialog{background:#272c2e;border-color:#485154}button:hover,.ghost:hover{background:#35413b}button.primary,.on{background:#bfe7ce;color:#182a1f}button.primary:hover,.on:hover{background:#d6f1dc}.card{background:#1d2123}.bar{background:#191c1ef7}.chip{background:#2b493a;color:#c7ebd8}.warn{background:#483524;color:#ffddab}#msg{color:#f4bca1}
 .picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px}.picker select{width:100%}.choice-bar input.choice-search{width:min(330px,100%)}.files{border:1px solid var(--line);border-radius:10px;padding:8px;max-height:min(47vh,500px);margin:10px 0 15px}.files label{border-color:#3c4748}.files label:has(:checked){background:#2b4237;border-color:#6b9980}.files label:hover{border-color:#91aa9e}.choice-bar{margin-top:11px}.file-help{margin:8px 0 3px}
 </style>
-<header><div><i class="logo"></i><b>MangaColorizer</b><div class="spacer"></div><a href="studio" target="_blank" rel="noopener">Character Studio</a><button id="close">Закрыть</button></div></header>
+<header><div><i class="logo"></i><b>MangaColorizer</b><div class="spacer"></div><a href="atelier" target="_blank" rel="noopener">Ателье</a><a href="studio" target="_blank" rel="noopener">Character Studio</a><button id="close">Закрыть</button></div></header>
 <main><div id="view">Загрузка…</div><p id="msg" role="alert"></p></main>
 <div class="bar" hidden><div id="bar"></div></div>
 <datalist id="colors"></datalist>
@@ -86,13 +86,18 @@ async function pick(){
  const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],'auto')
  const colorRow=box(card,'picker')
  const engines=[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']]
- if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'])
- const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,color_engine)
+ if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS · цвет и освещение · тест'])
+ const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,
+    !personal&&location.hash==='#moss'?'moss':color_engine)
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],color_generator)
  const colorHelp=el(card,'p','','file-help')
  function colorChanged(){
-   model.style.display=['legacy','context'].includes(engine.value)?'none':''
+   model.style.display=['legacy','context','moss'].includes(engine.value)?'none':''
+   if(engine.value==='moss'){
+     colorHelp.textContent='Выразительный свет поверх исходного рисунка. Самый долгий режим. Портреты, текст и линии проверяются отдельно. На случай сбоя сохраняется предыдущий вариант. Нужны Studio, Context, Portraits и MossProbe.'
+     return
+   }
    if(engine.value==='context'){
      colorHelp.textContent='Чистый режим. Сверяет FLUX с PanelPainter и освещением соседних кадров. Медленнее Precise. Требует пакет Restore-Context.ps1. При сбое второго прохода сохраняет Precise.'
      return
@@ -100,7 +105,7 @@ async function pick(){
    colorHelp.textContent=engine.value==='legacy'?'Знакомая раскраска Start.':(engine.value==='precise'?'Ближе к яркости оригинала. На светлых участках цвет может быть мягче.':'Выразительнее свет и тени. Для проверки линий сравните с Precise.')+' Контрольный вариант сохраняется в Logs.'
  }
  engine.onchange=colorChanged;colorChanged()
- const setup=()=>({color_engine:engine.value,color_generator:engine.value==='context'?'flux':generator.value})
+ const setup=()=>({color_engine:engine.value,color_generator:['context','moss'].includes(engine.value)?'flux':generator.value})
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
  el(row,'div',null,'spacer')
@@ -155,6 +160,11 @@ async function poll(){
  const wrap=box(V,'card waiting')
  const labels={scan:'Знакомлюсь с главой',paint:'Раскраска идёт',done:'Готово',error:'Проверьте запуск'}
  el(wrap,'h2',labels[state.phase]);el(wrap,'p',state.message)
+ if(state.proofs){
+   const link=el(wrap,'a','Сравнить варианты · '+state.proofs,'primary')
+   link.href='compare';link.target='_blank';link.rel='noopener'
+   link.style.cssText='display:inline-block;padding:10px 15px;border-radius:10px;text-decoration:none;background:#aee8ce;color:#0b251d;font-weight:600;margin:8px 8px 8px 0'
+ }
  if(['done','error'].includes(state.phase)){btn(wrap,'К выбору страниц',pick);return}
  el(wrap,'progress')
  el(wrap,'p',state.phase==='paint'?'Номер текущей страницы виден в окне Guide.cmd. Чтобы сохранить готовую часть, откройте Stop.cmd.':'Не закрывайте окно Guide.cmd. Сначала проверяю каждый лист, затем сопоставлю повторные портреты.')

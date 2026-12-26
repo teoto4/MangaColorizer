@@ -266,6 +266,7 @@ class Context:
         self.context_files={}
         self.context_tracks={}
         self.context_light=None
+        self.moss_history=[]
 
     def begin(self,job):
         from pathlib import Path
@@ -283,6 +284,7 @@ class Context:
             self.tracks.clear()
             self.context_tracks.clear()
             self.context_light=None
+            self.moss_history.clear()
         self.last=None if single else scope
 
     def target(self,key,token,local,anchor=None):

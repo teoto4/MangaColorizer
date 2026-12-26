@@ -421,6 +421,19 @@ def publish(root, folder, gray, precise, job, analysis, context, stop):
         path = directory/(key+'.png')
         Image.fromarray(arr).save(path)
         hashes[key] = digest(path)
+    # Recognition of inked materials is useful for comparisons and character
+    # tracking. This layer must never lift an edit lock in Context or in Fix.
+    try:
+        from . import material_evidence, color_engine
+        exclude = color_engine.lettering(gray,job)
+        for box in job['boxes'][1]:
+            semantic.crop(exclude,box)[:] = True
+        recognized = material_evidence.recognize(gray,labels,candidates['matte'],exclude)
+        path = directory/'recognition.png'
+        Image.fromarray(recognized).save(path)
+        hashes['recognition'] = digest(path)
+    except Exception as exc:
+        info['recognition_warning'] = str(exc)
     info.update(models=audit,scene_error=scene_error,manifest=digest(manifest),coverage=coverage,
                 masks=hashes,seconds=round(time.perf_counter()-start,3),seed=job['config']['seed'])
     (directory/'context.json').write_text(json.dumps(info,ensure_ascii=False,indent=2,allow_nan=False),

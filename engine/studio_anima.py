@@ -72,21 +72,42 @@ def condition(model, clip, vae, job):
     from snap.comfyui_nodes.snapref import SnapRef
     adapter={'snap2':'snapref_v2a.safetensors','snap3':'snapref_v3.safetensors'}[job['engine']]
     extra={'image_'+str(i): ref for i,ref in enumerate(references[1:],2)}
-    return SnapRef().apply(model, clip, vae, references[0], adapter, 'cs', False, 1.,
+    mode = job.get('reference_mode', 'cs')
+    duo = job.get('two_characters', False)
+    if mode=='mix':
+        from snap.comfyui_nodes.snapref import SnapRefMixSockets
+        if job['engine']!='snap3' or len(references) not in (2,3) or (duo and len(references)!=3):
+            raise ValueError('Mix requires character references followed by a style image')
+        return SnapRefMixSockets().apply(
+            model,clip,vae,adapter,'Character',job.get('character_strength',1.),
+            job.get('style_strength',1.),job.get('fidelity',1.),character=references[0],
+            character_2=references[1] if len(references)==3 else None,
+            style=references[-1],two_characters=duo)[0]
+    if mode not in ('cs', 'char', 'style') or (duo and (len(references) != 2 or mode == 'style')):
+        raise ValueError('Invalid reference layout')
+    return SnapRef().apply(model, clip, vae, references[0], adapter, mode, False, 1.,
                            weight_2=job.get('weight_2',.55), weight_3=job.get('weight_3',.4),
-                           strength=job.get('strength',0.), **extra)[0]
+                           strength=job.get('strength',0.), fidelity=job.get('fidelity', 1.),
+                           ref_end=job.get('ref_end', 1.), two_characters=duo, **extra)[0]
 
 
 @torch.inference_mode()
 def run(jobs):
     torch.set_num_threads(3)
-    model = comfy.sd.load_diffusion_model(str(MODELS / 'diffusion_models/anima-base-v1.0.safetensors'))
+    bases = {j.get('backbone', 'base') for j in jobs}
+    if len(bases) != 1:
+        raise ValueError('Use one Anima backbone per worker')
+    filename = {'base':'anima-base-v1.0.safetensors', 'aesthetic':'anima-aesthetic-v1.1.safetensors'}[bases.pop()]
+    model = comfy.sd.load_diffusion_model(str(MODELS / 'diffusion_models' / filename))
     clip = comfy.sd.load_clip([str(MODELS / 'text_encoders/qwen_3_06b_base.safetensors')])
     vae = comfy.sd.VAE(sd=comfy.utils.load_torch_file(str(MODELS / 'vae/qwen_image_vae.safetensors')))
     vae.throw_exception_if_invalid()
     def encode(text):
         return clip.encode_from_tokens_scheduled(clip.tokenize(text))
     for job in jobs:
+        if job.get('stop_file') and Path(job['stop_file']).is_file():
+            print('Stopped between illustrations',flush=True)
+            break
         path=Path(job['output'])
         if path.exists():
             raise FileExistsError(path)
