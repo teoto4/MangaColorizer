@@ -1,5 +1,5 @@
 # Optional local research runtime. Requires the original Restore.ps1 environment.
-param([switch]$VerifyOnly,[switch]$Atelier,[switch]$MossRef,[switch]$Pose)
+param([switch]$VerifyOnly,[switch]$Atelier,[switch]$MossRef,[switch]$Pose,[switch]$Role)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $runtime = Join-Path $PSScriptRoot 'engine/studio_runtime'
@@ -74,5 +74,11 @@ foreach ($row in $weights) {
         if ($LASTEXITCODE -or (Get-FileHash $partial).Hash -ne $row.sha256) { throw "Download or digest failed: $dest" }
         Rename-Item -LiteralPath $partial -NewName (Split-Path $dest -Leaf)
     } elseif ((Get-FileHash $dest).Hash -ne $row.sha256) { throw "Unexpected model digest at $dest" }
+}
+if ($Role) {
+    $options = @()
+    if ($VerifyOnly) { $options += '--verify-only' }
+    & 'engine/python/python.exe' -X utf8 tools/restore_role.py @options
+    if ($LASTEXITCODE) { throw 'Check Role Ref files.' }
 }
 Write-Output 'Studio verified.'

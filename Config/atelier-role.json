@@ -1,0 +1,48 @@
+{
+  "source": "AnticPan/Anima-Role-Ref-KV",
+  "revision": "bdb6448aa792982741c88d60c95b81aca42a6471",
+  "adapter": "3.1",
+  "runtime": "3.2.3",
+  "files": {
+    "LICENSE-MODEL.txt": {
+      "bytes": 17688,
+      "sha256": "3ab19eea6d1a4a08d1256851c32e5df533dfd7b760313c56797b78ee2ee24724"
+    },
+    "NOTICE.txt": {
+      "bytes": 1737,
+      "sha256": "6b58eb5c8403f1a030e18eca1130cc1010d126d69222125a73b7f9c2fbc69c28"
+    },
+    "comfyui/LICENSE": {
+      "bytes": 35150,
+      "sha256": "e57f1c320b8cf8798a7d2ff83a6f9e06a33a03585f6e065fea97f1d86db84052"
+    },
+    "comfyui/__init__.py": {
+      "bytes": 711,
+      "sha256": "435c1c3c8bdf5121206fabba915a1623149715ce29deff0b0dd1fbe0f61e046a"
+    },
+    "comfyui/apply.py": {
+      "bytes": 8852,
+      "sha256": "d6b55c01dc04f0f2c7c199cb183f5b7a21e0176597aa858bdf7a0d5343b89deb"
+    },
+    "comfyui/native.py": {
+      "bytes": 23778,
+      "sha256": "4bbdd979cc3a7821f6d6093b300bc25306294be27cfb5ace1311a50ec7743394"
+    },
+    "comfyui/hook.py": {
+      "bytes": 8962,
+      "sha256": "ea9db3ee932e8be0cede6dbc6d71ea506a9f6e3bc98eb06637bf8b116ac1a2f8"
+    },
+    "comfyui/nodes.py": {
+      "bytes": 4409,
+      "sha256": "d91b57e98c197a053eaccb242746a5af39960a69764432ba4031ae119acdcbf6"
+    },
+    "comfyui/state.py": {
+      "bytes": 22296,
+      "sha256": "71c23d533858013b9dce1fcf16a40a82d7a0cb65b873948a9406766efaaa0026"
+    },
+    "comfy/anima-role-ref-kv-v3.1.safetensors": {
+      "bytes": 265353824,
+      "sha256": "b440776340ad0bf9e16f38212decc0cb8c2e4430fbde21b52dec1f98df6f78ba"
+    }
+  }
+}

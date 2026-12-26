@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import atelier_plan as plan
 from .knowledge import Knowledge
@@ -67,7 +67,7 @@ def verify(root, jobs, cache):
     keys = ['text_encoders/qwen_3_06b_base.safetensors','vae/qwen_image_vae.safetensors',
             'diffusion_models/'+('anima-base-v1.0' if jobs[0]['backbone']=='base'
                                 else 'anima-aesthetic-v1.1')+'.safetensors']
-    if any(job['refs'] for job in jobs):
+    if any(job['refs'] and job['engine']!='role31' for job in jobs):
         keys.append('loras/snapref_v3.safetensors')
     if any(job.get('adapters') for job in jobs):
         keys.append('loras/neromashin_v1.safetensors')
@@ -75,7 +75,13 @@ def verify(root, jobs, cache):
         body = read(root/'Config/atelier-pose.json')['adapter']
         catalog[body['path']] = body
         keys.append(body['path'])
-    return {key:sign(root,catalog,cache,key) for key in keys}
+    signed = {key:sign(root,catalog,cache,key) for key in keys}
+    if any(job['engine']=='role31' for job in jobs):
+        from . import role_assets as role
+        signed.update(role.verify(root))
+        for job in jobs:
+            role.inputs(job,Path(job['output']).parent)
+    return signed
 
 
 def nero(root):
@@ -201,8 +207,8 @@ def source(root,groups,token):
 
 def store_sources(root,groups,request,folder):
     evidence = {}
-    for key in ('first','second','look'):
-        if not request[key]:
+    for key in ('first','second','look','gesture'):
+        if not request.get(key):
             continue
         picture,meta = source(root,groups,request[key])
         if key!='look' and meta.get('cast') in plan.DUOS:
@@ -210,6 +216,11 @@ def store_sources(root,groups,request,folder):
         if meta.get('adult') and not request['adult']:
             raise ValueError('Выберите обычный образец для обычной сцены.')
         picture.thumbnail((1536,1536),Image.Resampling.LANCZOS)
+        if key=='gesture':
+            if meta['kind']!='generation':
+                raise ValueError('Для образца позы выберите целую фигуру из Ателье.')
+            side = max(picture.size)
+            picture = ImageOps.pad(picture,(side,side),color=(248,248,248))
         path = folder/(key+'.png')
         picture.save(path)
         evidence[key] = dict(meta,copy_sha256=digest(path))

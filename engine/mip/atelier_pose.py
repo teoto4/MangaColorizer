@@ -153,15 +153,19 @@ def detect(im):
     return _more_visible(direct(im),_survey(im))
 
 
-def measure(im,body):
+def measure(im,body,*,uncertain=()):
     angle,found = detect(im)
     target = np.asarray(body['points'],'f')*np.float32(im.size)/1024
     error = np.linalg.norm(found[5:,:2]-target[5:],axis=1)/max(im.size)
-    visible = found[5:,2]>=.36
+    eligible = ~np.isin(np.arange(5,17),uncertain)
+    if not eligible.any():
+        raise ValueError('Нет видимых суставов на образце позы.')
+    visible = (found[5:,2]>=.36) & eligible
     ok = visible & (error<=.085)
-    return dict(version='limb12-085-v2',visible=int(visible.sum()),hits=int(ok.sum()),of=12,
-                limbs=['hit' if good else 'miss' if seen else 'absent' for good,seen in zip(ok,visible)],
-                estimate=angle,penalty=round(float(np.minimum(np.where(visible,error,1),.29).mean()),4),
+    return dict(version='limb12-085-v2',visible=int(visible.sum()),hits=int(ok.sum()),of=int(eligible.sum()),
+                limbs=['skip' if not use else 'hit' if good else 'miss' if seen else 'absent'
+                       for good,seen,use in zip(ok,visible,eligible)],
+                estimate=angle,penalty=round(float(np.minimum(np.where(visible,error,1),.29)[eligible].mean()),4),
                 points=[[int(round(x)),int(round(y)),round(float(q),3)] for x,y,q in found])
 
 

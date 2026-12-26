@@ -43,6 +43,13 @@ def plan_batch(root, request, folder, references):
             label = 'Кадр '+str(i)
         jobs.append(job)
         layouts.append((key,layout,label))
+    if request.get('gesture'):
+        from . import role_assets as role
+        spec = role.specification(root)
+        for job in jobs:
+            job['geometry'] = dict(first=references['first']['copy_sha256'],
+                                   gesture=references['gesture']['copy_sha256'],
+                                   adapter=spec['files'][role.ADAPTER]['sha256'])
     if request.get('body'):
         control = atelier_pose.prepare(request['body'],folder)
         for job in jobs:
@@ -155,6 +162,14 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
             except (OSError,ValueError,TypeError,KeyError) as exc:
                 receipt['frame_error'] = str(exc)[:200]
                 break
+        if job['engine']=='role31':
+            try:
+                from . import role_assets as role
+                role.inputs(job,worker)
+                trace = role.receipt(job,store.read(source.with_suffix('.role.json')),sha)
+            except (OSError,ValueError,TypeError,KeyError) as exc:
+                receipt['frame_error'] = str(exc)[:200]
+                break
         if job['engine']=='moss4':
             try:
                 trace = store.read(source.with_suffix('.moss.json'))
@@ -185,9 +200,16 @@ def submit_art(root,worker,results,run,request,jobs,layouts,refs,weights,start,c
                 observations['appearance_error'] = str(exc)[:200]
         elif 'visual_error' in receipt:
             observations['appearance_error'] = receipt['visual_error']
-        if job.get('body'):
+        if job.get('body') or job['engine']=='role31':
             try:
-                observations['pose'] = atelier_pose.measure(image,request['body'])
+                if job['engine']=='role31':
+                    with Image.open(worker/'gesture.png') as posed:
+                        sample = atelier_pose.transfer(posed)
+                    observations['pose'] = atelier_pose.measure(
+                        image,sample['body'],uncertain=sample['uncertain'])
+                    observations['pose']['sample'] = sample
+                else:
+                    observations['pose'] = atelier_pose.measure(image,request['body'])
             except Exception as exc:
                 observations['pose_error'] = str(exc)[:200]
         receipt['frames'].append(dict(id=key,title=title,seed=job['seed'],sha256=published,raw_sha256=sha,

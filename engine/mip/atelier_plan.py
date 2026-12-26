@@ -29,7 +29,10 @@ SETTINGS = {
 }
 WEAR = {
     'automatic': ('По сюжету',''),
-    'formal': ('Вечерний наряд','an elegant midnight blue evening dress or a tailored black suit, formal attire'),
+    # Keep the ambiguous first recipe for exact replay of previous runs.
+    'formal': ('Платье или костюм','an elegant midnight blue evening dress or a tailored black suit, formal attire'),
+    'gown': ('Синее платье','long dress, sleeveless, long flowing midnight blue evening gown, high heels, bare arms, formal attire'),
+    'suit': ('Чёрный костюм','a tailored black double-breasted suit, black trousers, white dress shirt, black shoes'),
     'action': ('Приключения','a fitted teal leather coat with brass buttons, dark trousers and tall boots'),
     'city': ('Повседневный','a cream knit sweater and tailored dark trousers'),
     'robe': ('Шёлковый халат','a dark silk robe with delicate embroidery'),
@@ -88,7 +91,7 @@ MENU = dict(media=MEDIA,cast=CHARS,style=STYLES,setting=SETTINGS,outfit=WEAR,pos
             light=LIGHTS,mood=MOODS,identity=MODES,backbone=BACKBONES)
 DEFAULTS = dict(media='scene',cast='woman',style='cel',setting='portrait',outfit='automatic',pose='head',
                 angle='free',light='auto',mood='free',identity='auto',backbone='base',size='portrait',
-                seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',body=None)
+                seed=2371,count=1,steps=30,adult=False,text='',traits='',first='',second='',look='',gesture='',body=None)
 NEGATIVE = ('worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, '
             'watermark, signature, photo, photorealistic, 3d, live action, young, child, teen, chibi, school uniform, '
             'deformed hands, extra fingers, extra arms, multiple views, speech bubble, text')
@@ -106,7 +109,7 @@ def validate(data):
     for key,opts in {**MENU,'size':SIZES}.items():
         if not isinstance(obj[key],str) or obj[key] not in opts:
             raise ValueError('Проверьте поле '+key)
-    for k,n in [('text',1200),('traits',440),('first',180),('second',180),('look',180)]:
+    for k,n in [('text',1200),('traits',440),('first',180),('second',180),('look',180),('gesture',180)]:
         if not isinstance(obj[k],str) or len(obj[k])>n:
             raise ValueError('Неверная длина поля '+k)
         obj[k] = obj[k].strip()
@@ -126,6 +129,14 @@ def validate(data):
     if obj['media'] in ('looks','acting') and obj['look']:
         raise ValueError('Отключите образец стиля, чтобы сравнить настройки серии.')
     duo = obj['cast'] in DUOS
+    if obj['gesture']:
+        if duo or obj['media']!='scene' or obj['backbone']!='base':
+            raise ValueError('Образец позы доступен для одной фигуры в иллюстрации Anima Base.')
+        if obj['look'] or obj['body'] is not None or obj['identity']!='auto':
+            raise ValueError('Для образца позы отключите отдельный стиль, схему и ручной режим внешности.')
+        if not obj['first'] or obj['gesture']==obj['first']:
+            raise ValueError('Выберите два разных кадра для внешности и позы.')
+        obj.update(size='square',pose='free')
     if obj['body'] is not None:
         if duo or obj['media']!='scene' or obj['backbone']=='moss':
             raise ValueError('Управление телом доступно для одной фигуры в иллюстрации Anima.')
@@ -194,7 +205,7 @@ def recipe(layout,ref_paths):
             SETTINGS[layout['setting']][1],LIGHTS[layout['light']][1]]
     if layout['traits']:
         text.insert(0,' '.join(layout['traits'].split()))
-    if layout.get('body'):
+    if layout.get('body') or layout.get('gesture'):
         text.insert(0,'One mature adult, full body from head to toe, both feet in frame')
     prompt = ', '.join(tags) + '. ' + '. '.join(s.rstrip('. ') for s in text if s) + '.'
     avoid = [NEGATIVE]
@@ -213,4 +224,6 @@ def recipe(layout,ref_paths):
         job.update(engine='moss4',cfg=4.,slg=22,scheduler='simple')
     if layout.get('body'):
         job.update(width=1024,height=1024)
+    if layout.get('gesture'):
+        job.update(engine='role31',reference_mode='role',width=1024,height=1024)
     return job

@@ -173,6 +173,7 @@ dialog .top{position:sticky;top:0;background:var(--side);z-index:3}
 <div class="block">
 <div class="flex between"><h3>Внешность и рисунок</h3><button type="button" class="ghost lite" id="clearRefs">Сбросить</button></div>
 <div class="refgrid" id="sources"></div>
+<small id="gestureInfo" hidden></small>
 <label class="field"><textarea id="traits" maxlength="440" rows="2" style="min-height:54px" aria-label="Особенности внешности" placeholder="Черты и цвета, если важны"></textarea></label>
 <div id="styles" aria-label="Стиль"></div>
 <div class="pair" id="shape"></div>
@@ -240,7 +241,7 @@ const alertText=s=>get('notice').textContent=s
 const sourceURL=(id,small=false)=>'atelier/asset?id='+encodeURIComponent(id)+(small?'&small=1':'')
 const clear=n=>n.replaceChildren()
 const option=(select,text,value)=>{add(select,'option',text).value=value}
-const refNames={first:'Внешность',second:'Второй герой',look:'Рисунок'}
+const refNames={first:'Внешность',second:'Второй герой',look:'Рисунок',gesture:'Поза'}
 const fields={cast:'Персонажи',setting:'Окружение',outfit:'Одежда',mood:'Эмоция',pose:'Поза',angle:'Камера',light:'Свет',size:'Формат',identity:'Референс',backbone:'Модель'}
 const sizes=[['portrait','Вертикальный'],['wide','Горизонтальный'],['square','Квадрат']]
 const examples=[
@@ -310,7 +311,7 @@ function setupBody(){
   if(catalog.geometry.links.some(([a,b])=>Math.max(...sketch.points[a].map((x,i)=>Math.abs(x-sketch.points[b][i])))<3)){
    get('bodyMessage').hidden=false;get('bodyMessage').textContent='Раздвиньте совпадающие точки позы.';return
   }
-  config.body=cloneBody(sketch);get('bodyPad').close();sync()
+  config.gesture='';config.body=cloneBody(sketch);get('bodyPad').close();sync()
  }
  get('dismissBody').onclick=get('cancelBody').onclick=()=>get('bodyPad').close()
  get('bodyChoice').onchange=e=>{
@@ -400,7 +401,7 @@ function init(){
  }
  get('adult').onchange=()=>{config.adult=get('adult').checked; sync()}
  get('random').onclick=()=>{get('seed').value=String(crypto.getRandomValues(new Uint32Array(1))[0]%2147483644)}
- get('clearRefs').onclick=()=>{config.first=config.second=config.look='';sync()}
+ get('clearRefs').onclick=()=>{config.first=config.second=config.look=config.gesture='';sync()}
  get('dismiss').onclick=()=>get('choose').close()
  get('cards').onclick=loadCards
  get('show').onclick=()=>{openAdult=current.run;display(current,frame)}
@@ -446,6 +447,15 @@ function sync(){
  const series=config.media!=='scene'
  get('quantity').hidden=series
  const allowed=!series&&!duo&&!moss
+ const role=allowed&&config.backbone==='base'
+ if(config.gesture&&(!role||!config.first||config.look||config.body||config.first===config.gesture)){
+  config.gesture=''
+  alertText('Образец позы снят. Нужны разные кадры для внешности и позы в режиме «Кадр», Anima Base и одна фигура.')
+ }
+ const controlled=!!(config.body||config.gesture)
+ const gestureHint=get('gestureInfo')
+ gestureHint.hidden=!(role&&config.first&&!config.look)
+ gestureHint.textContent=config.gesture?'Role Ref · внешность из первого кадра, движение из второго. Проверьте костюм и руки.':'В «Позу» выберите кадр с фигурой целиком. Он заменит схему по точкам.'
  if(!allowed&&config.body){
   config.body=null
   alertText('Схема снята. Для неё нужен режим «Кадр», Anima и одна фигура.')
@@ -454,10 +464,10 @@ function sync(){
  get('editBody').textContent=config.body?'Поза · '+(catalog.geometry.templates[config.body.source]?.name||'Своя')+' · '+config.body.weight+' %':'Задать позу по точкам'
  get('editBody').classList.toggle('active',!!config.body)
  get('clearBody').hidden=!config.body
- get('size').disabled=config.media==='triptych'||!!config.body
- get('pose').disabled=!!config.body
- if(config.body){config.pose='free';config.size='square';get('pose').value='free';get('size').value='square'}
- get('identity').disabled=!config.first||!!config.look
+ get('size').disabled=config.media==='triptych'||controlled
+ get('pose').disabled=controlled
+ if(controlled){config.pose='free';config.size='square';get('pose').value='free';get('size').value='square'}
+ get('identity').disabled=!config.first||!!config.look||!!config.gesture
  for(const opt of get('mood').options)opt.disabled=!config.adult&&opt.value==='ahegao'
  for(const opt of get('outfit').options)opt.disabled=!config.adult&&['nude','lace'].includes(opt.value)
  for(const opt of get('pose').options)opt.disabled=!duo&&['embrace','kiss'].includes(opt.value)
@@ -473,15 +483,16 @@ function sync(){
  clear(get('sources'))
  for(const [key,label]of Object.entries(refNames)){
   if(key==='second'&&!duo||key==='look'&&['looks','acting'].includes(config.media))continue
+  if(key==='gesture'&&(!role||!config.first||config.look)||key==='look'&&config.gesture)continue
   const div=add(get('sources'),'div')
   const tok=config[key]
   const b=btn(div,'',()=>select(key),'refslot'+(tok?'':' empty'))
-  b.title=label
+  b.title=key==='gesture'?'Движение из другого кадра · Role Ref':label
   if(tok){
    if(tok.startsWith('card-'))add(b,'span','К','reficon')
    else image(b,tok,'')
    add(b,'span',studio.find(x=>x.id===tok)?.name||label)
-   const x=btn(div,'×',()=>{config[key]='';if(key==='first')config.second='';sync()},'remove')
+   const x=btn(div,'×',()=>{config[key]='';if(key==='first')config.second=config.gesture='';sync()},'remove')
    x.setAttribute('aria-label','Убрать образец «'+label+'»')
   }else{
    add(b,'span','+','reficon');add(b,'span',label)
@@ -492,6 +503,7 @@ function select(key){
  picker=key
  get('pickTitle').textContent=refNames[key]
  const list=get('options');clear(list)
+ get('cards').hidden=key==='gesture'
  get('cards').textContent='Карточки'
  get('cards').onclick=loadCards
  for(const r of catalog.runs){
@@ -499,11 +511,12 @@ function select(key){
   for(const f of r.frames){
    if(f.id==='page')continue
    const id=itemId(r,f)
+   if(key==='gesture'&&id===config.first)continue
    const b=btn(list,'',()=>accept(id))
    image(b,id,f.title);add(b,'span',f.title)
   }
  }
- if(!list.children.length)add(list,'p','Подходящих кадров пока нет. Создайте портрет или выберите подтверждённую карточку Character Studio.')
+ if(!list.children.length)add(list,'p',key==='gesture'?'Нужен ещё один кадр с одной фигурой в полный рост.':'Подходящих кадров пока нет. Создайте портрет или выберите подтверждённую карточку Character Studio.')
  if(!get('choose').open)get('choose').showModal()
 }
 async function loadCards(){
@@ -517,7 +530,10 @@ async function loadCards(){
   if(!list.children.length)add(list,'p','Нет подтверждённых карточек с оригиналами. Можно начать с описания или готового кадра.')
  }catch(e){add(list,'p',e.message)}
 }
-function accept(id){config[picker]=id;get('choose').close();sync()}
+function accept(id){
+ if(picker==='gesture'){config.body=null;config.identity='auto';get('identity').value='auto'}
+ config[picker]=id;get('choose').close();sync()
+}
 function useSelected(key){
  if(!frame||frame.id==='page')return
  if(current.request.adult&&!config.adult){get('adult').checked=true;config.adult=true}
@@ -547,7 +563,8 @@ function archive(){
  if(!catalog.runs.length)add(get('archive'),'small','Здесь появятся готовые кадры.')
 }
 function comparePose(request,p){
- if(!request.body || p.points?.length!==17)return
+ const source=request.body||p.sample?.body
+ if(!source || p.points?.length!==17)return
  const btnMap=btn(get('metrics'),'Сверить позу',()=>toggle(get('limbMap').hidden),'showMap')
  const hint=add(get('metrics'),'span','Голубая схема — задание. Кружок — совпало, крестик — смещение. Без метки — нет уверенности.','mapLegend')
  function toggle(on){
@@ -557,18 +574,19 @@ function comparePose(request,p){
   if(!on)return
   const ctx=el.getContext('2d')
   ctx.clearRect(0,0,1024,1024)
-  const target=request.body.points
+  const target=source.points
+  const skipped=i=>p.sample?.uncertain.includes(i)
   function line(a,b,color,w){
    ctx.strokeStyle=color;ctx.lineWidth=w;ctx.lineCap='round'
    ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()
   }
   ctx.shadowColor='#080c11';ctx.shadowBlur=6
-  for(const [a,b] of catalog.geometry.links)line(target[a],target[b],'#5cd8ff',5)
+  for(const [a,b] of catalog.geometry.links)if(!skipped(a)&&!skipped(b))line(target[a],target[b],'#5cd8ff',5)
   function dot(x,y,color,r){
    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()
    ctx.strokeStyle='#09141a';ctx.lineWidth=3;ctx.stroke()
   }
-  for(const t of target.slice(5))dot(t[0],t[1],'#5cd8ff',8)
+  for(let i=5;i<17;i++)if(!skipped(i))dot(target[i][0],target[i][1],'#5cd8ff',8)
   for(let i=5;i<17;i++){
    const [x,y,score]=p.points[i],t=target[i]
    const state=p.limbs?.[i-5] || (score<.36?'absent':Math.hypot(x-t[0],y-t[1])<=1024*.085?'hit':'miss')
@@ -616,7 +634,7 @@ function display(r,f){
   const p=q.pose
   const label=add(get('metrics'),'span',p.visible?'Поза · '+p.hits+'/'+p.of+' совпало · видно '+p.visible:'Поза не измерена',p.hits<8?'warn':'')
   comparePose(r.request,p)
-  label.title='Уверенно найдено '+p.visible+' из 12 суставов. Попадание означает расстояние до заданной точки не больше 8,5 % ширины. Это приблизительная оценка.'
+  label.title='Уверенно найдено '+p.visible+' из '+p.of+' суставов. Попадание означает расстояние до заданной точки не больше 8,5 % ширины. Это приблизительная оценка.'
  }else if(q.pose_error)add(get('metrics'),'span','Не удалось оценить положение тела','warn')
  if(q.status==='measured'){
   q.matches.forEach((v,i)=>{
