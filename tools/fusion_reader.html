@@ -35,7 +35,7 @@ function show(i){
   image.hidden=!current.url;el('open').hidden=image.hidden;el('msg').hidden=!image.hidden;
   if(current.url){image.src=current.url;el('open').href=current.url}
   else {image.removeAttribute('src');el('open').removeAttribute('href');el('msg').textContent='Обработка продолжается. Обновите список позднее.'}
-  el('note').textContent=[current.colour?'Цветной оригинал':current.url?'FLUX + MOSS':'В очереди',current.approved?'Уточнена ткань':'',current.review?'Проверьте контраст':''].filter(Boolean).join(' · ');
+  el('note').textContent=current.summary||[current.colour&&current.url?'Цветной оригинал':current.url?'FLUX + MOSS':'В очереди',current.approved?'Уточнена ткань':'',current.review?'Проверьте контраст':''].filter(Boolean).join(' · ');
   document.title=title.options[title.selectedIndex].text+' · '+current.name;
   location.hash=title.selectedIndex+'/'+i;
   window.scrollTo(0,0);
@@ -50,7 +50,7 @@ function choose(index){
 title.onchange=()=>choose(-1); pages.onchange=()=>show(pages.selectedIndex);
 el('back').onclick=()=>show(pages.selectedIndex-1);el('next').onclick=()=>show(pages.selectedIndex+1);
 el('refresh').onclick=()=>location.reload();
-el('compare').onclick=()=>{prior=!prior;image.src=prior?current.prior:current.url;el('compare').textContent=prior?'После согласования':'До согласования'};
+el('compare').onclick=()=>{prior=!prior;const url=prior?current.prior:current.url;image.src=url;el('open').href=url;el('compare').textContent=prior?'После согласования':'До согласования'};
 image.onclick=()=>image.classList.toggle('large');
 document.addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||e.altKey||e.ctrlKey||e.metaKey)return;
   if(e.key==='ArrowLeft')show(pages.selectedIndex-1);

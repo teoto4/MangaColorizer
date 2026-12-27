@@ -19,7 +19,7 @@ $python = (Resolve-Path -LiteralPath (Join-Path $root 'engine\python\python.exe'
 $guard = [IO.File]::Open((Join-Path $dir 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     $escapedJob = [Regex]::Escape($Job)
-    $pattern = 'tools[\\/]fusion_(donors|queue|library|shelf)\.py"?\s+"?' + $escapedJob + '(?:"|\s|$)'
+    $pattern = 'tools[\\/]fusion_(donors|queue|library|shelf|finish|release)\.py"?\s+"?' + $escapedJob + '(?:"|\s|$)'
     $workers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='python.exe'" | Where-Object {
         $_.ExecutablePath -eq $python -and ($_.CommandLine.Replace('\','/') -match $pattern)
     })
@@ -40,6 +40,8 @@ try {
                 'gpu' = "tools\fusion_queue.py $Job"
                 'assemble' = "tools\fusion_library.py $Job assemble --watch"
                 'reader' = "tools\fusion_shelf.py $Job --watch"
+                'finish' = "tools\fusion_finish.py $Job --watch"
+                'release' = "tools\fusion_release.py $Job --watch"
             }
             foreach ($stage in $cmds.Keys) {
                 $stem = Join-Path $dir ($stage + '-' + $now)
@@ -53,6 +55,11 @@ try {
             Write-Output ("Workers " + $workers.Count + ", pause requested " + (Test-Path -LiteralPath $stopFile))
             $progress = Join-Path $dir 'status.json'
             if (Test-Path -LiteralPath $progress) {Get-Content -Encoding utf8 -LiteralPath $progress}
+            $edition = Join-Path $dir 'release.json'
+            if (Test-Path -LiteralPath $edition) {
+                Write-Output 'Final local checks'
+                Get-Content -Encoding utf8 -LiteralPath $edition
+            }
         }
     }
 } finally {
