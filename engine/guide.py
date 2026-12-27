@@ -463,6 +463,9 @@ def serve(session,launch=True,start_page=''):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
+                    if (type(body.get('light_proof',False)) is not bool or
+                        (body.get('light_proof') is True and body.get('material_proof') is not True)):
+                        raise ValueError('Для светотени 1.9 требуется проверка материалов 1.8.')
                     if (type(body.get('material_proof',False)) is not bool or
                         (body.get('material_proof') is True and body.get('spatial_proof') is not True)):
                         raise ValueError('Модуль костюмов 1.8 требует проверки деталей 1.7.')
@@ -491,6 +494,8 @@ def serve(session,launch=True,start_page=''):
                             session.color_options['spatial_proof']=True
                         if body.get('material_proof') is True:
                             session.color_options['material_proof']=True
+                        if body.get('light_proof') is True:
+                            session.color_options['light_proof']=True
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})

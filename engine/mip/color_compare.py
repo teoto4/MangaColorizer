@@ -93,6 +93,8 @@ class Gallery:
             mode = 'MOSS+ 1.7'
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.8':
             mode = 'MOSS+ 1.8'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.9':
+            mode = 'MOSS+ 1.9'
         second = plus.get('second') or {}
         if not compact and second.get('secondary'):
             directory = work/'moss/plus/second'
@@ -143,13 +145,22 @@ class Gallery:
         if compact:
             counts.clear()
             review = (plus.get('press') or {}).get('review') or {}
-            if mode in ('MOSS+ 1.6','MOSS+ 1.7','MOSS+ 1.8') and review.get('prior'):
+            if mode in ('MOSS+ 1.6','MOSS+ 1.7','MOSS+ 1.8','MOSS+ 1.9') and review.get('prior'):
                 try:
                     variants['beforeproof'] = self._checked_layer(
                         record,work/'moss/plus/press/print.png',review['prior'])
                 except (OSError,ValueError):
                     unavailable.append('beforeproof')
-            if mode=='MOSS+ 1.8':
+            if mode=='MOSS+ 1.9':
+                light = review.get('exposure') or {}
+                if light.get('changed'):
+                    notes.append(f"Проверена светотень. Изменено {light['changed']:,} пикс.".replace(',',' '))
+                elif light.get('status') in ('no-evidence','abstained'):
+                    notes.append('Дополнительная светотень не потребовалась. Сохранены цвета 1.8.')
+                else:
+                    detail_warning = True
+                    notes.append('Светотень 1.9 пропущена. Сохранены цвета 1.8.')
+            if mode in ('MOSS+ 1.8','MOSS+ 1.9'):
                 for module,caption in [('costume','Сверка одежды'), ('complexion','Проверка кожи')]:
                     report = review.get(module) or {}
                     if report.get('changed'):
@@ -157,7 +168,7 @@ class Gallery:
                     elif report.get('status') in ('error','declined','unavailable','seam'):
                         detail_warning = True
                         notes.append(f'{caption} пропущена. Сохранены предыдущие цвета.')
-            if mode in ('MOSS+ 1.7','MOSS+ 1.8'):
+            if mode in ('MOSS+ 1.7','MOSS+ 1.8','MOSS+ 1.9'):
                 hand = review.get('open_hand',{})
                 if hand.get('changed'):
                     notes.append('Проверена окраска кисти по контуру и позе.')
@@ -182,7 +193,8 @@ class Gallery:
         wanted = MODES.get(requested,requested)
         config = job.get('config') or {}
         if requested=='moss_plus' and config.get('moss_checks') is True:
-            wanted = ('MOSS+ 1.8' if compact and config.get('material_proof') is True else
+            wanted = ('MOSS+ 1.9' if compact and config.get('light_proof') is True else
+                      'MOSS+ 1.8' if compact and config.get('material_proof') is True else
                       'MOSS+ 1.7' if compact and config.get('spatial_proof') is True else
                       'MOSS+ 1.6' if compact else 'MOSS+ 1.5' if config.get('print_finish') else
                       'MOSS+ 1.4.1' if config.get('skin_consensus') else 'MOSS+ 1.4')

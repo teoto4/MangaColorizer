@@ -11,7 +11,7 @@ VERSION = 'moss-plus-1.4'
 CONSENSUS_VERSION = 'moss-plus-1.4.1'
 
 
-def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False,proof=False,spatial=False,material=False):
+def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False,proof=False,spatial=False,material=False,light=False):
     """Pin optional resources to this run only. Never inherit a stale activation."""
     cfg.pop('moss_checks',None)
     cfg.pop('iris_profile',None)
@@ -20,6 +20,9 @@ def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False,p
     cfg.pop('color_proof',None)
     cfg.pop('spatial_proof',None)
     cfg.pop('material_proof',None)
+    cfg.pop('light_proof',None)
+    if type(light) is not bool or (light and material is not True):
+        raise ValueError('Для светотени 1.9 требуется проверка материалов 1.8.')
     if type(material) is not bool or (material and spatial is not True):
         raise ValueError('Модуль костюмов 1.8 требует проверки деталей 1.7.')
     if type(spatial) is not bool or (spatial and proof is not True):
@@ -48,6 +51,8 @@ def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False,p
         cfg['spatial_proof'] = True
     if material:
         cfg['material_proof'] = True
+    if light:
+        cfg['light_proof'] = True
 
 
 def eyes(root,folder,gray,draft,image,lock,page,rows,routes,trace,history,state,cfg,stop):

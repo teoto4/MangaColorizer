@@ -107,7 +107,7 @@ def open_page(root,record,original,entry,roster):
     source,after,info = atelier_color.read_run(root,path)
     raw = json.loads(_bytes(path,info['run']))
     if (info['page']!=entry['page'] or local(root/'input',Path(raw['source']))!=original
-            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4','moss-plus-1.4.1','moss-plus-1.5','moss-plus-1.6','moss-plus-1.7','moss-plus-1.8')
+            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4','moss-plus-1.4.1','moss-plus-1.5','moss-plus-1.6','moss-plus-1.7','moss-plus-1.8','moss-plus-1.9')
             or raw.get('independent') is not False
             or raw['config']['mode']!='chapter' or raw['config']['format']!='PNG'
             or raw.get('review_skipped') or raw.get('jpg')):
@@ -146,7 +146,7 @@ def open_page(root,record,original,entry,roster):
     gray = _map(moss,'scan',final['model']['scan'],size)
     lock = color_engine.protected(gray,raw)|color_engine.lettering(gray,raw)
     # Reconsidered margins may not become palette evidence or be corrected twice.
-    if info['engine'] in ('moss-plus-1.5','moss-plus-1.6','moss-plus-1.7','moss-plus-1.8'):
+    if info['engine'] in ('moss-plus-1.5','moss-plus-1.6','moss-plus-1.7','moss-plus-1.8','moss-plus-1.9'):
         for box in [*raw.get('boxes',[[],[]])[1],*[q['rect'] for q in layout.get('texts',[])]]:
             _box(box,size)
             x,y,r,b = box

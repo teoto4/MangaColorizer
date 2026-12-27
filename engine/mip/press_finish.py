@@ -318,6 +318,7 @@ def refine(
     state=None,
     strength=None,
     unaltered=None,
+    auxiliary=None,
 ):
     """Called inside the local project GPU reservation after a verified 1.4.1 result."""
     start = time.monotonic()
@@ -422,18 +423,20 @@ def refine(
             from . import press_review
             out, final, review = press_review.apply(
                 root, directory, page, out, fields.get('skin'), raw, draft, eyes, checks,
-                panels, prior, fields['sealed'], final, job, stop, state=state,
+                panels, prior, fields['sealed'], final, job, stop, state=state, auxiliary=auxiliary,
             )
         except Exception as exc:
             review = dict(
                 status='cancelled' if isinstance(exc, InterruptedError) else 'fallback',
-                requested=('moss-plus-1.8' if cfg.get('material_proof') is True else
+                requested=('moss-plus-1.9' if cfg.get('light_proof') is True else
+                           'moss-plus-1.8' if cfg.get('material_proof') is True else
                            'moss-plus-1.7' if cfg.get('spatial_proof') is True else 'moss-plus-1.6'),
                 changed=0,
                 reason=str(exc) or type(exc).__name__,
             )
         data['review'] = review
-        for key, name in (('open_hand', 'кисти'), ('complexion', 'кожа'), ('costume', 'одежда')):
+        for key, name in (('open_hand', 'кисти'), ('complexion', 'кожа'), ('costume', 'одежда'),
+                          ('exposure', 'светотень')):
             detail = review.get(key) or {}
             if detail.get('status') in ('error', 'declined', 'unavailable', 'insufficient-memory', 'budget', 'seam'):
                 print(f"MOSS+ · проверка пропущена ({name}) · {detail['status']}", flush=True)

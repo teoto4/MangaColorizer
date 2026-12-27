@@ -14,6 +14,7 @@ from .runtime import digest, local
 VERSION = press_proof.VERSION
 SPATIAL = 'moss-plus-1.7'
 MATERIAL = 'moss-plus-1.8'
+LIGHT = 'moss-plus-1.9'
 
 
 def _save(directory, name, array):
@@ -74,16 +75,20 @@ def apply(
     stop,
     *,
     state=None,
+    auxiliary=None,
 ):
     """Preserve the latest complete stage even on late cancellation or IO failure."""
     start = time.monotonic()
     requested = job.get('config', {}).get('spatial_proof', False)
     material = job.get('config', {}).get('material_proof', False)
+    light = job.get('config', {}).get('light_proof', False)
     try:
         if (
             type(requested) is not bool
             or type(material) is not bool
             or (material and not requested)
+            or type(light) is not bool
+            or (light and not material)
         ):
             raise ValueError('Недопустимый режим дополнительной проверки')
         if job.get('config', {}).get('color_proof') is not True:
@@ -109,13 +114,20 @@ def apply(
             if material:
                 from . import press_material
 
-                spatial = press_material.Material(
-                    root, field, state=None if job.get('independent') else state
-                )
+                history = None if job.get('independent') else state
                 modules.append(press_material)
+                if light:
+                    from . import press_atelier
+
+                    spatial = press_atelier.Atelier(
+                        root, field, state=history, checks=checks, panels=panels, auxiliary=auxiliary
+                    )
+                    modules.append(press_atelier)
+                else:
+                    spatial = press_material.Material(root, field, state=history)
             else:
                 spatial = press_spatial.Spatial(root)
-            if spatial.version != (MATERIAL if material else SPATIAL):
+            if spatial.version != (LIGHT if light else MATERIAL if material else SPATIAL):
                 raise ValueError('Изменилась версия проверки')
             modules.extend((press_spatial, *spatial.modules))
             options['spatial'] = spatial
@@ -162,7 +174,7 @@ def apply(
             previous,
             _failure(
                 exc,
-                requested=MATERIAL if material else SPATIAL if requested else VERSION,
+                requested=LIGHT if light else MATERIAL if material else SPATIAL if requested else VERSION,
                 seconds=round(time.monotonic() - start, 3),
             ),
         )
@@ -186,7 +198,7 @@ def verify_paper(record, job, g, image, legacy):
     plus = result.get('moss_plus', {})
     paper = plus.get('press', {}).get('review', {}).get('lettering', {})
     if (
-        result.get('version') not in (VERSION, SPATIAL, MATERIAL)
+        result.get('version') not in (VERSION, SPATIAL, MATERIAL, LIGHT)
         or not paper.get('changed')
         or job.get('config', {}).get('color_proof') is not True
     ):
@@ -211,10 +223,11 @@ def verify_paper(record, job, g, image, legacy):
     if (
         full['version'] != result['version']
         or (
-            result['version'] in (SPATIAL, MATERIAL)
+            result['version'] in (SPATIAL, MATERIAL, LIGHT)
             and (
                 job.get('config', {}).get('spatial_proof') is not True
-                or (result['version'] == MATERIAL) != (job['config'].get('material_proof') is True)
+                or (result['version'] in (MATERIAL, LIGHT)) != (job['config'].get('material_proof') is True)
+                or (result['version'] == LIGHT) != (job['config'].get('light_proof') is True)
                 or full['press']['review']['version'] != result['version']
                 or plus.get('version') != result['version']
             )

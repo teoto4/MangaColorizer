@@ -218,6 +218,12 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         version = moss_checks.CONSENSUS_VERSION if retained is not None else moss_checks.VERSION
     if job['config'].get('print_finish') is True and retained is not None:
         print('MOSS+ · восстанавливаю свет и проверяю детали',flush=True)
+        # Reuse the in-memory control from this invocation only. The optional
+        # light layer will check its source against both earlier reports.
+        auxiliary = None
+        if (job['config'].get('light_proof') is True and second.get('status')=='abstained'
+                and 'source' in retained and 'match' in retained):
+            auxiliary = retained['source'],retained['match']
         retained.clear()
 
         def finish():
@@ -234,7 +240,7 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
             image,updated,log = press_finish.refine(
                 root,folder,gray,base,result,lock,panels,labels,materials,owners,claims,
                 rows,layout,reports,checks,raw,draft,observations,cache,job,precise_sha256,stop,
-                state=state,strength=strength,unaltered=first)
+                state=state,strength=strength,unaltered=first,auxiliary=auxiliary)
             next_state = press_pattern.publish(state,page,log['patterns']['observed'],
                                                model.get('revision'))
             review = log.get('review') or {}
