@@ -7,6 +7,8 @@ import numpy as np
 from . import moss_second, moss_light as ml, press_garment, press_material, press_spatial
 from . import press_islands, press_tint, press_relief_guard as guard, press_exposure
 from . import press_pigment as pg, press_atmosphere, panel_evidence
+from . import press_glaze, press_streak, press_panel_link
+from . import press_stream_rims, press_stream_film, press_stream_sam
 
 VERSION = "moss-plus-1.9"
 
@@ -92,6 +94,12 @@ class Atelier(press_material.Material):
         press_atmosphere,
         panel_evidence,
         panel_evidence.scene,
+        press_glaze,
+        press_streak,
+        press_panel_link,
+        press_stream_film,
+        press_stream_rims,
+        press_stream_sam,
     )
 
     def __init__(self, root, skin, *, state=None, panels, checks, auxiliary=None):
@@ -99,6 +107,7 @@ class Atelier(press_material.Material):
         self.panels = panels
         self.checks = checks
         self.auxiliary = auxiliary
+        self.reading = None
 
     def _materials(self, page, base, old, held, draft, previous, validate, stop):
         g = page.g
@@ -236,6 +245,41 @@ class Atelier(press_material.Material):
         report["proposed"] = report.get("proposed", 0) + evidence.get("proposed", 0)
         return result, checked, report
 
+    def _film(self, page, base, old, held, material, draft, previous, validate, stop):
+        """Keep all earlier accepted changes, including lettering and exposure."""
+        pg._poll(stop)
+        if draft is None or self.skin is None:
+            return material, previous, dict(status="unavailable", changed=0)
+        keep = held | np.any(old != material, axis=2) | page.lock
+        original = material.view()
+        original.setflags(write=False)
+        trial, note = press_glaze.proposal(
+            self.root,
+            page,
+            original,
+            base,
+            keep,
+            self.skin,
+            _grid(draft, page.g),
+            self.reading,
+            stop,
+        )
+        pg._poll(stop)
+        if trial is original and not note["changed"]:
+            return material, previous, note
+        mask = _check(page, base, material, keep, trial)
+        if (
+            note["status"] != "hypothesis"
+            or note["changed"] != int(mask.sum())
+            or not np.array_equal(ml.luma(material), ml.luma(trial))
+        ):
+            raise ValueError("Нарушена граница цветной плёнки")
+        _check(page, base, old, held, trial)
+        guard.taper.check(page.g, material, trial)
+        guard.taper.check(page.g, old, trial)
+        verified = _validate(validate, trial, previous)
+        return trial, verified, note
+
     def details(self, page, base, image, pairs, occupied, draft, previous, validate, stop):
         old, earlier, log = super().details(
             page, base, image, pairs, occupied, draft, previous, validate, stop
@@ -254,4 +298,19 @@ class Atelier(press_material.Material):
             report = dict(status="declined", reason=str(exc) or type(exc).__name__, changed=0)
         report["seconds"] = round(time.monotonic() - start, 3)
         log["exposure"] = report
+        if (
+            self.reading
+            and self.reading.get("signals")
+            and report["status"] in ("hypothesis", "no-evidence", "abstained")
+        ):
+            start = time.monotonic()
+            try:
+                result, checked, glaze = self._film(
+                    page, base, old, held, result, draft, checked, validate, stop
+                )
+            except InterruptedError:
+                raise
+            except Exception as exc:
+                glaze = dict(status="declined", reason=type(exc).__name__, changed=0)
+            log["glaze"] = dict(glaze, seconds=round(time.monotonic() - start, 3))
         return result, checked, log
