@@ -36,6 +36,15 @@ class Gallery:
         self.assets[key] = (base.resolve(),path,sha)
         return key
 
+    def _checked_layer(self,record,path,sha):
+        # Omit an already changed optional layer while keeping a readable final.
+        # The server verifies again when a client actually requests its bytes.
+        preview = local(record,path)
+        with preview.open('rb') as original:
+            if hashlib.file_digest(original,'sha256').hexdigest()!=sha:
+                raise ValueError('Изменилось изображение до проверки.')
+        return self.image(record,preview,sha)
+
     def add_run(self,record):
         logs = self.root/'Logs'
         record = local(logs,Path(record))
@@ -52,6 +61,7 @@ class Gallery:
         scan = self.image(self.root/'input',source,job['source_hash'])
         result = self.image(self.root/'Result',output,job['output_hash'])
         variants = dict(scan=scan)
+        compact = (job.get('config') or {}).get('color_proof') is True
         unavailable = []
         for name,file,sha in [
             ('legacy',work/'legacy.png',report.get('legacy_sha256')),
@@ -59,9 +69,12 @@ class Gallery:
             ('context',work/'context-2.1.png',report.get('context_sha256')),
             ('raw',work/'moss'/'raw.png',moss.get('draft',{}).get('sha256')),
             ('moss',work/'moss'/'baseline.png',moss.get('baseline_sha256'))]:
+            if compact and name!='moss':
+                continue
             if sha is not None and sha!=job['output_hash']:
                 try:
-                    variants[name] = self.image(logs,file,sha)
+                    variants[name] = (self._checked_layer(record,file,sha) if compact else
+                                      self.image(logs,file,sha))
                 except (ValueError,OSError):
                     unavailable.append(name)
         # Old recordings keep their actual version label, even after an upgrade.
@@ -74,8 +87,10 @@ class Gallery:
             mode = 'MOSS+ 1.4.1'
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.5':
             mode = 'MOSS+ 1.5'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.6':
+            mode = 'MOSS+ 1.6'
         second = plus.get('second') or {}
-        if second.get('secondary'):
+        if not compact and second.get('secondary'):
             directory = work/'moss/plus/second'
             try:
                 receipt = local(record,directory/'raw.json').read_bytes()
@@ -93,7 +108,7 @@ class Gallery:
                 except (OSError,ValueError):
                     unavailable.append('prior')
         hands = plus.get('hands') or {}
-        if hands.get('status')=='applied':
+        if not compact and hands.get('status')=='applied':
             try:
                 variants['beforehands'] = self.image(record,work/'moss/plus/hands/prior.png',hands['prior'])
             except (OSError,ValueError,KeyError):
@@ -111,18 +126,31 @@ class Gallery:
             item = plus.get(step) or {}
             n = item.get('changed',item.get('pixels',0))
             counts[alias] = n
-            if item.get('prior') and n:
+            if not compact and item.get('prior') and n:
                 try:
-                    preview = local(record,work/'moss/plus'/step/'prior.png')
-                    with preview.open('rb') as origin:
-                        if hashlib.file_digest(origin,'sha256').hexdigest()!=item['prior']:
-                            raise ValueError('Изменилось изображение до проверки.')
-                    variants[alias] = self.image(record,preview,item['prior'])
+                    variants[alias] = self._checked_layer(
+                        record,work/'moss/plus'/step/'prior.png',item['prior'])
                     notes.append(f'{caption} · цвет уточнён на {n:,} пикс.'.replace(',',' '))
                 except (OSError,ValueError):
                     unavailable.append(alias)
             if step=='eyes' and item.get('status')=='no-profile':
                 notes.append('Проверка глаз пропущена. Нет активного локального профиля.')
+        if compact:
+            counts.clear()
+            review = (plus.get('press') or {}).get('review') or {}
+            if mode=='MOSS+ 1.6' and review.get('prior'):
+                try:
+                    variants['beforeproof'] = self._checked_layer(
+                        record,work/'moss/plus/press/print.png',review['prior'])
+                except (OSError,ValueError):
+                    unavailable.append('beforeproof')
+            paper = review.get('lettering') or {}
+            if paper.get('changed'):
+                notes.append('Восстановлен цвет рядом с репликами. Сравните края букв и контуры.')
+            if paper.get('status') in ('fallback','cancelled','not-installed'):
+                notes.append('Дополнительная сверка границ реплик пропущена.')
+            if review.get('status')=='unchanged':
+                notes.append('После сверки оставлен цвет версии 1.5.')
         variants['result'] = result
         if 'beforehands' in variants:
             for item in hands.get('proposals',[]):
@@ -132,7 +160,7 @@ class Gallery:
         wanted = MODES.get(requested,requested)
         config = job.get('config') or {}
         if requested=='moss_plus' and config.get('moss_checks') is True:
-            wanted = ('MOSS+ 1.5' if config.get('print_finish') else
+            wanted = ('MOSS+ 1.6' if compact else 'MOSS+ 1.5' if config.get('print_finish') else
                       'MOSS+ 1.4.1' if config.get('skin_consensus') else 'MOSS+ 1.4')
         if actual!=requested or requested=='moss_plus' and config.get('moss_checks') is True and wanted!=mode:
             notes.append(f'Запрошен {wanted}. Сохранён {mode}.')
@@ -177,7 +205,8 @@ class Gallery:
                 pass
         boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
         self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
-            mode=mode,warning=actual!=requested or bool(plus.get('warnings')),notes=notes,
+            mode=mode,warning=actual!=requested or bool(plus.get('warnings')) or compact and wanted!=mode,
+            notes=notes,compact=compact,
             changes=color_changes.describe(self.read,variants,counts),
             stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),
                        portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,

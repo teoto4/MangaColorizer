@@ -11,7 +11,7 @@ from PIL import Image
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'engine'))
 import paint
-import registration
+from mip.bridge import printed_area
 
 def read_job(record):
     if (record/'error.txt').is_file():raise ValueError(f'Failed page {record}')
@@ -30,8 +30,11 @@ def read_job(record):
         if image.format!='PNG':raise ValueError('Expected PNG')
         rgb=np.asarray(image.convert('RGB'))
     g=paint.read(Path(meta['source']))
-    mask=registration.protect_text(g,meta['boxes'])
-    if rgb.shape!=(*g.shape,3) or np.any(rgb[mask]!=g[mask,None]):
+    if rgb.shape!=(*g.shape,3):raise ValueError(f'Unexpected dimensions in {record}')
+    mask,released=printed_area(record,meta,g,rgb)
+    if released is not None:
+        mask=mask & ~released
+    if np.any(rgb[mask]!=g[mask,None]) or np.any(rgb[g<=32]!=g[g<=32,None]):
         raise ValueError(f'Original ink or protected areas changed in {record}')
     return meta,rgb,g,mask
 

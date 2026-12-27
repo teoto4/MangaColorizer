@@ -79,7 +79,7 @@ function mark(){dirty=true;if($('#saved'))$('#saved').textContent='Есть не
 function step(t,title,hint){el(V,'div',t,'step');el(V,'h1',title);el(V,'p',hint)}
 let castChoice
 async function pick(){
- clear();const {groups,preset:stored,color_engine,color_generator,personal,cast_ready,judge_ready,eyes_ready}=await api('pick'),names=Object.keys(groups)
+ clear();const {groups,preset:stored,color_engine,color_generator,personal,cast_ready,judge_ready,eyes_ready,lettering_ready}=await api('pick'),names=Object.keys(groups)
  const preset=castChoice||stored
  step(personal?'Подготовка':'Автоматическая раскраска','Какие страницы раскрасить?',personal?'Выберите папку из Input. Сохранённые ответы главы доступны и при раскраске отдельных страниц.':'Выберите папку из Input. Цвета и освещение определяются по оригиналам без анкет, карточек Studio и памяти Fix.')
  if(!names.length){el(V,'p','Добавьте страницы в Input и заново откройте Guide.cmd.');return}
@@ -88,9 +88,9 @@ async function pick(){
  const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],castChoice?.mode||'auto')
  const colorRow=box(card,'picker')
  const engines=[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']]
- if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.3 · персонажи, границы и свет · тест'],['moss_next','MOSS+ 1.4 · дополнительно кожа и глаза · тест'])
+ if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.3 · персонажи, границы и свет · тест'],['moss_next','MOSS+ 1.4–1.5 · кожа, глаза и свет · тест'],['moss_review','MOSS+ 1.6 · цвет, тени и границы · тест'])
  const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,
-    castChoice?.moss_checks?'moss_next':castChoice?.color_engine||(!personal&&['#moss','#moss_plus','#moss_next'].includes(location.hash)?location.hash.slice(1):color_engine))
+    castChoice?.color_proof?'moss_review':castChoice?.moss_checks?'moss_next':castChoice?.color_engine||(!personal&&['#moss','#moss_plus','#moss_next','#moss_review'].includes(location.hash)?location.hash.slice(1):color_engine))
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],castChoice?.color_generator||color_generator)
  const colorHelp=el(card,'p','','file-help')
@@ -114,7 +114,12 @@ async function pick(){
    skinBox.hidden=printBox.hidden=engine.value!=='moss_next'
    skinCheck.disabled=printCheck.checked
    if(printCheck.checked)skinCheck.checked=true
-   model.style.display=['legacy','context','moss','moss_plus','moss_next'].includes(engine.value)?'none':''
+   model.style.display=['legacy','context','moss','moss_plus','moss_next','moss_review'].includes(engine.value)?'none':''
+   if(engine.value==='moss_review'){
+     colorHelp.textContent='Сверяет тени и пропуски цвета с оригиналом. Включает проверки 1.5. При сбое сохраняет последний проверенный результат в PNG. '+
+       (lettering_ready?'Проверка краёв реплик включена.':'Без проверки краёв реплик. Для неё нужен пакет Lettering из Restore-Context.ps1.')
+     return
+   }
    if(engine.value==='moss_next'){
      colorHelp.textContent='После MOSS+ 1.3 проверяет холодные пятна внутри одного участка кожи. '+(eyes_ready?'Сравнивает оттенки глаз на одном лице и на соседних страницах.':'Проверка глаз пропущена. Нет активного локального профиля глаз.')+' Сохраняет промежуточный результат, если меняет цвет. Нужен вывод в PNG.'
      return
@@ -134,10 +139,13 @@ async function pick(){
    colorHelp.textContent=engine.value==='legacy'?'Знакомая раскраска Start.':(engine.value==='precise'?'Ближе к яркости оригинала. На светлых участках цвет может быть мягче.':'Выразительнее свет и тени. Для проверки линий сравните с Precise.')+' Контрольный вариант сохраняется в Logs.'
  }
  engine.onchange=()=>{colorChanged();sync()};colorChanged()
- const setup=()=>({color_engine:engine.value==='moss_next'?'moss_plus':engine.value,moss_checks:engine.value==='moss_next',
-    skin_consensus:engine.value==='moss_next'&&(printCheck.checked||skinCheck.checked),
-    print_finish:engine.value==='moss_next'&&printCheck.checked,
-    book_palette:bookCheck.checked&&!bookCheck.disabled,color_generator:['context','moss','moss_plus','moss_next'].includes(engine.value)?'flux':generator.value})
+ const setup=()=>{
+   const proof=engine.value==='moss_review',next=engine.value==='moss_next'
+   return {color_engine:next||proof?'moss_plus':engine.value,moss_checks:next||proof,
+    skin_consensus:proof||next&&(printCheck.checked||skinCheck.checked),
+    print_finish:proof||next&&printCheck.checked,color_proof:proof,
+    book_palette:bookCheck.checked&&!bookCheck.disabled,color_generator:['context','moss','moss_plus','moss_next','moss_review'].includes(engine.value)?'flux':generator.value}
+ }
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
  el(row,'div',null,'spacer')
@@ -177,7 +185,7 @@ async function pick(){
    const chain=n>1&&parts.every((p,i)=>p&&p[1]===parts[0][1]&&p[3]===parts[0][3]&&(!i||+p[2]===+parts[i-1][2]+1))
    const chapter=/^(full[ _-]?manga(?:[ _-]+original)?|chapter|глава|манга)([ _-]*\d+)?$/i.test(chooser.value.split(/[\\/]/).pop())
    const split=mode.value==='single'||(mode.value==='auto'&&!chain&&!chapter)
-   const bookVisible=['moss_plus','moss_next'].includes(engine.value)&&cast_ready&&!personal
+   const bookVisible=['moss_plus','moss_next','moss_review'].includes(engine.value)&&cast_ready&&!personal
    bookBox.hidden=!bookVisible
    bookCheck.disabled=!bookVisible||split||n<4
    if(bookCheck.disabled)bookCheck.checked=false

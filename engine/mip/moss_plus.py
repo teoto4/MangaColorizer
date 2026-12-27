@@ -132,7 +132,7 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
         root,folder,gray,draft,labels,layout,job,stop),(labels,dict(status='unavailable')))
     routes,light = _optional(warnings,'light',lambda:panel_light.inspect(
         root,gray,layout,job,info,cache,getattr(context,'next_scan',None),stop=stop),
-        ({},dict(status='unavailable')))
+        ({},dict(status='unavailable',rows=[])))
     if stop():
         raise InterruptedError('MOSS+ остановлен')
     detections,proof = [],{}

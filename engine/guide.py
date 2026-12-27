@@ -422,7 +422,15 @@ def serve(session,launch=True,start_page=''):
                             eyes_ready=bool(rev and eye.version_path(ROOT,rev).is_file())
                         except (OSError,ValueError,TypeError,KeyError):
                             eyes_ready=False
+                        lettering_ready=False
+                        if not session.personal:
+                            try:
+                                from mip import press_bubbles
+                                lettering_ready=press_bubbles.available(ROOT)
+                            except (OSError,ValueError,ImportError,MemoryError):
+                                pass
                         return self.reply(dict(groups=session.groups,preset=session.preset,personal=session.personal,cast_ready=cast_ready,eyes_ready=eyes_ready,
+                            lettering_ready=lettering_ready,
                             judge_ready=cast_ready and portrait_judge.available(ROOT),
                             color_engine=cfg.get('color_engine','legacy'),color_generator=cfg.get('color_generator','flux')))
                     if key=='data' and phase=='ready':
@@ -455,6 +463,9 @@ def serve(session,launch=True,start_page=''):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
+                    if (type(body.get('color_proof',False)) is not bool or
+                        (body.get('color_proof') is True and body.get('print_finish') is not True)):
+                        raise ValueError('Для MOSS+ 1.6 сначала включите проверку света.')
                     if (type(body.get('print_finish',False)) is not bool or
                         (body.get('print_finish') is True and body.get('skin_consensus') is not True)):
                         raise ValueError('Для света и деталей нужны проверки кожи.')
@@ -468,6 +479,8 @@ def serve(session,launch=True,start_page=''):
                             session.color_options['skin_consensus']=True
                         if body.get('print_finish') is True:
                             session.color_options['print_finish']=True
+                        if body.get('color_proof') is True:
+                            session.color_options['color_proof']=True
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})
@@ -606,4 +619,5 @@ def serve(session,launch=True,start_page=''):
 if __name__=='__main__':
     serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv,
           'atelier' if '--atelier' in sys.argv else 'studio' if '--studio' in sys.argv else
+          '#moss_review' if '--moss-review' in sys.argv else
           '#moss_next' if '--moss-next' in sys.argv else '#moss_plus' if '--moss-plus' in sys.argv else '#moss' if '--moss' in sys.argv else '')

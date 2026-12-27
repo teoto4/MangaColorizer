@@ -11,12 +11,15 @@ VERSION = 'moss-plus-1.4'
 CONSENSUS_VERSION = 'moss-plus-1.4.1'
 
 
-def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False):
+def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False,proof=False):
     """Pin optional resources to this run only. Never inherit a stale activation."""
     cfg.pop('moss_checks',None)
     cfg.pop('iris_profile',None)
     cfg.pop('skin_consensus',None)
     cfg.pop('print_finish',None)
+    cfg.pop('color_proof',None)
+    if type(proof) is not bool or (proof and finish is not True):
+        raise ValueError('Для MOSS+ 1.6 требуется проверка света и деталей 1.5.')
     if type(finish) is not bool or (finish and consensus is not True):
         raise ValueError('Уточнение света требует предварительной сверки кожи.')
     if type(consensus) is not bool or (consensus and requested is not True):
@@ -33,6 +36,8 @@ def configure(root,cfg,requested,mode,*,jpg=False,consensus=False,finish=False):
         cfg['skin_consensus'] = True
     if finish:
         cfg['print_finish'] = True
+    if proof:
+        cfg['color_proof'] = True
 
 
 def eyes(root,folder,gray,draft,image,lock,page,rows,routes,trace,history,state,cfg,stop):

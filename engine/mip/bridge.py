@@ -44,6 +44,15 @@ class Panels:
         return Output("layout", dict(size=list(gray.shape[::-1]), panels=panels, text=text), (version,))
 
 
+def printed_area(record, job, gray, rgb):
+    """Reuse the exact same audit for published and temporary replay PNGs."""
+    original = registration.protect_text(gray, job['boxes'])
+    if job.get('color_pass', {}).get('version') != 'moss-plus-1.6':
+        return original, None
+    from .press_review import verify_paper
+    return original, verify_paper(record, job, gray, rgb, original)
+
+
 def audit_png(root: Path, record: Path):
     """Check actual pixels. Do not assign current weights to a historical run."""
     file = local(root / "Logs", record)
@@ -63,7 +72,7 @@ def audit_png(root: Path, record: Path):
         if image.format != "PNG" or image.size != gray.shape[::-1]:
             raise ValueError("Expected a matching lossless PNG")
         rgb = np.asarray(image.convert("RGB"))
-    mask = registration.protect_text(gray, job["boxes"])
+    mask, released = printed_area(file.parent, job, gray, rgb)
     changed = np.any(rgb != gray[:, :, None], axis=2)
     evidence = dict(source="legacy.audit-v1", record_hash=hashlib.sha256(raw).hexdigest(),
                     page=job["source_hash"], seed=job["config"].get("seed"), parameters=job["config"],
@@ -72,4 +81,12 @@ def audit_png(root: Path, record: Path):
     metrics = dict(output_hash=job["output_hash"], protected=int(mask.sum()),
                    protected_errors=int((mask & changed).sum()), ink_errors=int(((gray <= 32) & changed).sum()),
                    same_manifest=job.get("artifacts") == digest(root / "artifacts.json"))
+    if released is not None:
+        metrics.update(legacy_protected=metrics['protected'],
+                       legacy_differences=metrics['protected_errors'],
+                       reclassified=int(released.sum()))
+        remaining = mask & ~released
+        metrics.update(protected=int(remaining.sum()),
+                       protected_errors=int((remaining & changed).sum()))
+        evidence.update(source='moss-plus.audit-v2',lettering='verified')
     return metrics, evidence

@@ -10,12 +10,11 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
-from mip.bridge import Panels, audit_png
+from mip.bridge import Panels, audit_png, printed_area
 from mip.contracts import Context, execute
 from mip.knowledge import Knowledge
 from mip.runtime import Registry, Runtime, local
 import paint
-import registration
 import review
 
 
@@ -55,12 +54,14 @@ def replay(folder, temp):
     if review.publish(entries, ROOT, paint.read):
         raise RuntimeError("Review failed")
     differences = False
-    for (_, job, _), target in zip(entries, targets):
+    for (record, job, _), target in zip(entries, targets):
         warnings = [k for k in ("review_error", "surface_error", "scene_warning") if k in job]
         with Image.open(job["output"]) as image, Image.open(target) as saved:
             rgb, old = np.asarray(image.convert("RGB")), np.asarray(saved.convert("RGB"))
         gray = paint.read(Path(job["source"]))
-        mask = registration.protect_text(gray, job["boxes"])
+        mask, released = printed_area(record, job, gray, rgb)
+        if released is not None:
+            mask = mask & ~released
         changed = int(np.any(rgb != old, axis=2).sum())
         bad = int(np.any(rgb[mask] != gray[mask, None], axis=1).sum())
         print(target.name, "RGB changes", changed, "protected errors", bad, "warnings", warnings)

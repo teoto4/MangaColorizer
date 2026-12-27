@@ -1,5 +1,18 @@
 # Реестр моделей
 
+## Геометрия реплик · Bubble Pop
+
+| Поле | Значение |
+|---|---|
+| Источник | [letmutex/bubble-pop](https://github.com/letmutex/bubble-pop/tree/c3014907d73f762621a671e85acd4315f4493a95) · [веса ONNX](https://github.com/letmutex/bubble-pop/blob/c3014907d73f762621a671e85acd4315f4493a95/web-demo/assets/model.onnx) |
+| Ревизия | `c3014907d73f762621a671e85acd4315f4493a95` |
+| Модель | `models/lettering/balloon.onnx`, 3 752 020 байт, SHA-256 `96f55109b4bc5435565ced0e3a71f39442d31746e1e49c5f532d0328e8a4fe40` |
+| Условия | [Apache 2.0](https://github.com/letmutex/bubble-pop/blob/c3014907d73f762621a671e85acd4315f4493a95/LICENSE), локальная копия в `models/lettering/LICENSE`. Лицензия модели не определяет права на мангу. |
+| Исполнение | ONNX Runtime, CPU, до двух потоков внутри графа. Сеанс только на время оценки скана. Дополнительные веса в видеопамять не загружаются. |
+| Область применения | Опциональный проход MOSS+ 1.6. Выделение облачков на исходном сером изображении. Не распознаёт текст или смысл реплик. |
+
+Скан масштабируется с сохранением пропорций, свободное место дополняется белым. Вход NHWC 1 × 1024 × 768 × 1. Для нормализации используются 0,449 и 0,226. Карта содержит округлённые оценки каналов 0 и 2. Обработка описана в [press_bubbles.py](engine/mip/press_bubbles.py) и основана на [публичном примере](https://github.com/letmutex/bubble-pop/blob/c3014907d73f762621a671e85acd4315f4493a95/inference.py). Для восстановления есть отдельная команда в [MOSS.md](MOSS.md).
+
 ## Отдельная проба MOSS MangaColorist v1
 
 Опциональная установка через `.\Restore-Context.ps1 -MossProbe`. Отдельная проверка — `.\Restore-Context.ps1 -MossProbe -VerifyOnly`. Манифест `Config/moss-probe.json` фиксирует три файла суммарным объёмом 20 061 499 292 байта. Нужна также локальная среда Studio с поддержкой MOSS Image в ComfyUI и основной VAE FLUX.2. В штатный проход пакет не загружается.

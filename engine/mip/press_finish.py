@@ -119,7 +119,7 @@ def read_pairs(root, folder, page, profile):
     return list(zip(result['sites'], fields))
 
 
-def read_fabric(folder, page):
+def read_fabric(folder, page, *, fields=None):
     proof = page.reports.get('model', {})
     if proof.get('status') != 'hypothesis':
         return None
@@ -135,6 +135,9 @@ def read_fabric(folder, page):
         raise ValueError('Не совпал профиль материалов')
     data = surface_maps.read_field(where, 0, log, proof['scan'])
     values = cv2.resize(data, page.g.shape[::-1])
+    if fields is not None:
+        from .skin_conflicts import _margin
+        fields['skin'] = _margin(values)
     return values[:, :, 3] - np.max(values[:, :, :3], axis=2)
 
 
@@ -221,6 +224,7 @@ def render(
     draft=None,
     evidence=None,
     previous=(),
+    fields=None,
 ):
     """Single deterministic evaluation, without publication or updates to colour memory."""
     _poll(stop)
@@ -231,6 +235,8 @@ def render(
     saved = replace(guarded, candidate=keyed, lock=guarded.lock | chosen)
     corrected, mask, eye_log = press_sclera.clean(saved, eyes)
     active = replace(saved, candidate=corrected, lock=saved.lock | mask)
+    if fields is not None:
+        fields['sealed'] = active.lock
     image, tone = press_light.light_pass(active, raw, stop, aligned=draft)
     _poll(stop)
     lit = image
@@ -333,7 +339,8 @@ def refine(
     directory.mkdir()
     prior, history = accepted(folder, page)
     eyes = read_pairs(root, folder, page, cfg['iris_profile'])
-    margin = read_fabric(folder, page)
+    fields = {} if cfg.get('color_proof') is True else None
+    margin = read_fabric(folder, page, fields=fields)
 
     def load(windows):
         return press_detail.extra_fields(
@@ -358,6 +365,7 @@ def refine(
         draft=draft,
         evidence=evidence,
         previous=previous,
+        fields=fields,
     )
     if digest(precise) != precise_sha256:
         raise ValueError('Изменился основной слой')
@@ -390,4 +398,27 @@ def refine(
         code={p.stem: digest(p) for p in [Path(__file__), *components]},
         seconds=round(time.monotonic() - start, 3),
     )
+    if fields is not None:
+        print('MOSS+ · проверяю совпадение цвета, теней и реплик', flush=True)
+        # Keep the verified print even when an optional module cannot import.
+        try:
+            from . import press_review
+            out, final, review = press_review.apply(
+                root, directory, page, out, fields.get('skin'), raw, draft, eyes, checks,
+                panels, prior, fields['sealed'], final, job, stop,
+            )
+        except Exception as exc:
+            review = dict(
+                status='cancelled' if isinstance(exc, InterruptedError) else 'fallback',
+                requested='moss-plus-1.6',
+                changed=0,
+                reason=str(exc) or type(exc).__name__,
+            )
+        data['review'] = review
+        if review['status'] in ('hypothesis', 'unchanged'):
+            data['version'] = review['version']
+        else:
+            print('Оставляю проверенный MOSS+ 1.5', review.get('reason', ''), flush=True)
+        if digest(precise) != precise_sha256:
+            raise ValueError('Изменился основной слой')
     return out, final, data

@@ -107,11 +107,11 @@ def open_page(root,record,original,entry,roster):
     source,after,info = atelier_color.read_run(root,path)
     raw = json.loads(_bytes(path,info['run']))
     if (info['page']!=entry['page'] or local(root/'input',Path(raw['source']))!=original
-            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4','moss-plus-1.4.1','moss-plus-1.5')
+            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4','moss-plus-1.4.1','moss-plus-1.5','moss-plus-1.6')
             or raw.get('independent') is not False
             or raw['config']['mode']!='chapter' or raw['config']['format']!='PNG'
             or raw.get('review_skipped') or raw.get('jpg')):
-        raise ValueError('Нужна полная чистая глава MOSS+ 1.3, 1.4, 1.4.1 или 1.5 в PNG без пропущенных страниц.')
+        raise ValueError('Нужна полная чистая глава MOSS+ 1.3, 1.4, 1.4.1, 1.5 или 1.6 в PNG без пропущенных страниц.')
     size = source.size
     output = local(root,Path(raw['output']))
     moss = local(record,Path('color-engine/moss'))
@@ -145,7 +145,8 @@ def open_page(root,record,original,entry,roster):
         raise ValueError('Для сверки главы нужен подтверждённый снимок карты материалов.')
     gray = _map(moss,'scan',final['model']['scan'],size)
     lock = color_engine.protected(gray,raw)|color_engine.lettering(gray,raw)
-    if info['engine']=='moss-plus-1.5':
+    # Reconsidered margins may not become palette evidence or be corrected twice.
+    if info['engine'] in ('moss-plus-1.5','moss-plus-1.6'):
         for box in [*raw.get('boxes',[[],[]])[1],*[q['rect'] for q in layout.get('texts',[])]]:
             _box(box,size)
             x,y,r,b = box

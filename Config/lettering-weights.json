@@ -1,0 +1,16 @@
+{
+  "balloons": {
+    "name": "balloon.onnx",
+    "bytes": 3752020,
+    "sha256": "96f55109b4bc5435565ced0e3a71f39442d31746e1e49c5f532d0328e8a4fe40",
+    "url": "https://raw.githubusercontent.com/letmutex/bubble-pop/c3014907d73f762621a671e85acd4315f4493a95/web-demo/assets/model.onnx",
+    "license": "apache-2.0"
+  },
+  "notice": {
+    "name": "LICENSE",
+    "bytes": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "url": "https://raw.githubusercontent.com/letmutex/bubble-pop/c3014907d73f762621a671e85acd4315f4493a95/LICENSE",
+    "license": "apache-2.0"
+  }
+}

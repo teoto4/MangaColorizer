@@ -83,7 +83,7 @@ aside p{font-size:14px;color:#c4cbd5;margin:9px 0;overflow-wrap:anywhere}
 const data=/*DATA*/null;
 const $=id=>document.getElementById(id);
 const elem=(tag,p,t,cl)=>{const a=document.createElement(tag);if(cl)a.className=cl;if(t!=null)a.textContent=t;p.append(a);return a};
-const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',moss:'MOSS 1.1',plus:'MOSS+ 1.2',beforebook:'До сверки по главе',beforeconsensus:'До сверки участка кожи',beforeseams:'До проверки тени на коже',beforeeyes:'До проверки глаз',beforepress:'MOSS+ 1.4.1 · до уточнения света и цвета',beforehands:'До проверки кистей',prior:'До проверки кожи',second:'Второй черновик · V5',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
+const names={scan:'Оригинал',legacy:'Start 2.2',precise:'Precise',context:'Context 2.1',raw:'MOSS · черновик',moss:'MOSS 1.1',plus:'MOSS+ 1.2',beforebook:'До сверки по главе',beforeconsensus:'До сверки участка кожи',beforeseams:'До проверки тени на коже',beforeeyes:'До проверки глаз',beforeproof:'MOSS+ 1.5',beforepress:'MOSS+ 1.4.1 · до уточнения света и цвета',beforehands:'До проверки кистей',prior:'До проверки кожи',second:'Второй черновик · V5',result:'Результат',regions:'Материалы',layout:'Панели',extra:'Вариант'};
 const board=$('board'),viewer=$('canvas'),pages=data.pages;
 const compact=()=>matchMedia('(max-width:865px)').matches;
 let index=0,mode=compact()?'wipe':'split',wide=0,tall=0,factor=null,generation=0,drag=null;
@@ -191,7 +191,7 @@ function openPage(i){
  for(const side of ['left','right']){
   const input=$(side),last=input.value;input.replaceChildren();
   keys.forEach(k=>addOption(input,k,title(k)));
-  const before=['beforebook','beforepress','beforeconsensus','beforeseams','beforeeyes','beforehands','prior','moss','context','scan'].find(k=>keys.includes(k));
+  const before=p.compact?'scan':['beforebook','beforepress','beforeconsensus','beforeseams','beforeeyes','beforehands','prior','moss','context','scan'].find(k=>keys.includes(k));
   input.value=keys.includes(last)?last:(side==='left'?before:'result');
  }
  if(chosen('left')===chosen('right'))$('left').value=chosen('right')==='scan'?'result':'scan';
