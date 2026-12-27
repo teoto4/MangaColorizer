@@ -11,6 +11,7 @@
 !/tools/
 !/tools/*.py
 !/tools/context_compare.html
+!/tools/fusion_reader.html
 !/tools/study_panels.html
 !/*.md
 !/*.ps1

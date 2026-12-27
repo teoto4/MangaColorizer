@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:;">
+<title>Манга · Гибрид 2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e1118;color:#f3f5fa;font:16px/1.45 'Segoe UI',sans-serif}
+header,footer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:12px}
+header{background:#171d27;border-bottom:1px solid #293345}strong{padding:0 12px;color:#92e7d4}
+select,button,a{font:inherit;background:#242d3e;color:#eef6ff;padding:7px 12px;border:1px solid #37445d;border-radius:8px;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.42;cursor:default}select{max-width:45vw}button:enabled:hover,a:hover{background:#2e405b}
+:focus-visible{outline:2px solid #88dcc9}main{display:grid;place-items:center;min-height:calc(100dvh - 146px)}
+img{display:block;max-width:100%;max-height:calc(100dvh - 146px);cursor:zoom-in}img.large{width:100%;max-height:none;cursor:zoom-out}
+small{color:#c3cfda}a#open{background:#a2e8d8;color:#0f2232}#count{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}#pages{max-width:220px}footer{min-height:72px}#msg{text-align:center;color:#b9c9de}
+</style></head>
+<body>
+<header><strong>Гибрид 2</strong><select id="book" aria-label="Манга"></select>
+<button id="back" title="Предыдущая страница">←</button><select id="pages" aria-label="Страница"></select>
+<button id="next" title="Следующая страница">→</button><small id="count"></small><button id="refresh">Обновить</button></header>
+<main><p id="msg" hidden></p><img id="image" alt="Страница манги" hidden></main>
+<footer><small id="note"></small><button id="compare" hidden>До согласования</button>
+<a id="open" target="_blank" rel="noopener" hidden>Открыть файл</a><a href="Прогресс.html">Прогресс</a></footer>
+<script>
+const data=/*DATA*/[], el=id=>document.getElementById(id);
+const books=[...new Set(data.map(r=>r.book))], title=el('book'), pages=el('pages'), image=el('image');
+let list=[], current, prior=false;
+for (const [i,label] of books.entries()) title.add(new Option(label,i));
+function show(i){
+  if(i<0||i>=list.length)return;
+  current=list[i]; prior=false; pages.selectedIndex=i;
+  el('back').disabled=i===0;el('next').disabled=i===list.length-1;
+  el('compare').hidden=!current.approved;el('compare').textContent='До согласования';
+  image.hidden=!current.url;el('open').hidden=image.hidden;el('msg').hidden=!image.hidden;
+  if(current.url){image.src=current.url;el('open').href=current.url}
+  else {image.removeAttribute('src');el('open').removeAttribute('href');el('msg').textContent='Обработка продолжается. Обновите список позднее.'}
+  el('note').textContent=[current.colour?'Цветной оригинал':current.url?'FLUX + MOSS':'В очереди',current.approved?'Уточнена ткань':'',current.review?'Проверьте контраст':''].filter(Boolean).join(' · ');
+  document.title=title.options[title.selectedIndex].text+' · '+current.name;
+  location.hash=title.selectedIndex+'/'+i;
+  window.scrollTo(0,0);
+}
+function choose(index){
+  list=data.filter(r=>r.book===books[title.selectedIndex]); pages.length=0;
+  for(const [i,p] of list.entries()) pages.add(new Option(p.name+(p.url?'':'  ···'),i));
+  const ready=list.filter(r=>r.url).length;
+  el('count').textContent=ready+' из '+list.length;
+  show(index>=0&&index<list.length?index:Math.max(0,list.findIndex(r=>r.url)));
+}
+title.onchange=()=>choose(-1); pages.onchange=()=>show(pages.selectedIndex);
+el('back').onclick=()=>show(pages.selectedIndex-1);el('next').onclick=()=>show(pages.selectedIndex+1);
+el('refresh').onclick=()=>location.reload();
+el('compare').onclick=()=>{prior=!prior;image.src=prior?current.prior:current.url;el('compare').textContent=prior?'После согласования':'До согласования'};
+image.onclick=()=>image.classList.toggle('large');
+document.addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowLeft')show(pages.selectedIndex-1);
+  if(e.key==='ArrowRight')show(pages.selectedIndex+1);
+});
+const [volume,index]=location.hash.slice(1).split('/').map(Number);
+title.selectedIndex=books[volume]?volume:0;choose(index);
+</script>
+</body></html>
