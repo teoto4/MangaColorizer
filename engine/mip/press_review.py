@@ -57,6 +57,17 @@ def _failure(exc, **fields):
     )
 
 
+def _dialogue(root, page, job, stop):
+    try:
+        from . import press_dialogue
+
+        return press_dialogue.observe(root, page, job, stop)
+    except InterruptedError:
+        raise
+    except Exception:
+        return dict(status='unavailable', reason='reader_failed', signals=[], allow_automatic_action=False)
+
+
 def apply(
     root,
     directory,
@@ -108,6 +119,7 @@ def apply(
             press_lettering,
         ]
         options = {}
+        reading = None
         if requested:
             from . import press_spatial
 
@@ -123,6 +135,8 @@ def apply(
                         root, field, state=history, checks=checks, panels=panels, auxiliary=auxiliary
                     )
                     modules.append(press_atelier)
+                    reading = _dialogue(root, page, job, stop)
+                    spatial.reading = reading
                 else:
                     spatial = press_material.Material(root, field, state=history)
             else:
@@ -148,6 +162,8 @@ def apply(
             **options,
         )
         log.update(code=code, strict_changed=log['changed'])
+        if reading is not None:
+            log['reading'] = reading
         try:
             image, updated, paper = _optional_paper(
                 root, directory, page, base, strict, draft, field, prior, updated, panels, job, stop

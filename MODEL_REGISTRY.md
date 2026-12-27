@@ -1,5 +1,9 @@
 # Реестр моделей
 
+## Reader · вспомогательное распознавание русского текста
+
+Два артефакта [ревизии PaddlePaddle](https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/tree/9a32171fc5718746875e1a261818884517975013) хранятся в `models/reader` вне репозитория. [Манифест с SHA-256](Config/reader-weights.json) и [правила загрузки](READER.md) фиксируют ONNX и таблицу символов. Apache-2.0 указана издателем для этого набора. ONNX Runtime использует CPU. Системное второе чтение через Windows.Media.Ocr требует доступного языка ru. Для офлайн-проверки выполните `./Restore-Context.ps1 -Reader -VerifyOnly`. Ничего не загружается во время обработки страниц.
+
 ## RTMW-x для проверки кистей · необязательный пакет
 
 [Модель](https://huggingface.co/SceneWorks/dwpose-onnx/tree/c330a9609201343576b8b69d222e38c1486d2854) · [источник MMPose](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) · [локальный манифест](Config/pose-weights.json).

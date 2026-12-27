@@ -1,0 +1,16 @@
+{
+  "recognizer": {
+    "name": "inference.onnx",
+    "bytes": 7887627,
+    "sha256": "b3018ef2b09a0250b6e0c8e871c927098363e5fd4df890cc68e8358eb0aaf1bd",
+    "url": "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/9a32171fc5718746875e1a261818884517975013/inference.onnx",
+    "license": "apache-2.0"
+  },
+  "alphabet": {
+    "name": "inference.yml",
+    "bytes": 4538,
+    "sha256": "025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a",
+    "url": "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/9a32171fc5718746875e1a261818884517975013/inference.yml",
+    "license": "apache-2.0"
+  }
+}
