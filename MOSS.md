@@ -1,5 +1,48 @@
 # MOSS в Manga Intelligence Platform
 
+## Проба Native 1:1 и сравнение готовых моделей
+
+Для обычной раскраски остаётся [MOSS-Direct.cmd](MOSS-Direct.cmd). Эксперимент запускается отдельно и не меняет ярлыки. Для просмотра уже готового опыта откройте `Обзор.html` в папке сравнения моделей. Слева и справа можно выбрать разные версии. В названии RAW указан размер файла, а масштаб 100% относится к исходному скану. Кнопка «Участок» показывает эффект автоматического выбора кадра.
+
+### Один Native без остальных кандидатов
+
+В PowerShell из корня проекта замените `RUN/N` реальным путём задания относительно Logs. Нужен одноканальный PNG, который уже подготовил MOSS. Каталог для результата должен быть новым. При наличии готового `native.json` пропустите генерацию. Требуются установленные MOSS и среда Studio.
+
+```powershell
+$cpu = '.\engine\python\python.exe'
+$gpu = '.\engine\studio_runtime\py\python.exe'
+& $gpu -B -u -X utf8 tools/probe_moss_native.py 'RUN/N/color-engine/moss/scan.png' 'trial/native'
+```
+
+В `Logs/trial/native` смотреть `raw.png` после удаления полей и `native.json`. Внутри `padded` остаётся результат генератора на кратной 16 сетке. Ключ `--hot 12` задаёт число слоёв опоры на GPU. Уменьшение до 0 экономит память ценой передачи данных. Ограничения см. в [архитектуре](ARCHITECTURE.md).
+
+### Отдельная лаборатория
+
+Ниже приведён пример воспроизведения для новой выборки. Нужны `metrics.json` из `tools/benchmark_moss_direct.py`, исходные записи чистого запуска с архивами FLUX, MOSS и PanelPainter, локальные пакеты Context, Colorize v5 и готовые Direct. Не запускайте старые версии только ради заполнения архива. Лаборатория не добавляет эти проходы к обычному заданию.
+
+Только для восстановления дополнительных компонентов на новой установке. Первая команда скачивает сверяемые файлы из [реестра](Config/colour-candidates.json). Без `--download` выполняется только проверка. В текущем опыте добавилось 2,74 ГБ файлов моделей. Ранее сохранённый INT8 переиспользован. Если его нет, понадобится ещё 33 МБ. Установка в отдельную папку рассчитана на уже настроенную среду Studio с PyTorch 2.12.1+cu130, torchvision 0.27.1+cu130 и kornia 0.9.2.
+
+```powershell
+& $cpu -B -X utf8 tools/colour_assets.py --download
+& $gpu -B -X utf8 -m pip install --no-deps --only-binary=:all: --target engine/studio_runtime/sana-pack diffusers==0.43.0 importlib_metadata==10.2.0 lazy-importer==0.1.0 zipp==4.1.2
+```
+
+Замените путь к сохранённой галерее своим. `trial` относится к Logs, `study` к Result. Для нового опыта выбирайте новые имена каталогов. Native можно получить до или после подготовки. Для сравнения без Native пропустите `--native native` и `--grid study/grid.json`. Остановитесь при первой ошибке.
+
+```powershell
+& $cpu -B -X utf8 tools/colour_trial.py trial prepare --gallery 'archive/metrics.json'
+& $cpu -B -X utf8 tools/colour_trial.py trial cpu
+& $cpu -B -X utf8 tools/colour_trial.py trial v5
+& $gpu -B -X utf8 tools/colour_trial.py trial painted
+& $cpu -B -X utf8 tools/score_colour_trial.py trial study --native native
+& $cpu -B -X utf8 tools/colour_consensus.py study/scores.json study/control
+& $cpu -B -X utf8 tools/colour_results.py study/scores.json study/control/decision.json study/Обзор.html --grid study/grid.json
+```
+
+Для Sana INT8 используется seed 42 и 20 шагов на CPU. Для Painted v2 выбран `normal`, CFG 2, shift 3, sigma 3, ink 1, 20 шагов, seed 0, короткая сторона 512. Исполняется только проверенная версия опубликованного `model.py` с фиксированным SHA-256. Веса EMA загружаются с `weights_only=True`, DC-AE из локального safetensors. Manga Light v6 работает на сетке 512×512 с SAM и нулевым WD14, ColorUNet через `paint.quick`, INT8 v2 с длинной стороной 576. Сохранённый файл может быть крупнее внутренней сетки генератора.
+
+В `scores.json` записаны пути, хеши и замеры. Необязательный файл `Logs/trial/sites.json` задаёт по словарю контрольных точек на каждый пример, значение каждой точки — тройка `[x,y,радиус]`. Они служат только для измерений. Для обзора нужны исходные пути Logs и Result. Не публикуйте локальные отчёты вместе с кодом.
+
 ## MOSS Direct · свет из RAW
 
 1. Запустите [MOSS-Direct.cmd](MOSS-Direct.cmd). Также можно открыть заново [MOSS-Review.cmd](MOSS-Review.cmd) и выбрать **MOSS Direct · свет из RAW · без FLUX · тест**. Ярлык Review сохраняет прежний выбор по умолчанию.

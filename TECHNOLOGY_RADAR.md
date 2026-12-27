@@ -1,5 +1,23 @@
 # Manga Intelligence Platform
 
+## 27 декабря 2026 · раскраска без подсказок
+
+Решение принято по [местному сравнению](EXPERIMENTS.md) на общей выборке. Лицензии ниже относятся к метаданным указанных наборов. Перед распространением отдельно проверить базовую модель, конверсию, адаптер и код. Новые ревизии, размер и SHA-256 закреплены в [реестре эксперимента](Config/colour-candidates.json). Снимки, исходный код сторонних моделей и веса в репозиторий не входят.
+
+| Кандидат и первоисточник | Условия в карточке | Решение |
+|---|---|---|
+| [MangaColorist v1](https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1) для [MOSS-Image Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) | Адаптер Apache-2.0 | Оставить источником художественного света. Исследовать 1:1 |
+| [Colorize v5](https://huggingface.co/sorryhyun/MOSS-I2I-LORAs) | Apache-2.0 | Оставить опциональным. У второго прохода нет стабильного преимущества |
+| [PanelPainter v3](https://huggingface.co/Kokoboyaw/PanelPainter-Project) | Адаптер Apache-2.0 | Сильный вариант для чистых заливок. На тесте Qwen-Image-Edit-2511 Q4_K_M с Lightning, 4 шага |
+| [Manga Light v6](https://huggingface.co/sharky172/manga-light-colorizer) | CC BY-NC-SA 4.0 | Быстрая дополнительная оценка на CPU. В основной пакет не включать |
+| [ColorUNet 61M](https://huggingface.co/PianoNic/ColorUNet-Manga-61M) | MIT | Второй контроль на CPU, переиспользован локальный ONNX |
+| [Sana INT8](https://huggingface.co/masterofaudio2077/sana-manga-coloring-onnx-int8) и [основа](https://huggingface.co/masterofaudio2077/sana-manga-coloring) | Для основы указана Apache-2.0 | Хорошая геометрия, спокойная палитра |
+| [Sana Painted v2](https://huggingface.co/masterofaudio2077/sana-manga-coloring-v2) с [DC-AE](https://huggingface.co/Efficient-Large-Model/Sana_600M_1024px_diffusers) | Для v2 лицензия не указана | Испытан отдельно. Нормальный профиль, тёплая гамма. В пакет не включать |
+| [Manga Colorization v2 INT8](https://huggingface.co/lookx2/manga-colorization) из [qweasdd](https://github.com/qweasdd/manga-colorization-v2) | У конверсии лицензия не указана | Взять уже доступный ONNX. Слишком сильные цветовые акценты |
+| [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | Проверять вариант весов и рантайм отдельно | Использован архив настоящего цветового прохода. Риск вымышленных деталей |
+
+[Адаптер Klein 9B с опорным изображением](https://huggingface.co/thedeoxen/FLUX.2-klein-9B-manga-colorization-by-reference-LORA) отложен до отдельной проверки с референсом. Сравнение ограничено автоматическим режимом. Другие размеры, настройки и произведения могут поменять выбор.
+
 ## 27 декабря 2026 · локальное чтение кириллицы
 
 Сравнили чтение системным [Windows.Media.Ocr](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr?view=winrt-26100) и [PP-OCRv5 eslav mobile ONNX от PaddlePaddle](https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx) на одних фрагментах. Выбрали проверку двумя независимыми семействами. На переносе каждая сторона сначала пропустила свою часть, после повторной проверки исходных букв обе прочитали слово. Вероятность правильности текста не калибровали. Другие ресурсы GPU и новые пакеты Python не нужны. Microsoft официально указывает для настольных приложений требование package identity. Успех на этой установке Windows не гарантирует переносимости. [Ограничения, источники и отказ](READER.md).

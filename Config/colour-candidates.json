@@ -1,0 +1,65 @@
+{
+  "sana-manga-coloring-v2/ema_bf16.pt": {
+    "repo": "masterofaudio2077/sana-manga-coloring-v2",
+    "rev": "4d69287bf27cea4f8f20262a0830bfe55183e32e",
+    "name": "ema_bf16.pt",
+    "size": 1187236240,
+    "sha256": "c0bcaa88379ea6f3ef4da48657173783168da345db74082f6816a85e3e872d68"
+  },
+  "sana-manga-coloring-v2/model.py": {
+    "repo": "masterofaudio2077/sana-manga-coloring-v2",
+    "rev": "4d69287bf27cea4f8f20262a0830bfe55183e32e",
+    "name": "model.py",
+    "size": 6745,
+    "sha256": "d4149b69cabf4a5c44efa420809f3b0c70a6202613c64d5f09899c34d7a3b2bb"
+  },
+  "sana-manga-coloring-v2/params.json": {
+    "repo": "masterofaudio2077/sana-manga-coloring-v2",
+    "rev": "4d69287bf27cea4f8f20262a0830bfe55183e32e",
+    "name": "params.json",
+    "size": 514,
+    "sha256": "8875fd1b6bf0e67ca0efaafaba303c92faf4dc0f9b770b527ceecfce845d499c"
+  },
+  "Sana_600M_1024px_diffusers/vae/diffusion_pytorch_model.safetensors": {
+    "repo": "Efficient-Large-Model/Sana_600M_1024px_diffusers",
+    "rev": "28f3af7689de15f3883d5863059a2fca0aa9b829",
+    "name": "vae/diffusion_pytorch_model.safetensors",
+    "size": 1249044836,
+    "sha256": "15a4b09e56d95b768a0ec9da50b702e21d920333fc9b3480d66bb5c7fad9d87f"
+  },
+  "Sana_600M_1024px_diffusers/vae/config.json": {
+    "repo": "Efficient-Large-Model/Sana_600M_1024px_diffusers",
+    "rev": "28f3af7689de15f3883d5863059a2fca0aa9b829",
+    "name": "vae/config.json",
+    "size": 1280,
+    "sha256": "4e5669aa03caa77615b73b21c9347c384cb11124a9590683e32a510df0176eb4"
+  },
+  "Sana_600M_1024px_diffusers/transformer/config.json": {
+    "repo": "Efficient-Large-Model/Sana_600M_1024px_diffusers",
+    "rev": "28f3af7689de15f3883d5863059a2fca0aa9b829",
+    "name": "transformer/config.json",
+    "size": 495,
+    "sha256": "38916317861688918bee963c296ee0f9e939b6d2fd4f5e9f6908f2b9a9179fa6"
+  },
+  "manga-light-colorizer/models/v6_generator.onnx": {
+    "repo": "sharky172/manga-light-colorizer",
+    "rev": "2fb022c4ce55632b7671a1df306f63984928e36a",
+    "name": "models/v6_generator.onnx",
+    "size": 191335312,
+    "sha256": "48284fcf0b7a606270702630f559af88eecf95bc6cdec1ff8bce8663d12b4bb6"
+  },
+  "manga-light-colorizer/models/v6_sam_encoder.onnx": {
+    "repo": "sharky172/manga-light-colorizer",
+    "rev": "2fb022c4ce55632b7671a1df306f63984928e36a",
+    "name": "models/v6_sam_encoder.onnx",
+    "size": 108983556,
+    "sha256": "97c4cad5814e1fb12c13d1b23d3969dd9e2fce92d818539fe7db575140333a34"
+  },
+  "manga-colorization/manga-colorizer-int8.onnx": {
+    "repo": "lookx2/manga-colorization",
+    "rev": "9b421e3e89598aa3563be53f94cfd58b65b49702",
+    "name": "manga-colorizer-int8.onnx",
+    "size": 32536990,
+    "sha256": "cbf5f19c289107f37de2add52b03c6ed713800a33ac2baf80ad3188c22c152f3"
+  }
+}
