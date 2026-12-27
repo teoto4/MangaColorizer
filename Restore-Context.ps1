@@ -1,9 +1,9 @@
 # Optional model pack for Context. Run after Restore.ps1. No installer or admin rights.
-param([switch]$VerifyOnly, [switch]$Hands, [switch]$CastJudge, [switch]$MossProbe, [switch]$MossSecond, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures, [switch]$Lettering)
+param([switch]$VerifyOnly, [switch]$Hands, [switch]$CastJudge, [switch]$MossProbe, [switch]$MossSecond, [switch]$Portraits, [switch]$Traits, [switch]$Surfaces, [switch]$Figures, [switch]$Lettering, [switch]$Pose)
 $ErrorActionPreference = 'Stop'
-$pack = if ($Lettering) { 'lettering' } elseif ($Hands) { 'hands' } elseif ($CastJudge) { 'cast-judge' } elseif ($MossProbe -or $MossSecond) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
-if (@(@($Portraits, $Hands, $CastJudge, $MossProbe, $MossSecond, $Traits, $Surfaces, $Figures, $Lettering) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
-$file = if ($Lettering) { 'lettering-weights.json' } elseif ($Hands) { 'hand-weights.json' } elseif ($CastJudge) { 'cast-judge.json' } elseif ($MossSecond) { 'moss-second.json' } elseif ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
+$pack = if ($Pose) { 'pose' } elseif ($Lettering) { 'lettering' } elseif ($Hands) { 'hands' } elseif ($CastJudge) { 'cast-judge' } elseif ($MossProbe -or $MossSecond) { 'moss-probe' } elseif ($Surfaces) { 'surfaces' } elseif ($Figures) { 'figures' } else { 'context' }
+if (@(@($Portraits, $Hands, $CastJudge, $MossProbe, $MossSecond, $Traits, $Surfaces, $Figures, $Lettering, $Pose) | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Choose a single pack' }
+$file = if ($Pose) { 'pose-weights.json' } elseif ($Lettering) { 'lettering-weights.json' } elseif ($Hands) { 'hand-weights.json' } elseif ($CastJudge) { 'cast-judge.json' } elseif ($MossSecond) { 'moss-second.json' } elseif ($Figures) { 'figure-weights.json' } elseif ($Surfaces) { 'surface-weights.json' } elseif ($Traits) { 'traits-weights.json' } elseif ($Portraits) { 'portrait-weights.json' } elseif ($MossProbe) { 'moss-probe.json' } else { 'context-weights.json' }
 $root = Join-Path $PSScriptRoot "models/$pack"
 $spec = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Config/$file") -Raw | ConvertFrom-Json
 $files = @($spec.PSObject.Properties | ForEach-Object { $_.Value })

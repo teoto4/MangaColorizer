@@ -410,7 +410,7 @@ def refine(
         except Exception as exc:
             review = dict(
                 status='cancelled' if isinstance(exc, InterruptedError) else 'fallback',
-                requested='moss-plus-1.6',
+                requested='moss-plus-1.7' if cfg.get('spatial_proof') is True else 'moss-plus-1.6',
                 changed=0,
                 reason=str(exc) or type(exc).__name__,
             )

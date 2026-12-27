@@ -127,7 +127,7 @@ def _cap(g, image, magnitude, direction, stop):
     return cap
 
 
-def restore(p, image, locked, stop=lambda: False):
+def restore(p, image, locked, stop=lambda: False, *, surface=None):
     _poll(stop)
     g = p.g
     before = p.candidate
@@ -149,7 +149,14 @@ def restore(p, image, locked, stop=lambda: False):
         return image, report
     support = sc._panels(g.shape, p.layout['panels'], g.shape[::-1])
     over = _overlay(p)
-    protected = locked | p.lock | (g <= 32) | (sc._boundaries(support) & ~over)
+    excluded = sc._boundaries(support) & ~over
+    if surface is not None:
+        carried, objects = surface._held_outline(p, over, support, locked | p.lock, stop)
+        excluded &= ~carried
+        report.update(surface=surface.VERSION, outlines=objects)
+        del objects
+    protected = locked | p.lock | (g <= 32) | excluded
+    del excluded
     del support
     old = ml.luma(before)
     y = ml.luma(image)
@@ -199,6 +206,10 @@ def restore(p, image, locked, stop=lambda: False):
     # A likely emitter is a smooth bright field with a large local contrast
     # to the drawing model, not just a bright point in a painted garment.
     open_background = (p.prior == 0) & (p.mat == 0) & (p.owners == 0) & (p.claims == 0)
+    if surface is not None:
+        w, cast = surface.evidence(
+            p, old, y, gray, sunk, c, agree, valid, radius, w, cast, open_background, report
+        )
     shining = (open_background & (g > 232) & (y > 225) & (ml.luma(p.context) > 227)).astype('f')
     hot = shining * ramp(sunk, 38.0, 79.0)
     bright = _smooth(hot, radius)
@@ -209,6 +220,8 @@ def restore(p, image, locked, stop=lambda: False):
         open_background.astype('f'), 2
     )
     emitted *= ramp(_smooth(gray, radius), 164.0, 226.0)
+    if surface is not None:
+        emitted = surface.reflection(p, valid, emitted, c, d, radius, report)
     w *= 1.0 - emitted
     cast *= 1.0 - emitted
     report['emissive'] = int(((emitted > 0.5) & valid).sum())
@@ -225,6 +238,9 @@ def restore(p, image, locked, stop=lambda: False):
     weight *= ramp(space, 0, max(10, round(radius * 1.4)))
     del cast, restored
     weight *= valid
+    if surface is not None and carried.any():
+        weight[carried] *= 0.40
+        del carried
     delta = cv2.absdiff(image, before).max(2).astype('f')
     weight = np.minimum(weight, 74.0 / np.maximum(1.0, delta))
     use = free & (weight * delta >= 0.5)
@@ -234,9 +250,13 @@ def restore(p, image, locked, stop=lambda: False):
     out = image.copy()
     # Only borrow the amount of exposure. Never mix the colour itself
     # across a boundary, a fine ink stroke, or into transparent white.
-    direction = (before.astype('f') - image) / np.maximum(1.0, delta[..., None])
-    bound = _cap(g, image, weight * delta, direction, stop)
-    correction = direction * bound[..., None]
+    if surface is not None:
+        fraction = surface._ratio(g, image, before, weight, delta, stop)
+        correction = (before.astype('f') - image) * fraction[..., None]
+    else:
+        direction = (before.astype('f') - image) / np.maximum(1.0, delta[..., None])
+        bound = _cap(g, image, weight * delta, direction, stop)
+        correction = direction * bound[..., None]
     out[use] = np.rint(image[use] + correction[use]).clip(0, 255).astype('uint8')
     changed = np.any(out != image, axis=2)
     report.update(
@@ -275,7 +295,7 @@ def _seams(gray, previous, colour):
     return bad
 
 
-def constrain(p, previous, colour, locked, stop=lambda: False):
+def constrain(p, previous, colour, locked, stop=lambda: False, *, surface=None):
     """Keep earlier strong strokes as well as very fine ink details."""
     _poll(stop)
     reference = press_edges.geometry(p.g, p.context, previous)
@@ -315,6 +335,14 @@ def constrain(p, previous, colour, locked, stop=lambda: False):
         faint = _weak(p.g, y0, ml.luma(out))
         if not faint.any():
             break
+    if surface is not None and 0 < np.count_nonzero(faint) <= 96:
+        # A nearly recovered stroke can trigger a visibly wide halo if
+        # immediately treated like a failed region. Try retracting only a
+        # few code values at its sites first. The ordinary fallback remains.
+        out, count = surface._retract(p, previous, out, reserve, faint, stop, limit=96)
+        if count:
+            diagnostics['fine_retraction'] = count
+            faint = _weak(p.g, y0, ml.luma(out))
     # A strong stroke can force the projection to copy back a few pixels.
     # Limit only unresolved conflicts, never the entire outline of a fold.
     abrupt = _seams(p.g, previous, out)
@@ -334,6 +362,12 @@ def constrain(p, previous, colour, locked, stop=lambda: False):
         faint = _weak(p.g, y0, ml.luma(out))
         abrupt = _seams(p.g, previous, out)
         danger |= abrupt | faint
+    if surface is not None and faint.any() and not abrupt.any():
+        out, count = surface._retract(p, previous, out, reserve, faint, stop)
+        diagnostics['retracted'] = count
+        if count:
+            faint = _weak(p.g, y0, ml.luma(out))
+            abrupt = _seams(p.g, previous, out)
     diagnostics['remaining_faint'] = int(faint.sum())
     diagnostics['remaining_seams'] = int(abrupt.sum())
     if faint.any() or abrupt.any():

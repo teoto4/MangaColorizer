@@ -1,0 +1,16 @@
+{
+  "pose": {
+    "name": "rtmw-x.onnx",
+    "bytes": 229320930,
+    "sha256": "bd033156e5104c4f5d2edfe0453e02661e30a2f3da453ec93c8764d561b83054",
+    "url": "https://huggingface.co/SceneWorks/dwpose-onnx/resolve/c330a9609201343576b8b69d222e38c1486d2854/rtmw-dw-x-l_simcc-cocktail14_270e-384x288_20231122.onnx",
+    "license": "apache-2.0"
+  },
+  "notice": {
+    "name": "LICENSE",
+    "bytes": 11400,
+    "sha256": "aa2c6f3408169b96e5547c875deb481c91502514c1885fa0acb4b596c8909cb9",
+    "url": "https://huggingface.co/SceneWorks/dwpose-onnx/resolve/c330a9609201343576b8b69d222e38c1486d2854/LICENSE",
+    "license": "apache-2.0"
+  }
+}

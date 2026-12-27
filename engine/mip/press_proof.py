@@ -32,6 +32,7 @@ def review(
     stop=lambda: False,
     *,
     previous_checks=None,
+    spatial=None,
 ):
     """Keep source ink locks distinct from the earlier colour checks in sealed."""
     _poll(stop)
@@ -109,10 +110,11 @@ def review(
             raise ValueError('Ослаблены штрихи после коррекции света')
         return result
 
-    proposed, tone = press_pigment.restore(page, image, reserved, stop)
+    extra = {'surface': spatial.surface} if spatial is not None else {}
+    proposed, tone = press_pigment.restore(page, image, reserved, stop, **extra)
     if tone['changed']:
         tone['proposed'] = tone['changed']
-        adjusted, light = press_pigment.constrain(page, image, proposed, reserved, stop)
+        adjusted, light = press_pigment.constrain(page, image, proposed, reserved, stop, **extra)
         tone['validation'] = light
         if light.get('declined'):
             tone.update(status='declined', changed=0, reason=light['declined'])
@@ -170,12 +172,25 @@ def review(
             joint.setdefault('declined', 'seams')
             tone.update(status='declined', reason=joint['declined'], changed=0)
         _poll(stop)
+    details = {}
+    if spatial is not None:
+
+        def check_detail(candidate):
+            checked = validate(page, checks, panels, candidate, text)
+            verify_print(candidate, checked)
+            return checked
+
+        occupied = reserved | np.any(pigment != base, axis=2)
+        image, final, details = spatial.details(
+            page, base, image, pairs, occupied, draft, final, check_detail, stop
+        )
+        _poll(stop)
     changed = int(np.any(image != base, axis=2).sum())
     return (
         image,
         final,
         dict(
-            version=VERSION,
+            version=spatial.version if spatial is not None else VERSION,
             status='hypothesis' if changed else 'unchanged',
             margin=band,
             margin_check=near,
@@ -191,5 +206,6 @@ def review(
             changed=changed,
             changed_y=int(np.sum(ml.luma(base) != ml.luma(image))),
             panels=len(final),
+            **details,
         ),
     )

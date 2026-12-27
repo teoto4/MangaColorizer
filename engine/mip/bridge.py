@@ -47,7 +47,7 @@ class Panels:
 def printed_area(record, job, gray, rgb):
     """Reuse the exact same audit for published and temporary replay PNGs."""
     original = registration.protect_text(gray, job['boxes'])
-    if job.get('color_pass', {}).get('version') != 'moss-plus-1.6':
+    if job.get('color_pass', {}).get('version') not in ('moss-plus-1.6','moss-plus-1.7'):
         return original, None
     from .press_review import verify_paper
     return original, verify_paper(record, job, gray, rgb, original)

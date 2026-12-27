@@ -88,9 +88,9 @@ async function pick(){
  const mode=opts(el(el(picker,'label','Режим обработки','field'),'select'),[['auto','Автоматически'],['chapter','Одна глава'],['single','Разные страницы']],castChoice?.mode||'auto')
  const colorRow=box(card,'picker')
  const engines=[['legacy','Start 2.2 · прежняя версия'],['precise','Precise · исходные линии'],['artistic','Artistic · свет и объём']]
- if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.3 · персонажи, границы и свет · тест'],['moss_next','MOSS+ 1.4–1.5 · кожа, глаза и свет · тест'],['moss_review','MOSS+ 1.6 · цвет, тени и границы · тест'])
+ if(!personal)engines.push(['context','Context 2.1 · материалы и свет · тест'],['moss','MOSS 1.1 · цвет и освещение · тест'],['moss_plus','MOSS+ 1.3 · персонажи, границы и свет · тест'],['moss_next','MOSS+ 1.4–1.5 · кожа, глаза и свет · тест'],['moss_review','MOSS+ 1.6 · цвет, тени и границы · тест'],['moss_surface','MOSS+ 1.7 · ткани, свет и детали · тест'])
  const engine=opts(el(el(colorRow,'label','Раскраска','field'),'select'),engines,
-    castChoice?.color_proof?'moss_review':castChoice?.moss_checks?'moss_next':castChoice?.color_engine||(!personal&&['#moss','#moss_plus','#moss_next','#moss_review'].includes(location.hash)?location.hash.slice(1):color_engine))
+    castChoice?.spatial_proof?'moss_surface':castChoice?.color_proof?'moss_review':castChoice?.moss_checks?'moss_next':castChoice?.color_engine||(!personal&&['#moss','#moss_plus','#moss_next','#moss_review','#moss_surface'].includes(location.hash)?location.hash.slice(1):color_engine))
  const model=el(colorRow,'label','Генератор','field')
  const generator=opts(el(model,'select'),[['flux',personal?'FLUX.2 klein · с подсказками':'FLUX.2 klein · автоматический анализ'],['color-unet','ColorUNet · эксперимент, без промпта']],castChoice?.color_generator||color_generator)
  const colorHelp=el(card,'p','','file-help')
@@ -114,7 +114,12 @@ async function pick(){
    skinBox.hidden=printBox.hidden=engine.value!=='moss_next'
    skinCheck.disabled=printCheck.checked
    if(printCheck.checked)skinCheck.checked=true
-   model.style.display=['legacy','context','moss','moss_plus','moss_next','moss_review'].includes(engine.value)?'none':''
+   model.style.display=['legacy','context','moss','moss_plus','moss_next','moss_review','moss_surface'].includes(engine.value)?'none':''
+   if(engine.value==='moss_surface'){
+     colorHelp.textContent='Сохраняет тени в складках, сверяет блики и оттенки глаз. Если установлен пакет Pose, при спорном цвете кисти проверяет позу. Работает локально, без ручных подсказок. '+
+       (lettering_ready?'Проверка краёв реплик включена.':'Без проверки краёв реплик. Для неё нужен пакет Lettering из Restore-Context.ps1.')
+     return
+   }
    if(engine.value==='moss_review'){
      colorHelp.textContent='Сверяет тени и пропуски цвета с оригиналом. Включает проверки 1.5. При сбое сохраняет последний проверенный результат в PNG. '+
        (lettering_ready?'Проверка краёв реплик включена.':'Без проверки краёв реплик. Для неё нужен пакет Lettering из Restore-Context.ps1.')
@@ -140,11 +145,11 @@ async function pick(){
  }
  engine.onchange=()=>{colorChanged();sync()};colorChanged()
  const setup=()=>{
-   const proof=engine.value==='moss_review',next=engine.value==='moss_next'
+   const surface=engine.value==='moss_surface',proof=surface||engine.value==='moss_review',next=engine.value==='moss_next'
    return {color_engine:next||proof?'moss_plus':engine.value,moss_checks:next||proof,
     skin_consensus:proof||next&&(printCheck.checked||skinCheck.checked),
-    print_finish:proof||next&&printCheck.checked,color_proof:proof,
-    book_palette:bookCheck.checked&&!bookCheck.disabled,color_generator:['context','moss','moss_plus','moss_next','moss_review'].includes(engine.value)?'flux':generator.value}
+    print_finish:proof||next&&printCheck.checked,color_proof:proof,...(surface?{spatial_proof:true}:{}),
+    book_palette:bookCheck.checked&&!bookCheck.disabled,color_generator:['context','moss','moss_plus','moss_next','moss_review','moss_surface'].includes(engine.value)?'flux':generator.value}
  }
  const row=box(card,'row choice-bar'),search=el(row,'input',null,'choice-search')
  search.type='search';search.placeholder='Фильтр по имени страницы';search.setAttribute('aria-label','Фильтр по имени страницы')
@@ -185,7 +190,7 @@ async function pick(){
    const chain=n>1&&parts.every((p,i)=>p&&p[1]===parts[0][1]&&p[3]===parts[0][3]&&(!i||+p[2]===+parts[i-1][2]+1))
    const chapter=/^(full[ _-]?manga(?:[ _-]+original)?|chapter|глава|манга)([ _-]*\d+)?$/i.test(chooser.value.split(/[\\/]/).pop())
    const split=mode.value==='single'||(mode.value==='auto'&&!chain&&!chapter)
-   const bookVisible=['moss_plus','moss_next','moss_review'].includes(engine.value)&&cast_ready&&!personal
+   const bookVisible=['moss_plus','moss_next','moss_review','moss_surface'].includes(engine.value)&&cast_ready&&!personal
    bookBox.hidden=!bookVisible
    bookCheck.disabled=!bookVisible||split||n<4
    if(bookCheck.disabled)bookCheck.checked=false

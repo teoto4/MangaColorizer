@@ -463,6 +463,9 @@ def serve(session,launch=True,start_page=''):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
+                    if (type(body.get('spatial_proof',False)) is not bool or
+                        (body.get('spatial_proof') is True and body.get('color_proof') is not True)):
+                        raise ValueError('Для MOSS+ 1.7 нужны расширенные проверки цвета.')
                     if (type(body.get('color_proof',False)) is not bool or
                         (body.get('color_proof') is True and body.get('print_finish') is not True)):
                         raise ValueError('Для MOSS+ 1.6 сначала включите проверку света.')
@@ -481,6 +484,8 @@ def serve(session,launch=True,start_page=''):
                             session.color_options['print_finish']=True
                         if body.get('color_proof') is True:
                             session.color_options['color_proof']=True
+                        if body.get('spatial_proof') is True:
+                            session.color_options['spatial_proof']=True
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})

@@ -1,5 +1,13 @@
 # Реестр моделей
 
+## RTMW-x для проверки кистей · необязательный пакет
+
+[Модель](https://huggingface.co/SceneWorks/dwpose-onnx/tree/c330a9609201343576b8b69d222e38c1486d2854) · [источник MMPose](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) · [локальный манифест](Config/pose-weights.json).
+
+Файл RTMW-x в ONNX с входом 384 × 288 хранится как `models/pose/rtmw-x.onnx`. Размер 229 320 930 байт. SHA-256 `bd033156e5104c4f5d2edfe0453e02661e30a2f3da453ec93c8764d561b83054` совпал с `end2end.onnx` из архива OpenMMLab `rtmw-dw-x-l_simcc-cocktail14_270e-384x288_20231122.zip`, SHA-256 архива `a87e1af41a0a067776dba7d46e1c21c8f6e9f18e247e0e606718dd1f31e96ffd`. Для восстановления выбран отдельный файл с зафиксированной ревизией и текстом [Apache 2.0](https://huggingface.co/SceneWorks/dwpose-onnx/blob/c330a9609201343576b8b69d222e38c1486d2854/LICENSE). Условия исходных наборов данных отдельно не проверялись.
+
+Локальный вывод через ONNX Runtime на CPU. Вместо постоянной загрузки проверяются наличие подходящей области и запас памяти. Веса и исходные страницы в репозиторий не входят. [Проверка и восстановление](MOSS.md).
+
 ## Геометрия реплик · Bubble Pop
 
 | Поле | Значение |

@@ -89,6 +89,8 @@ class Gallery:
             mode = 'MOSS+ 1.5'
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.6':
             mode = 'MOSS+ 1.6'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.7':
+            mode = 'MOSS+ 1.7'
         second = plus.get('second') or {}
         if not compact and second.get('secondary'):
             directory = work/'moss/plus/second'
@@ -138,12 +140,20 @@ class Gallery:
         if compact:
             counts.clear()
             review = (plus.get('press') or {}).get('review') or {}
-            if mode=='MOSS+ 1.6' and review.get('prior'):
+            if mode in ('MOSS+ 1.6','MOSS+ 1.7') and review.get('prior'):
                 try:
                     variants['beforeproof'] = self._checked_layer(
                         record,work/'moss/plus/press/print.png',review['prior'])
                 except (OSError,ValueError):
                     unavailable.append('beforeproof')
+            if mode=='MOSS+ 1.7':
+                hand = review.get('open_hand',{})
+                if hand.get('changed'):
+                    notes.append('Проверена окраска кисти по контуру и позе.')
+                elif hand.get('status') in ('error','unavailable','insufficient-memory','declined','budget'):
+                    notes.append('Уточнение позы кисти пропущено. Сохранены предыдущие цвета.')
+                if review.get('eye_guard',{}).get('changed'):
+                    notes.append('Восстановлен оттенок участка глаза из его предыдущего слоя.')
             paper = review.get('lettering') or {}
             if paper.get('changed'):
                 notes.append('Восстановлен цвет рядом с репликами. Сравните края букв и контуры.')
@@ -160,7 +170,8 @@ class Gallery:
         wanted = MODES.get(requested,requested)
         config = job.get('config') or {}
         if requested=='moss_plus' and config.get('moss_checks') is True:
-            wanted = ('MOSS+ 1.6' if compact else 'MOSS+ 1.5' if config.get('print_finish') else
+            wanted = ('MOSS+ 1.7' if compact and config.get('spatial_proof') is True else
+                      'MOSS+ 1.6' if compact else 'MOSS+ 1.5' if config.get('print_finish') else
                       'MOSS+ 1.4.1' if config.get('skin_consensus') else 'MOSS+ 1.4')
         if actual!=requested or requested=='moss_plus' and config.get('moss_checks') is True and wanted!=mode:
             notes.append(f'Запрошен {wanted}. Сохранён {mode}.')
