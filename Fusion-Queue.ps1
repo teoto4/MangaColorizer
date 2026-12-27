@@ -19,7 +19,7 @@ $python = (Resolve-Path -LiteralPath (Join-Path $root 'engine\python\python.exe'
 $guard = [IO.File]::Open((Join-Path $dir 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     $escapedJob = [Regex]::Escape($Job)
-    $pattern = 'tools[\\/]fusion_(donors|queue|library|shelf|finish|release)\.py"?\s+"?' + $escapedJob + '(?:"|\s|$)'
+    $pattern = 'tools[\\/]fusion_(donors|queue|library|shelf|finish|release|book)\.py"?\s+"?' + $escapedJob + '(?:"|\s|$)'
     $workers = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='python.exe'" | Where-Object {
         $_.ExecutablePath -eq $python -and ($_.CommandLine.Replace('\','/') -match $pattern)
     })
@@ -41,7 +41,7 @@ try {
                 'assemble' = "tools\fusion_library.py $Job assemble --watch"
                 'reader' = "tools\fusion_shelf.py $Job --watch"
                 'finish' = "tools\fusion_finish.py $Job --watch"
-                'release' = "tools\fusion_release.py $Job --watch"
+                'release' = "tools\fusion_book.py $Job --watch"
             }
             foreach ($stage in $cmds.Keys) {
                 $stem = Join-Path $dir ($stage + '-' + $now)
