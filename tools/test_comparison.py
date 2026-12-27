@@ -93,6 +93,32 @@ class Comparison(unittest.TestCase):
         self.visit()
         self.assertFalse(self.view.pages[-1]['changes'])
 
+    def test_page_lighting_not_reported_as_an_eye_change(self):
+        a,b = (self.work/'moss/plus'/s/'prior.png' for s in ('eyes','press'))
+        for p in (a,b):
+            p.parent.mkdir(parents=True)
+        img = Image.new('RGB',(480,250),(60,110,120))
+        img.save(a)
+        img.paste((50,96,116),(10,10,40,40))
+        img.save(b)
+        img.paste((80,91,117),(160,0,480,250))
+        img.save(self.dst)
+        self.job.update(output_hash=digest(self.dst),color_engine='moss_plus')
+        plus = dict(version='moss-plus-1.5',detail=dict(before=15,after=7),
+                    eyes=dict(pixels=900,prior=digest(a)),
+                    press=dict(status='hypothesis',changed=80000,prior=digest(b)))
+        self.job['color_pass'].update(mode='moss_plus',moss_plus=plus)
+        self.visit()
+        entry = self.view.pages[-1]
+        self.assertEqual(entry['mode'],'MOSS+ 1.5')
+        change, = entry['changes']
+        self.assertEqual((change['start'],change['end']),('beforeeyes','beforepress'))
+        self.assertEqual(change['areas'][0]['pixels'],900)
+        b.write_bytes(a.read_bytes())
+        self.visit()
+        self.assertFalse(self.view.pages[-1]['changes'])
+        self.assertNotIn('beforepress',self.view.pages[-1]['variants'])
+
     def test_book_does_not_change_preceding_focus_link(self):
         before = self.work/'moss/plus/hands/prior.png'
         before.parent.mkdir(parents=True)

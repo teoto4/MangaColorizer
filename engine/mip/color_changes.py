@@ -39,11 +39,12 @@ def _areas(first, second, n):
 
 def describe(read, variants, counts):
     """A missing or stale image invalidates only its two adjacent comparisons."""
-    keys = [k for k in ('prior','beforehands','beforeconsensus','beforeseams','beforeeyes','beforebook')
+    keys = [k for k in ('prior','beforehands','beforeconsensus','beforeseams','beforeeyes','beforepress','beforebook')
             if k in counts and counts[k]]+['result']
     rows = []
     for start,end in zip(keys,keys[1:]):
-        if start not in variants or end not in variants:
+        # Page-wide light changes obscure local edits if merged with the preceding step.
+        if start=='beforepress' or start not in variants or end not in variants:
             continue
         try:
             a = read(variants[start])[0]

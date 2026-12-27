@@ -455,6 +455,9 @@ def serve(session,launch=True,start_page=''):
                     session.choose(body['group'],body['names'],body.get('mode','auto'))
                     session.request_book(body.get('book_palette') is True,engine,cfg)
                     session.color_options=dict(color_engine=engine,color_generator=generator)
+                    if (type(body.get('print_finish',False)) is not bool or
+                        (body.get('print_finish') is True and body.get('skin_consensus') is not True)):
+                        raise ValueError('Для света и деталей нужны проверки кожи.')
                     if body.get('skin_consensus') is True and body.get('moss_checks') is not True:
                         raise ValueError('Для сверки кожи нужны расширенные проверки.')
                     if body.get('moss_checks') is True:
@@ -463,6 +466,8 @@ def serve(session,launch=True,start_page=''):
                         session.color_options['moss_checks']=True
                         if body.get('skin_consensus') is True:
                             session.color_options['skin_consensus']=True
+                        if body.get('print_finish') is True:
+                            session.color_options['print_finish']=True
                     if key=='automatic':
                         session.start('paint',session.automatic,bool(body.get('force')))
                         return self.reply({})

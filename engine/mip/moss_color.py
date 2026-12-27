@@ -208,8 +208,11 @@ def publish(root, folder, gray, base, job, analysis, context, stop, report):
             Image.fromarray(result).save(work/'baseline.png')
             audit['baseline_sha256'] = digest(work/'baseline.png')
             original = dict(data,report_sha256=audit['report_sha256'],baseline_sha256=audit['baseline_sha256'])
+            extra = {}
+            if job['config'].get('print_finish') is True:
+                extra['precise_sha256'] = report.get('precise_sha256')
             result,notes,state = moss_plus.refine(root,work,gray,base,result,lock,checks,raw,layout,
-                                                labels,claims,job,info,original,context,stop)
+                                                labels,claims,job,info,original,context,stop,**extra)
             report['moss_plus'] = notes
             context.pigments = state
         except Exception as exc:

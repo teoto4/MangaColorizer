@@ -29,6 +29,19 @@ def _optional(warnings, key, work, default):
         return default
 
 
+def _last_complete(warnings,finish,result,checks,state):
+    """The print pass starts after a complete 1.4.1 transaction, including its palette."""
+    try:
+        return _optional(warnings,'press',finish,
+                         (result,checks,dict(status='unavailable'),state))
+    except MemoryError:
+        warnings['press'] = 'Недостаточно памяти для последней проверки. Сохранена версия 1.4.1.'
+        return result,checks,dict(status='insufficient-memory'),state
+    except InterruptedError:
+        warnings['press'] = 'Остановлено во время последней проверки. Сохранена версия 1.4.1.'
+        return result,checks,dict(status='interrupted'),state
+
+
 def decode(root, directory, gray, draft, prior, layout, job, stop):
     """The classifier only sees unannotated source pixels and the uncorrected donor."""
     revision = surface_learning.active(root)
@@ -100,7 +113,8 @@ def align(gray,raw,record):
     return draft
 
 
-def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,info,old,context,stop):
+def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,info,old,context,stop,
+           *,precise_sha256=None):
     """Prepare a transaction. The caller publishes history only after all checks pass."""
     begin = time.monotonic()
     if job.get('personal_guidance',True) or job.get('config',{}).get('fix_memory',True):
@@ -188,8 +202,28 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
             extra=(light,model,second,retained))
         changes.update(extra_checks)
         version = moss_checks.CONSENSUS_VERSION if retained is not None else moss_checks.VERSION
+    if job['config'].get('print_finish') is True and retained is not None:
+        print('MOSS+ · восстанавливаю свет и проверяю детали',flush=True)
+        retained.clear()
+
+        def finish():
+            from . import press_finish, press_pattern
+            reports = dict(changes,hands=hands,second=second,model=model,light=light,
+                           trace=trace,owners=links)
+            image,updated,log = press_finish.refine(
+                root,folder,gray,base,result,lock,panels,labels,materials,owners,claims,
+                rows,layout,reports,checks,raw,draft,observations,cache,job,precise_sha256,stop,
+                state=state,strength=strength,unaltered=first)
+            next_state = press_pattern.publish(state,page,log['patterns']['observed'],
+                                               model.get('revision'))
+            return image,updated,log,next_state
+
+        result,checks,press,state = _last_complete(warnings,finish,result,checks,state)
+        changes['press'] = press
+        if press['status']=='hypothesis':
+            version = press['version']
     changes['total_pixels'] = int(np.any(first!=result,axis=2).sum())
-    if stop():
+    if 'press' not in changes and stop():
         raise InterruptedError('MOSS+ остановлен')
     pins = {}
     for key,arr in [('materials',materials),('owners',owners),('strength',strength),('fragments',parts)]:

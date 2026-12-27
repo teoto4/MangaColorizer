@@ -69,6 +69,25 @@ class TestFinalChecks(unittest.TestCase):
         img[5,7] = 84
         return img,dict(status='eye',pixels=1,revision=self.rev),self.updated
 
+    def test_finish_is_explicit_requires_clean_png_and_no_stale_flags(self):
+        for value in (1, 'true', None, {}):
+            with self.assertRaises(ValueError):
+                control.configure(self.root,self.cfg,True,'moss_plus',consensus=True,finish=value)
+        for enabled,consensus in ((True,False),(False,True)):
+            with self.assertRaises(ValueError):
+                control.configure(self.root,self.cfg,enabled,'moss_plus',consensus=consensus,finish=True)
+        for key in ('personal_guidance','fix_memory','character_studio'):
+            with self.assertRaises(ValueError):
+                control.configure(self.root,dict(configuration(),**{key:True}),
+                                  True,'moss_plus',consensus=True,finish=True)
+        control.configure(self.root,self.cfg,True,'moss_plus',consensus=True,finish=True)
+        self.assertIs(self.cfg['print_finish'],True)
+        control.configure(self.root,self.cfg,True,'moss_plus',consensus=True)
+        self.assertNotIn('print_finish',self.cfg)
+        self.cfg['print_finish'] = True
+        control.configure(self.root,self.cfg,False,'legacy')
+        self.assertEqual(self.cfg,configuration())
+
     def test_consensus_explicit_and_never_inherited(self):
         for value in (1, 'true', {}):
             with self.assertRaises(ValueError):

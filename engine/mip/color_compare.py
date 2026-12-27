@@ -72,6 +72,8 @@ class Gallery:
             mode = 'MOSS+ 1.4'
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.4.1':
             mode = 'MOSS+ 1.4.1'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.5':
+            mode = 'MOSS+ 1.5'
         second = plus.get('second') or {}
         if second.get('secondary'):
             directory = work/'moss/plus/second'
@@ -104,7 +106,8 @@ class Gallery:
             counts['beforehands'] = hands.get('changed') or sum(
                 x.get('changed',0) for x in hands.get('proposals',[]) if x.get('status')=='applied')
         for step,alias,caption in [('consensus','beforeconsensus','Крупный участок кожи'),
-                                   ('seams','beforeseams','Оттенок кожи'),('eyes','beforeeyes','Глаза')]:
+                                   ('seams','beforeseams','Оттенок кожи'),('eyes','beforeeyes','Глаза'),
+                                   ('press','beforepress','Цвет и свет')]:
             item = plus.get(step) or {}
             n = item.get('changed',item.get('pixels',0))
             counts[alias] = n
@@ -126,8 +129,13 @@ class Gallery:
                 if item.get('status')=='applied':
                     x,y,r,b = item['rect']
                     notes.append(f"Кисть около ({(x+r)//2}, {(y+b)//2}) · {item['changed']} пикс. Сравните с «До проверки кистей».")
-        if actual!=requested:
-            notes.append(f'Запрошен {MODES.get(requested,requested)}. Сохранён {MODES.get(actual,actual)}.')
+        wanted = MODES.get(requested,requested)
+        config = job.get('config') or {}
+        if requested=='moss_plus' and config.get('moss_checks') is True:
+            wanted = ('MOSS+ 1.5' if config.get('print_finish') else
+                      'MOSS+ 1.4.1' if config.get('skin_consensus') else 'MOSS+ 1.4')
+        if actual!=requested or requested=='moss_plus' and config.get('moss_checks') is True and wanted!=mode:
+            notes.append(f'Запрошен {wanted}. Сохранён {mode}.')
         if report.get('context_fallback') and actual in ('moss','moss_plus'):
             notes.append('Context был недоступен. Свет наложен поверх Precise.')
         if moss.get('alignment',{}).get('method')=='local-retry':
@@ -144,6 +152,17 @@ class Gallery:
                 notes.append(f"Второй проход уточнил оттенок на {n:,} пикс. Проверьте холодные тени.".replace(',',' '))
             elif second.get('status') in ('alignment','abstained'):
                 notes.append('Второй черновик проверен. Цвет оставлен без изменений.')
+            press = plus.get('press') or {}
+            if press.get('status')=='hypothesis':
+                count = press.get('clothes',{}).get('changed',0)
+                if count:
+                    notes.append('Найдены похожие участки одежды. Проверьте оттенок на разных фигурах.')
+                if press.get('profiles'):
+                    notes.append('В профиле сверены оттенки радужки по другим ракурсам из главы.')
+                if press.get('eyes'):
+                    notes.append('Уточнён цвет вокруг радужки.')
+            if press.get('status')=='unavailable':
+                notes.append('Проверка света и деталей пропущена. Сохранена предыдущая версия.')
             if plus.get('warnings'):
                 notes.append('Некоторые уточнения пропущены. Подробности в журнале.')
         if unavailable:

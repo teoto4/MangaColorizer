@@ -107,11 +107,11 @@ def open_page(root,record,original,entry,roster):
     source,after,info = atelier_color.read_run(root,path)
     raw = json.loads(_bytes(path,info['run']))
     if (info['page']!=entry['page'] or local(root/'input',Path(raw['source']))!=original
-            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4','moss-plus-1.4.1')
+            or info['engine'] not in ('moss-plus-1.3','moss-plus-1.4','moss-plus-1.4.1','moss-plus-1.5')
             or raw.get('independent') is not False
             or raw['config']['mode']!='chapter' or raw['config']['format']!='PNG'
             or raw.get('review_skipped') or raw.get('jpg')):
-        raise ValueError('Нужна полная чистая глава MOSS+ 1.3, 1.4 или 1.4.1 в PNG без пропущенных страниц.')
+        raise ValueError('Нужна полная чистая глава MOSS+ 1.3, 1.4, 1.4.1 или 1.5 в PNG без пропущенных страниц.')
     size = source.size
     output = local(root,Path(raw['output']))
     moss = local(record,Path('color-engine/moss'))
@@ -141,8 +141,15 @@ def open_page(root,record,original,entry,roster):
                          slot=slot,group=group,light=levels.get(item.get('frame'))))
     for panel in layout['panels']:
         _box(panel['rect'],size)
+    if not final.get('model',{}).get('scan'):
+        raise ValueError('Для сверки главы нужен подтверждённый снимок карты материалов.')
     gray = _map(moss,'scan',final['model']['scan'],size)
     lock = color_engine.protected(gray,raw)|color_engine.lettering(gray,raw)
+    if info['engine']=='moss-plus-1.5':
+        for box in [*raw.get('boxes',[[],[]])[1],*[q['rect'] for q in layout.get('texts',[])]]:
+            _box(box,size)
+            x,y,r,b = box
+            lock[y:b,x:r] = True
     maps = final['maps']
     sheet = palette.Sheet(gray,np.array(after),lock,_map(plus,'materials',maps['materials'],size),
                           _map(moss,'claims',base['claims'],size,ids=True),
