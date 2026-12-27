@@ -74,17 +74,23 @@ def _near(touched, step):
     return np.unique(np.concatenate([touched, touched[touched >= step] - step]))
 
 
-def soften(old, target, trial, strength, limits, stop, touched=None):
+def soften(old, target, trial, strength, limits, stop, touched=None, *, reference=None):
     """Only decrease the current mix of target and old, in place.
 
     On the first visit check the whole page. After each reduction the only
     pairs which can violate a satisfied constraint touch one of the updated
     pixels. Iterate *synchronously* so reflection cannot change visit order.
     Row ends are padded above the maximum possible residual difference.
+
+    If two valid alternatives replace each other on a common print, limit
+    gradients against that common reference. Always retract toward old, the
+    already verified alternative. Its unselected pixels must never move.
     """
     if touched is not None and not touched.size:
         return (0, 0)
     w = old.shape[1]
+    guide = old if reference is None else reference
+    baseline = guide.reshape(-1, 3)
     before = old.reshape(-1, 3)
     dest = target.reshape(-1, 3)
     current = trial.reshape(-1, 3)
@@ -93,13 +99,13 @@ def soften(old, target, trial, strength, limits, stop, touched=None):
     for wave in range(80):
         pg._poll(stop)
         if touched is None or touched.size > 85000:
-            bad = glitches(old, trial, limits)
+            bad = glitches(guide, trial, limits)
         else:
             bad = []
             for j, stride in enumerate((1, w)):
                 ids = _near(touched, stride)
                 ids = ids[limits[j][ids] < 515]
-                bad.append(_guard(before, current, stride, limits[j], ids))
+                bad.append(_guard(baseline, current, stride, limits[j], ids))
         count = sum(len(q) for q in bad)
         if not count:
             return total, wave
@@ -117,7 +123,13 @@ def soften(old, target, trial, strength, limits, stop, touched=None):
                 b = np.float32(_values(current[t]) - before_b)
                 gap = a - b
                 direction = np.sign(gap)
-                cancel = np.maximum(0, (before_b - before_a) * direction)
+                if reference is None:
+                    cancel = np.maximum(0, (before_b - before_a) * direction)
+                else:
+                    # Signed headroom after the preceding proposal. Any step
+                    # it has already used comes out of this same budget.
+                    origin = _values(baseline[i]) - _values(baseline[t])
+                    cancel = np.maximum(0, origin * direction) - (before_a - before_b) * direction
                 force = np.abs(gap) - cancel - limits[j][i, None]
                 left = a * direction
                 right = -b * direction

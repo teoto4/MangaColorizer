@@ -170,20 +170,35 @@ def direct(pairs, y, delta, weights):
     return count
 
 
-def project(p, image, proposed, base, locked, stop):
+def project(p, image, proposed, base, locked, stop, *, anchor=None):
+    """Project onto stroke limits, withdrawing only the proposed edit.
+
+    By default the accepted print defines both the limits and the fallback.
+    When combining alternative colours, use their common anchor for the
+    limits and the verified first alternative as the fallback. In this case
+    'image' must already pass the anchor's tests, and all locked sites agree.
+    """
     g = p.g
     if np.count_nonzero(~locked) > 1600000:
         raise ValueError("Превышен размер области светотени")
     old = ml.luma(image)
-    ink = retained(p.g, p.context, image, base)
-    soft = reference(g, old, ml.luma(base))
+    master = image if anchor is None else anchor
+    if anchor is not None and (
+        anchor.shape != image.shape
+        or anchor.dtype != image.dtype
+        or np.any(locked & np.any(proposed != image, axis=2))
+    ):
+        raise ValueError("Нарушена область согласования цвета")
+    level = old if anchor is None else ml.luma(anchor)
+    ink = retained(p.g, p.context, master, base)
+    soft = reference(g, level, ml.luma(base))
     result = proposed.copy(order="C")
     data = result.reshape(-1, 3)
     start = image.reshape(-1, 3)
     dest = proposed.reshape(-1, 3)
     first = base.reshape(-1, 3)
     weight = np.ones(g.size, "f")
-    pairs = stroke_pairs(g, old, ~locked)
+    pairs = stroke_pairs(g, level, ~locked)
     waves = []
     retracted = []
     limits = taper.budget(g)
@@ -192,7 +207,9 @@ def project(p, image, proposed, base, locked, stop):
     short = passes = 0
     for step in range(92):
         pg._poll(stop)
-        count, depth = taper.soften(image, proposed, result, weight, limits, stop, touched)
+        count, depth = taper.soften(
+            image, proposed, result, weight, limits, stop, touched, reference=anchor
+        )
         relief_count += count
         relief_depth = max(relief_depth, depth)
         y = ml.luma(result)
@@ -209,7 +226,7 @@ def project(p, image, proposed, base, locked, stop):
             passes += 1
             strong = reduce_ink(ink, old, y, available, cut)
             fine = reduce_soft(soft, y, available, cut)
-            fault = pg._seams(g, base, result) | pg._seams(g, image, result)
+            fault = pg._seams(g, base, result) | pg._seams(g, master, result)
             sites = np.flatnonzero(fault)
             waves.append((int(strong), int(fine + count), int(len(sites))))
             if not (strong or fine or count or len(sites)):

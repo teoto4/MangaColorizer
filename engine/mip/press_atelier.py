@@ -7,7 +7,7 @@ import numpy as np
 from . import moss_second, moss_light as ml, press_garment, press_material, press_spatial
 from . import press_islands, press_tint, press_relief_guard as guard, press_exposure
 from . import press_pigment as pg, press_atmosphere, panel_evidence
-from . import press_glaze, press_streak, press_panel_link
+from . import press_glaze, press_streak, press_panel_link, press_limbs
 from . import press_stream_rims, press_stream_film, press_stream_sam
 
 VERSION = "moss-plus-1.9"
@@ -100,6 +100,10 @@ class Atelier(press_material.Material):
         press_stream_film,
         press_stream_rims,
         press_stream_sam,
+        press_limbs,
+        press_limbs.segments,
+        press_limbs.trace,
+        press_limbs.cuffs,
     )
 
     def __init__(self, root, skin, *, state=None, panels, checks, auxiliary=None):
@@ -167,6 +171,59 @@ class Atelier(press_material.Material):
         )
         return trial, verified, report
 
+    def _limbs(self, page, base, old, held, material, earlier, checked, validate, stop):
+        """One provisional replacement in the same print, before background or film.
+
+        Preserve the preceding proof byte-for-byte on any uncertainty. The
+        material and the alternative have a common reference on the input
+        side. Nothing changes outside the selected visible surfaces.
+        """
+        extra = handoff(page.reports, self.auxiliary)
+        if extra is not None:
+            extra = _grid(extra, page.g)
+        prior = material.view()
+        prior.setflags(write=False)
+        trial, note = press_limbs.propose(
+            self.root, page, old, prior, base, held, self.skin, extra, stop
+        )
+        pg._poll(stop)
+        if trial is prior and not note["changed"]:
+            return material, checked, note
+        change = _check(page, base, old, held, trial)
+        delta = np.any(material != trial, 2)
+        if (
+            note["status"] != "proposal"
+            or int(delta.sum()) != note["changed"]
+            or np.any(delta & (held | page.lock))
+        ):
+            raise ValueError("Несовместимый отчёт о границах тела")
+        guard.taper.check(page.g, old, trial)
+        accepted, proof = guard.proof(
+            page, old, trial, base, self.panels, self.checks, earlier, stop
+        )
+        if not np.array_equal(accepted, trial):
+            return (
+                material,
+                checked,
+                dict(
+                    note,
+                    status="abstained",
+                    reason="panel-budget",
+                    changed=0,
+                    budgets=proof["budgets"],
+                ),
+            )
+        verified = _validate(validate, trial, checked)
+        note.update(
+            status="hypothesis",
+            material_before=sha256(np.ascontiguousarray(material)).hexdigest(),
+            material_after=sha256(np.ascontiguousarray(trial)).hexdigest(),
+            changed_y=int((ml.luma(material) != ml.luma(trial)).sum()),
+            overlap=int((delta & np.any(material != old, 2)).sum()),
+            cumulative=int(change.sum()),
+        )
+        return trial, verified, note
+
     def _background(self, page, base, original, held, material, previous, validate, stop):
         """One disjoint exposure on unassigned scenery. A failure keeps the garment pass."""
         pg._poll(stop)
@@ -218,6 +275,24 @@ class Atelier(press_material.Material):
         )
         if report["status"] not in ("hypothesis", "abstained", "no-evidence"):
             return result, checked, report
+        start = time.monotonic()
+        try:
+            candidate, tests, evidence = self._limbs(
+                page, base, old, held, result, previous, checked, validate, stop
+            )
+            if evidence["changed"]:
+                report.update(
+                    status="hypothesis",
+                    changed=evidence["cumulative"],
+                    accepted_rgb=evidence["material_after"],
+                    changed_y=int((ml.luma(old) != ml.luma(candidate)).sum()),
+                )
+                result, checked = candidate, tests
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            evidence = dict(status="declined", reason=str(exc) or type(exc).__name__, changed=0)
+        report["continuity"] = dict(evidence, seconds=round(time.monotonic() - start, 3))
         report.update(revision=press_exposure.REVISION, material_changed=report["changed"])
         start = time.monotonic()
         try:
