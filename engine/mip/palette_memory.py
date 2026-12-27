@@ -110,7 +110,7 @@ def _records(history, page, portraits, vectors, traits):
 
 def _publish(history, samples):
     retain = ('head','face','id','offset','page','frame','head_score','face_score',
-              'light','pigment','tone','pixels','scatter','iris','costume')
+              'light','pigment','tone','pixels','scatter','iris','costume','thread')
     return Memory(history.offset+1,tuple(({k:r[k] for k in retain if k in r},v,t) for r,v,t in samples))
 
 

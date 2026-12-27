@@ -237,6 +237,11 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
                 state=state,strength=strength,unaltered=first)
             next_state = press_pattern.publish(state,page,log['patterns']['observed'],
                                                model.get('revision'))
+            review = log.get('review') or {}
+            if next_state is not None and review.get('costume') and not job.get('independent'):
+                from . import press_thread
+                next_state = _optional(warnings,'thread',lambda:press_thread.publish(
+                    next_state,page,press_thread.accepted(review),model.get('revision')),next_state)
             return image,updated,log,next_state
 
         result,checks,press,state = _last_complete(warnings,finish,result,checks,state)

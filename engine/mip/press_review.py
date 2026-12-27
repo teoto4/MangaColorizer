@@ -72,6 +72,8 @@ def apply(
     previous,
     job,
     stop,
+    *,
+    state=None,
 ):
     """Preserve the latest complete stage even on late cancellation or IO failure."""
     start = time.monotonic()
@@ -107,7 +109,9 @@ def apply(
             if material:
                 from . import press_material
 
-                spatial = press_material.Material(root, field)
+                spatial = press_material.Material(
+                    root, field, state=None if job.get('independent') else state
+                )
                 modules.append(press_material)
             else:
                 spatial = press_spatial.Spatial(root)

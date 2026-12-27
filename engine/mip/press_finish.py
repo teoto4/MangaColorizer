@@ -422,7 +422,7 @@ def refine(
             from . import press_review
             out, final, review = press_review.apply(
                 root, directory, page, out, fields.get('skin'), raw, draft, eyes, checks,
-                panels, prior, fields['sealed'], final, job, stop,
+                panels, prior, fields['sealed'], final, job, stop, state=state,
             )
         except Exception as exc:
             review = dict(
@@ -437,6 +437,8 @@ def refine(
             detail = review.get(key) or {}
             if detail.get('status') in ('error', 'declined', 'unavailable', 'insufficient-memory', 'budget', 'seam'):
                 print(f"MOSS+ · проверка пропущена ({name}) · {detail['status']}", flush=True)
+        if (review.get('costume') or {}).get('trim', {}).get('status') == 'declined':
+            print('MOSS+ · уточнение полос ткани пропущено', flush=True)
         if review['status'] in ('hypothesis', 'unchanged'):
             data['version'] = review['version']
         else:

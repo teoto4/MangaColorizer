@@ -17,7 +17,7 @@ from . import (
 )
 from .press_chroma import lab, norm, combine, protect_edges
 
-VERSION = 'costume-1'
+VERSION = 'costume-2'
 
 
 def vector(x):
@@ -255,9 +255,10 @@ def extend_region(p, initial, free, c, owner):
     return okay | (np.bincount(cl[approved], minlength=n) >= 5)[cl]
 
 
-def ordinary(p, im, held, parts, identity, stop):
+def ordinary(p, im, held, parts, identity, stop, *, rows=None):
     z, instances, safe, report = parts
-    rows = samples(p, im, instances, safe, report, held, stop)
+    if rows is None:
+        rows = samples(p, im, instances, safe, report, held, stop)
     out = im.copy()
     logs = []
     for i, r in rows.items():
@@ -367,7 +368,7 @@ def ordinary(p, im, held, parts, identity, stop):
     return out, logs
 
 
-def apply(page, image, sealed, base, draft, stop=lambda: False):
+def apply(page, image, sealed, base, draft, stop=lambda: False, *, state=None):
     """Reuse only strong relationships, never the RGB of an edited output."""
     gar._poll(stop)
     trace = page.reports.get('trace') or {}
@@ -399,14 +400,37 @@ def apply(page, image, sealed, base, draft, stop=lambda: False):
     reserved = held | (roles != 0)
     for proposal in ensembles:
         reserved |= np.isin(page.owners, proposal['family'])
-    out, changes = ordinary(page, image, reserved, parts, identity, stop)
+    rows = samples(page, image, parts[1], parts[2], info, reserved, stop)
+    out, changes = ordinary(page, image, reserved, parts, identity, stop, rows=rows)
     report.update(ensembles=ensembles, transfers=changes)
-    if not changes and not ensembles:
+    if changes or ensembles:
+        layered = roles != 0
+        out[layered] = trial[layered]
+        report['proposed'] = int(np.any(out != image, axis=2).sum())
+        out = protect_edges(page, image, out, base, stop)
+    else:
+        out = image
+    if any(v['role'] == 'contrast' for v in rows.values()):
+        from . import press_pigment, press_trim
+
+        try:
+            candidate, trim = press_trim.apply(
+                page, out, reserved, parts, rows, state, identity, changes, base, stop, earlier=image
+            )
+            if candidate is not out and (
+                not np.array_equal(ml.luma(candidate), ml.luma(out))
+                or press_pigment._seams(page.g, image, candidate).any()
+                or press_pigment._seams(page.g, base, candidate).any()
+            ):
+                raise ValueError('Изменились яркость или швы проверенной версии')
+            report['trim'] = trim
+            out = candidate
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            report['trim'] = dict(status='declined', reason=str(exc) or type(exc).__name__, changed=0)
+    if out is image:
         return image, report
-    layered = roles != 0
-    out[layered] = trial[layered]
-    report['proposed'] = int(np.any(out != image, axis=2).sum())
-    out = protect_edges(page, image, out, base, stop)
     diff = np.any(out != image, axis=2)
     if (diff & held).any() or (diff & (page.owners == 0)).any():
         raise ValueError('Перенос цвета за пределы фигуры')

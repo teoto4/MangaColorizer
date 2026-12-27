@@ -1,6 +1,7 @@
 """An opt-in print finish for repeat clothing and diffuse skin colour."""
 
 from . import press_chroma, press_costume, press_ensemble, press_garment, press_skin, press_spatial
+from . import press_thread, press_trim
 
 VERSION = 'moss-plus-1.8'
 
@@ -13,11 +14,14 @@ class Material(press_spatial.Spatial):
         press_ensemble,
         press_costume,
         press_skin,
+        press_thread,
+        press_trim,
     )
 
-    def __init__(self, root, skin):
+    def __init__(self, root, skin, *, state=None):
         super().__init__(root)
         self.skin = skin
+        self.state = state
 
     def _join(self, key, page, base, earlier, combined, stop):
         if key not in ('complexion', 'costume'):
@@ -38,6 +42,7 @@ class Material(press_spatial.Spatial):
             return trial, report
 
         def costume():
-            return press_costume.apply(page, image, held, base, draft, stop)
+            extra = {} if self.state is None else dict(state=self.state)
+            return press_costume.apply(page, image, held, base, draft, stop, **extra)
 
         return (('complexion', complexion), ('costume', costume))
