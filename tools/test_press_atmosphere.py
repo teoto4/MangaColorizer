@@ -238,5 +238,103 @@ class Background(unittest.TestCase):
         self.assertLess(float(y[p.mid, p.mid + 82]), 171.0)
 
 
+class Balance(unittest.TestCase):
+    @staticmethod
+    def panel(p, *, rect=None, proposals=()):
+        box = rect if rect is not None else [p.lo, p.lo, p.hi, p.hi]
+        inspection = dict(views=[dict(rect=box)], proposals=list(proposals))
+        with patch.object(panel_evidence, "inspect", return_value=inspection):
+            return propose(p)
+
+    @staticmethod
+    def tint(y, a, b):
+        return press_exposure.reflect(np.array([y], "f"), np.array([[a, b]], "f"))[0]
+
+    def swatch(self, print_c=22, moss=9, precise=38, shadow=False):
+        p = wall(size=200)
+        # One registered light loss keeps the original early out meaningful.
+        p.current[p.inner] = self.tint(172, 0, print_c)
+        p.unaltered[p.inner] = p.candidate[p.inner] = self.tint(162 if shadow else 172, 0, moss)
+        p.unaltered[p.lo : p.lo + 32, p.lo : p.hi] = p.candidate[p.lo : p.lo + 32, p.lo : p.hi] = (
+            145
+        )
+        p.precise[p.inner] = self.tint(172, 0, precise)
+        return p
+
+    def test_strong_secondary_cast_is_not_a_pigment_source(self):
+        for alternate in (38, -38):
+            p = self.swatch(precise=alternate)
+            trial = self.panel(p)
+            a, b = p.before[p.mid, p.mid], trial[p.mid, p.mid]
+            self.assertEqual(
+                int(ml.luma(p.before)[p.mid, p.mid]), int(ml.luma(trial)[p.mid, p.mid])
+            )
+            self.assertLess(float(b[1]) - b[2], float(a[1]) - a[2] - 5)
+            self.assertGreater(float(b[1]) - b[2], 10)
+
+    def test_two_vivid_estimates_do_not_cancel_each_other(self):
+        p = self.swatch(print_c=42, moss=14, precise=65)
+        np.testing.assert_array_equal(self.panel(p)[p.mid, p.mid], p.current[p.mid, p.mid])
+
+    def test_neutral_or_faint_print_is_not_drained_or_painted_from_precise(self):
+        for c in (0, 4, 8):
+            p = self.swatch(print_c=c, moss=0, precise=48)
+            np.testing.assert_array_equal(self.panel(p)[p.mid, p.mid], p.current[p.mid, p.mid])
+
+    def test_agreeing_moderate_colour_is_not_after_the_fact_neutralized(self):
+        p = self.swatch(print_c=19, moss=14, precise=16)
+        np.testing.assert_array_equal(self.panel(p)[p.mid, p.mid], p.current[p.mid, p.mid])
+
+    def test_only_reviewed_interiors_can_receive_chroma_only_changes(self):
+        p = self.swatch()
+        uninspected = propose(p)
+        ref = p.current[p.mid]
+        np.testing.assert_array_equal(uninspected[p.mid], ref)
+        inspected = self.panel(p, rect=[p.lo, p.lo, p.mid, p.hi])
+        self.assertTrue(np.any(inspected[p.mid, p.mid - 45] != ref[p.mid - 45]))
+        np.testing.assert_array_equal(inspected[p.mid, p.mid :], ref[p.mid :])
+
+    def test_colour_only_obeys_text_material_owner_and_body(self):
+        for name, value in (
+            ("owners", 3),
+            ("prior", 1),
+            ("claims", 5),
+            ("mat", 1),
+            ("field", 0.3),
+            ("lock", True),
+            ("held", True),
+        ):
+            p = self.swatch()
+            getattr(p, name)[p.mid - 6 : p.mid + 7, p.mid - 6 : p.mid + 7] = value
+            proposal = self.panel(p)
+            np.testing.assert_array_equal(proposal[p.mid, p.mid], p.current[p.mid, p.mid])
+            self.assertTrue(np.any(proposal[p.mid, p.mid + 50] != p.current[p.mid, p.mid + 50]))
+        for what in ("text", "body"):
+            p = self.swatch()
+            mark = dict(kind=what, rect=[p.mid - 12, p.mid - 12, p.mid + 12, p.mid + 12])
+            proposal = self.panel(p, proposals=[mark])
+            np.testing.assert_array_equal(proposal[p.mid, p.mid], p.current[p.mid, p.mid])
+
+    def test_spatial_support_can_never_fill_a_white_hole_by_itself(self):
+        z = np.ones((25, 25), bool)
+        x = np.ones(z.sum(), "f")
+        value = np.full_like(x, 3.0)
+        value[[77, 88]] = 0.0
+        fit = x.copy()
+        fit[112] = -1.0
+        force = x.copy()
+        force[187] = 0.0
+        r = atmosphere._coherent(z, 5, force, x, fit, value, 21.0 * x, np.full(z.shape, 40.0, "f"))
+        self.assertGreater(r[312], 0.98)
+        np.testing.assert_array_equal(r[[77, 88, 112, 187]], [0.0] * 4)
+
+    def test_very_low_light_budget_does_not_change_requested_luminance(self):
+        p = self.swatch(shadow=True)
+        measured = self.panel(p)
+        s = ml.luma(measured)[p.mid, p.mid]
+        self.assertLess(s, 172)
+        self.assertGreaterEqual(s, 160)
+
+
 if __name__ == "__main__":
     unittest.main()

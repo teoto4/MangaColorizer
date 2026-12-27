@@ -1,7 +1,7 @@
 """Recover depth and existing hues lost in printing the background.
 
-Only sample the two registered pre-print layers at the *same* location.
-They share a colour pass and are not independent semantic evidence. No
+Use registered layers at the *same* location. The two MOSS inputs
+share a colour pass and are not independent semantic evidence. No
 artwork, shapes or coordinates from the unregistered draft are used.
 Unassigned pixels are candidates, not proven scenery. A separate local
 inspection can exclude lettering and figures missed at full-page scale.
@@ -13,7 +13,7 @@ from . import moss_light as ml, press_light as pl, press_pigment as pg, press_ch
 from . import panel_evidence, press_exposure as ex, press_islands as islands, press_inlay
 from .press_islands import ramp
 
-VERSION = "atmosphere-1"
+VERSION = "atmosphere-2"
 
 
 def mean(a, r):
@@ -148,6 +148,52 @@ def centres(p, image, first, stop):
     return wide
 
 
+def _inspected(g, evidence, reach, q):
+    # Restrict colour-only changes to panels actually inspected. A rectangle
+    # edge must not become a visible border, even inside a giant panel.
+    seen = np.zeros(g.shape, "u1")
+    for view in evidence.get("views", ()):
+        x, t, r, b = view["rect"]
+        seen[t:b, x:r] = 1
+    distance = cv2.distanceTransform(seen, cv2.DIST_L2, 5)
+    consent = reach * feather(distance, 0.0, float(q) + 7.0)
+    return consent
+
+
+def _coherent(take, q, force, thumb, fit, now, was, amount):
+    # Some washes reach paper white in print but keep a weak, precisely
+    # aligned hue. Use neighbours only as evidence of spatial support.
+    # No neighbour donates chroma, position, lightness, or semantic labels.
+    same_hue = feather(fit, 0.74, 0.96) * feather(was, 7.0, 16.0)
+    concord = same_hue * feather(now, 0.62, 2.4)
+    signal = concord * thumb * ramp(amount[take], 5.0, 25.0)
+    local = np.zeros(take.shape, "f")
+    local[take] = signal
+    broad = feather(mean(local, max(3, q))[take], 0.20, 0.67)
+    del local
+    return signal * (0.47 + 0.53 * broad) * feather(force, 0.04, 0.32)
+
+
+def _excess(p, take, y, force, plain, guide, axis, pigment, was):
+    # The registered Precise layer may preserve a colour that was weak
+    # in MOSS. It can only veto an attenuation, never supply pigment.
+    want = color.norm(pigment)
+    cue = color.norm(color.lab(p.candidate[take])[:, 1:])
+    support = np.maximum(cue, was)
+    same = ramp((plain * axis).sum(1) / np.maximum(guide, 0.1), 0.31, 0.84) * ramp(guide, 4.0, 14.0)
+    # A vivid surface can have competing estimates of *how* vivid its
+    # saturated colour is. Keep such a hue when both prints support it.
+    vivid = feather(np.minimum(want, guide), 22.0, 36.0)
+    same *= 1.0 - ramp(guide - support, 5.0, 21.0) * (1.0 - vivid)
+    quiet = force * (1.0 - ramp(support, 12.0, 26.0)) * (1.0 - same)
+    quiet = np.minimum(1.0, quiet * 1.35)
+    quiet *= ramp(y[take], 65.0, 110.0) * (1.0 - ramp(y[take], 234.0, 245.0))
+    boost = np.minimum(12.0, np.maximum(0.0, want - (1.05 * support + 0.61)))
+    # Retain low saturation and the direction of local variations. Even if
+    # every other layer is grey, do not flatten a coloured ramp to grey.
+    return want, np.minimum(boost * quiet, 0.62 * np.maximum(0.0, want - 8.9))
+
+
 def propose(root, p, image, held, skin, stop):
     pg._poll(stop)
     g = p.g
@@ -179,13 +225,20 @@ def propose(root, p, image, held, skin, stop):
         reach *= feather(away, 0.0, float(q) + 7.0)
     pg._poll(stop)
     gain = (1.03 + 0.16 * ramp(amount, 5.0, 24.0)) * reach * ramp(y, 42, 110.0)
-    take = free & (amount * gain > 1.0) & (g > 52)
+    consent = _inspected(g, evidence, reach, q)
+    light = free & (g > 52) & (amount * gain > 1.0)
+    near = (consent > 0.10) & (y > 65) & (y < 245)
+    near &= (image.max(2) - image.min(2)) >= 3
+    take = light | (free & near & (g > 52))
+    if int(take.sum()) > 1600000:
+        take = light
     sites = int(take.sum())
     if sites < 100:
         return image, dict(status="no-evidence", evidence=evidence)
     if sites > 1600000:
         return image, dict(status="budget", evidence=evidence)
-    del burn, free, first, priority, reach, bodyguard, figures, text
+    force = consent[take]
+    del burn, free, first, priority, reach, bodyguard, figures, text, near, consent
     old = image[take]
     ab = color.lab(old)[:, 1:]
     now = color.norm(ab)
@@ -199,17 +252,31 @@ def propose(root, p, image, held, skin, stop):
     # lend a silhouette to blank paper, nor cast colour across any contour.
     alive = agreement * ramp(was, 5.0, 16.0)
     thumb = feather(y[take], 203.0, 233.0) * feather(g[take].astype("f"), 210.0, 233.0)
+    restore = _coherent(take, q, force, thumb, fit, now, was, amount)
+    agreement = np.maximum(agreement, restore)
+    alive = np.maximum(alive, restore)
     mass = 1.0 - thumb * (1.0 - alive)
-    strength = gain[take] * mass
-    delta = np.minimum(np.minimum(amount[take], 0.29 * y[take]), 68.0) * strength
-    target = y[take] - np.rint(delta)
-    add = np.maximum(0.0, np.minimum(14.0, was - now)) + 0.23 * np.minimum(was, now)
+    strength = gain[take] * mass * light[take]
+    pg._poll(stop)
+    plain = color.lab(p.precise[take])[:, 1:]
+    guide = color.norm(plain)
+    clear = thumb * feather(candidate[take], 183.0, 214.0) * (1.0 - ramp(guide, 5.0, 19.0))
+    strength *= 1.0 - 0.33 * clear * (1.0 - 0.56 * restore)
+    strength = np.minimum(strength, 1.19 - 0.19 * restore)
+    delta = np.minimum(np.minimum(np.maximum(0.0, amount[take]), 0.29 * y[take]), 68.0) * strength
+    new = delta >= 1.0
+    target = y[take] - np.rint(delta) * new
+    add = np.maximum(0.0, np.minimum(14.0 + 9.0 * restore, was - now)) + (
+        0.23 - 0.13 * restore
+    ) * np.minimum(was, now)
     add *= strength * agreement
-    pigment = ab + add[:, None] * unit
+    pigment = ab + (add * new)[:, None] * unit
+    want, trim = _excess(p, take, y, force, plain, guide, axis, pigment, was)
+    pigment *= 1.0 - (trim / np.maximum(want, 1.0))[:, None]
     pg._poll(stop)
     rgb = ex.reflect(target, pigment)
     out = image.copy()
-    valid = delta >= 1.0
+    valid = new | (trim >= 0.84)
     patch = old.copy()
     patch[valid] = rgb[valid]
     out[take] = patch
@@ -218,6 +285,9 @@ def propose(root, p, image, held, skin, stop):
     return out, dict(
         status="proposal",
         sites=sites,
+        quieted=int((trim >= 0.84).sum()),
+        coherent=int(((restore > 0.4) & new).sum()),
+        clear=int(((clear > 0.4) & new).sum()),
         mean_request=float(delta.mean()),
         peak_request=float(delta.max()),
         mean_chroma_request=float(add.mean()),

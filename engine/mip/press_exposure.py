@@ -21,6 +21,8 @@ from mip.press_islands import (
     unit,
 )
 
+REVISION = "exposure-4"
+
 
 def blur(ix, features, mask, sigma):
     y, x = ix
@@ -353,5 +355,5 @@ def paint(p, image, held, base, draft, auxiliary, field, stop=lambda: False):
         guard=diagnostics,
         marks=ink_areas,
         trim=bands,
-        revision="exposure-3",
+        revision=REVISION,
     )

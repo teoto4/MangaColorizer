@@ -1,4 +1,4 @@
-"""Optional MOSS+ exposure and pigment proof. No planner, model or disk access."""
+"""Optional MOSS+ proof. Local panel detection may veto background changes."""
 
 from hashlib import sha256
 import time
@@ -209,7 +209,7 @@ class Atelier(press_material.Material):
         )
         if report["status"] not in ("hypothesis", "abstained", "no-evidence"):
             return result, checked, report
-        report.update(revision="exposure-3", material_changed=report["changed"])
+        report.update(revision=press_exposure.REVISION, material_changed=report["changed"])
         start = time.monotonic()
         try:
             candidate, tests, evidence = self._background(
