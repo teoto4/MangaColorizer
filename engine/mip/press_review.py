@@ -13,6 +13,7 @@ from .runtime import digest, local
 
 VERSION = press_proof.VERSION
 SPATIAL = 'moss-plus-1.7'
+MATERIAL = 'moss-plus-1.8'
 
 
 def _save(directory, name, array):
@@ -75,8 +76,13 @@ def apply(
     """Preserve the latest complete stage even on late cancellation or IO failure."""
     start = time.monotonic()
     requested = job.get('config', {}).get('spatial_proof', False)
+    material = job.get('config', {}).get('material_proof', False)
     try:
-        if type(requested) is not bool:
+        if (
+            type(requested) is not bool
+            or type(material) is not bool
+            or (material and not requested)
+        ):
             raise ValueError('Недопустимый режим дополнительной проверки')
         if job.get('config', {}).get('color_proof') is not True:
             raise ValueError('Не включена проверка 1.6')
@@ -98,8 +104,14 @@ def apply(
         if requested:
             from . import press_spatial
 
-            spatial = press_spatial.Spatial(root)
-            if spatial.version != SPATIAL:
+            if material:
+                from . import press_material
+
+                spatial = press_material.Material(root, field)
+                modules.append(press_material)
+            else:
+                spatial = press_spatial.Spatial(root)
+            if spatial.version != (MATERIAL if material else SPATIAL):
                 raise ValueError('Изменилась версия проверки')
             modules.extend((press_spatial, *spatial.modules))
             options['spatial'] = spatial
@@ -146,7 +158,7 @@ def apply(
             previous,
             _failure(
                 exc,
-                requested=SPATIAL if requested else VERSION,
+                requested=MATERIAL if material else SPATIAL if requested else VERSION,
                 seconds=round(time.monotonic() - start, 3),
             ),
         )
@@ -170,7 +182,7 @@ def verify_paper(record, job, g, image, legacy):
     plus = result.get('moss_plus', {})
     paper = plus.get('press', {}).get('review', {}).get('lettering', {})
     if (
-        result.get('version') not in (VERSION, SPATIAL)
+        result.get('version') not in (VERSION, SPATIAL, MATERIAL)
         or not paper.get('changed')
         or job.get('config', {}).get('color_proof') is not True
     ):
@@ -195,11 +207,12 @@ def verify_paper(record, job, g, image, legacy):
     if (
         full['version'] != result['version']
         or (
-            result['version'] == SPATIAL
+            result['version'] in (SPATIAL, MATERIAL)
             and (
                 job.get('config', {}).get('spatial_proof') is not True
-                or full['press']['review']['version'] != SPATIAL
-                or plus.get('version') != SPATIAL
+                or (result['version'] == MATERIAL) != (job['config'].get('material_proof') is True)
+                or full['press']['review']['version'] != result['version']
+                or plus.get('version') != result['version']
             )
         )
         or full['source'] != job['source_hash']

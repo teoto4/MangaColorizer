@@ -91,6 +91,8 @@ class Gallery:
             mode = 'MOSS+ 1.6'
         if actual=='moss_plus' and plus.get('version')=='moss-plus-1.7':
             mode = 'MOSS+ 1.7'
+        if actual=='moss_plus' and plus.get('version')=='moss-plus-1.8':
+            mode = 'MOSS+ 1.8'
         second = plus.get('second') or {}
         if not compact and second.get('secondary'):
             directory = work/'moss/plus/second'
@@ -116,6 +118,7 @@ class Gallery:
             except (OSError,ValueError,KeyError):
                 unavailable.append('beforehands')
         notes = []
+        detail_warning = False
         counts = {}
         if second.get('status')=='applied':
             counts['prior'] = second.get('transfer',{}).get('changed')
@@ -140,17 +143,26 @@ class Gallery:
         if compact:
             counts.clear()
             review = (plus.get('press') or {}).get('review') or {}
-            if mode in ('MOSS+ 1.6','MOSS+ 1.7') and review.get('prior'):
+            if mode in ('MOSS+ 1.6','MOSS+ 1.7','MOSS+ 1.8') and review.get('prior'):
                 try:
                     variants['beforeproof'] = self._checked_layer(
                         record,work/'moss/plus/press/print.png',review['prior'])
                 except (OSError,ValueError):
                     unavailable.append('beforeproof')
-            if mode=='MOSS+ 1.7':
+            if mode=='MOSS+ 1.8':
+                for module,caption in [('costume','Сверка одежды'), ('complexion','Проверка кожи')]:
+                    report = review.get(module) or {}
+                    if report.get('changed'):
+                        notes.append(f"{caption} изменила цвет на {report['changed']} пикселях.")
+                    elif report.get('status') in ('error','declined','unavailable','seam'):
+                        detail_warning = True
+                        notes.append(f'{caption} пропущена. Сохранены предыдущие цвета.')
+            if mode in ('MOSS+ 1.7','MOSS+ 1.8'):
                 hand = review.get('open_hand',{})
                 if hand.get('changed'):
                     notes.append('Проверена окраска кисти по контуру и позе.')
                 elif hand.get('status') in ('error','unavailable','insufficient-memory','declined','budget'):
+                    detail_warning = True
                     notes.append('Уточнение позы кисти пропущено. Сохранены предыдущие цвета.')
                 if review.get('eye_guard',{}).get('changed'):
                     notes.append('Восстановлен оттенок участка глаза из его предыдущего слоя.')
@@ -170,7 +182,8 @@ class Gallery:
         wanted = MODES.get(requested,requested)
         config = job.get('config') or {}
         if requested=='moss_plus' and config.get('moss_checks') is True:
-            wanted = ('MOSS+ 1.7' if compact and config.get('spatial_proof') is True else
+            wanted = ('MOSS+ 1.8' if compact and config.get('material_proof') is True else
+                      'MOSS+ 1.7' if compact and config.get('spatial_proof') is True else
                       'MOSS+ 1.6' if compact else 'MOSS+ 1.5' if config.get('print_finish') else
                       'MOSS+ 1.4.1' if config.get('skin_consensus') else 'MOSS+ 1.4')
         if actual!=requested or requested=='moss_plus' and config.get('moss_checks') is True and wanted!=mode:
@@ -216,7 +229,7 @@ class Gallery:
                 pass
         boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
         self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
-            mode=mode,warning=actual!=requested or bool(plus.get('warnings')) or compact and wanted!=mode,
+            mode=mode,warning=detail_warning or actual!=requested or bool(plus.get('warnings')) or compact and wanted!=mode,
             notes=notes,compact=compact,
             changes=color_changes.describe(self.read,variants,counts),
             stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),

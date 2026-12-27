@@ -26,7 +26,9 @@ def freeze(page, image, sealed):
     for arr in (image, page.context, page.precise):
         if arr.dtype != np.uint8 or arr.shape != g.shape + (3,):
             raise ValueError('Неверные данные цвета')
-    for arr in (page.mat, page.prior, page.owners, page.claims, page.strength):
+    if not press_finish.valid_claims(page.claims, g.shape):
+        raise ValueError('Неверные метки принадлежности волос')
+    for arr in (page.mat, page.prior, page.owners, page.strength):
         if arr.shape != g.shape or arr.dtype != np.uint8:
             raise ValueError('Неверные карты материалов')
     for arr in (page.lock, sealed):

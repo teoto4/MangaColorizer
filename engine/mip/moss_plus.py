@@ -74,6 +74,20 @@ def recognize(root,gray,rows,fragments,cache,stop):
     return vectors,traits,probes,reader.proof
 
 
+def portrait_cost(rows,observations,page):
+    """Reuse current-page feature vectors. Keep only the direct cost matrix."""
+    if observations is None or not 2 <= len(rows) <= 32:
+        return None
+    vectors,signals = observations[:2]
+    if len(vectors)!=len(rows) or len(signals)!=len(rows):
+        return None
+    from . import actor_memory
+    distances = actor_memory.cost(rows,vectors,portrait_context.affinity([],vectors),signals)
+    if distances.shape != (len(rows),len(rows)) or not np.isfinite(distances).all():
+        return None
+    return dict(source=page,ids=[r['id'] for r in rows],cost=distances.tolist())
+
+
 def palette(gray,draft,source,lock,page,portraits,claims,materials,owners,strength,layout,routes,
             history,vectors,signals,probes,stop,*,parser=None):
     rows = [dict(p,light=routes.get(p.get('frame'))) for p in portraits]
@@ -208,8 +222,15 @@ def refine(root,work,gray,base,first,lock,panels,raw,layout,labels,claims,job,in
 
         def finish():
             from . import press_finish, press_pattern
+            if job['config'].get('material_proof') is True:
+                # The proof reuses observations. No additional reader session
+                # or identity data from Guide or Fix is allowed here.
+                cost = _optional(warnings,'portrait_cost',
+                                 lambda:portrait_cost(rows,observations,page),None)
+                if cost is not None:
+                    trace['portrait_cost'] = cost
             reports = dict(changes,hands=hands,second=second,model=model,light=light,
-                           trace=trace,owners=links)
+                           trace=trace,owners=links,source=page)
             image,updated,log = press_finish.refine(
                 root,folder,gray,base,result,lock,panels,labels,materials,owners,claims,
                 rows,layout,reports,checks,raw,draft,observations,cache,job,precise_sha256,stop,

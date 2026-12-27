@@ -80,6 +80,12 @@ class Spatial:
             page, image, held, rtmw=path if path.is_file() else None, reserve=_reserve, stop=stop
         )
 
+    def _extra(self, page, image, held, base, draft, stop):
+        return ()
+
+    def _join(self, key, page, base, earlier, combined, stop):
+        raise ValueError('Резкая граница на детали')
+
     def details(self, page, base, image, pairs, occupied, draft, previous, validate, stop):
         held = occupied.copy()
         readonly = held.view()
@@ -89,7 +95,7 @@ class Spatial:
         log = {}
         accepted, checks = image, previous
 
-        # Both modules inspect the same original proof. Each can only affect
+        # All modules inspect the same original proof. Each can only affect
         # previously unused locations. Validate their union on the full page.
         def eyes():
             return press_eye_guarded.refine(page, image, pairs, readonly, base, draft, stop)
@@ -97,7 +103,9 @@ class Spatial:
         def hands():
             return self._hands(page, image, readonly, stop)
 
-        for key, inspect in (('eye_guard', eyes), ('open_hand', hands)):
+        detail = (('eye_guard', eyes), ('open_hand', hands))
+        extra = self._extra(page, image, readonly, base, draft, stop)
+        for key, inspect in detail + extra:
             if stop():
                 raise InterruptedError('Проверка мелких деталей остановлена')
             start = time.monotonic()
@@ -118,7 +126,22 @@ class Spatial:
                             press_pigment._seams(page.g, base, combined).any()
                             or press_pigment._seams(page.g, accepted, combined).any()
                         ):
-                            raise ValueError('Резкая граница на детали')
+                            restored = self._join(key, page, base, accepted, combined, stop)
+                            adjusted = np.any(restored != accepted, axis=2)
+                            if (
+                                np.any(adjusted & ~mask)
+                                or not np.array_equal(ml.luma(restored), ml.luma(accepted))
+                                or press_pigment._seams(page.g, base, restored).any()
+                                or press_pigment._seams(page.g, accepted, restored).any()
+                            ):
+                                raise ValueError('Не удалось согласовать границы деталей')
+                            report['before_join'] = report['changed']
+                            report['join_pixels'] = int(np.any(restored != combined, axis=2).sum())
+                            mask = adjusted
+                            report['changed'] = int(mask.sum())
+                            if not report['changed']:
+                                report['status'] = 'abstained'
+                            combined = restored
                         validated = validate(combined)
                         accepted, checks = combined, validated
                         held |= mask

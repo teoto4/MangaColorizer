@@ -53,6 +53,23 @@ class Page:
     captions: tuple = ()
 
 
+def valid_claims(claims, shape):
+    """Hair IDs use int16 in memory, uint16 in PNG and uint8 in compact replays.
+
+    Never convert before validating. A wrapped label must not free a protected
+    site. The visual modules read IDs directly, without changing the owner map.
+    """
+    if not isinstance(claims, np.ndarray) or claims.shape != shape or not claims.size:
+        return False
+    if claims.dtype == np.uint8:
+        return True
+    return (
+        claims.dtype in (np.int16, np.uint16)
+        and int(claims.min()) >= 0
+        and int(claims.max()) <= 255
+    )
+
+
 def _picture(path, expected, shape):
     if not expected or digest(path) != expected:
         raise ValueError('Изменился исходный слой цвета')
@@ -410,11 +427,16 @@ def refine(
         except Exception as exc:
             review = dict(
                 status='cancelled' if isinstance(exc, InterruptedError) else 'fallback',
-                requested='moss-plus-1.7' if cfg.get('spatial_proof') is True else 'moss-plus-1.6',
+                requested=('moss-plus-1.8' if cfg.get('material_proof') is True else
+                           'moss-plus-1.7' if cfg.get('spatial_proof') is True else 'moss-plus-1.6'),
                 changed=0,
                 reason=str(exc) or type(exc).__name__,
             )
         data['review'] = review
+        for key, name in (('open_hand', 'кисти'), ('complexion', 'кожа'), ('costume', 'одежда')):
+            detail = review.get(key) or {}
+            if detail.get('status') in ('error', 'declined', 'unavailable', 'insufficient-memory', 'budget', 'seam'):
+                print(f"MOSS+ · проверка пропущена ({name}) · {detail['status']}", flush=True)
         if review['status'] in ('hypothesis', 'unchanged'):
             data['version'] = review['version']
         else:
