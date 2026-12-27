@@ -11,6 +11,7 @@ import numpy as np
 import registration
 
 from . import moss_light as ml, press_chroma as color, press_edges as pe, press_pigment as pg
+from . import press_slope as taper
 
 
 def retained(g, context, old, base):
@@ -185,19 +186,41 @@ def project(p, image, proposed, base, locked, stop):
     pairs = stroke_pairs(g, old, ~locked)
     waves = []
     retracted = []
-    for step in range(42):
+    limits = taper.budget(g)
+    relief_count = relief_depth = 0
+    touched = None
+    short = passes = 0
+    for step in range(92):
         pg._poll(stop)
+        count, depth = taper.soften(image, proposed, result, weight, limits, stop, touched)
+        relief_count += count
+        relief_depth = max(relief_depth, depth)
         y = ml.luma(result)
         available = old - y
         cut = np.ones_like(weight)
-        strong = reduce_ink(ink, old, y, available, cut)
-        fine = reduce_soft(soft, y, available, cut)
-        fine += direct(pairs, y, available, cut)
-        fault = pg._seams(g, base, result) | pg._seams(g, image, result)
-        sites = np.flatnonzero(fault)
-        waves.append((int(strong), int(fine), int(len(sites))))
-        if not (strong or fine or len(sites)):
-            return result, dict(waves=waves, retracted=retracted)
+        count = direct(pairs, y, available, cut)
+        # When only one-pixel strokes are left to reconcile, handle several
+        # successive steps along their gradients between full-page checks.
+        if short and count:
+            short -= 1
+            sites = np.empty(0, np.intp)
+            waves.append((None, int(count), None))
+        else:
+            passes += 1
+            strong = reduce_ink(ink, old, y, available, cut)
+            fine = reduce_soft(soft, y, available, cut)
+            fault = pg._seams(g, base, result) | pg._seams(g, image, result)
+            sites = np.flatnonzero(fault)
+            waves.append((int(strong), int(fine + count), int(len(sites))))
+            if not (strong or fine or count or len(sites)):
+                return result, dict(
+                    waves=waves,
+                    retracted=retracted,
+                    full_checks=passes,
+                    residual_pairs=relief_count,
+                    deepest_wave=relief_depth,
+                )
+            short = 5 if count and not (strong or fine or len(sites)) else 0
         update = weight * cut
         for s in range(0, len(sites), 16384):
             color._reduce(g, sites[s : s + 16384], start, first, dest, data, weight, update)
@@ -206,7 +229,7 @@ def project(p, image, proposed, base, locked, stop):
             break
         # Long interacting constraints can push a correction along a ramp
         # pixel by pixel. Revert the connected edit only, then audit again.
-        if step in (34, 39):
+        if step in (78, 89):
             mask = np.any(image != result, axis=2)
             n, group = cv2.connectedComponents(
                 cv2.dilate(np.uint8(mask), np.ones((3, 3), "u1")), connectivity=8
@@ -218,6 +241,8 @@ def project(p, image, proposed, base, locked, stop):
             data[revert] = start[revert]
             weight[revert] = 0.0
             retracted.append(int(revert.size))
+            touched = revert
+            short = 0
             continue
         old_size = np.max(np.abs(dest[touched].astype("f") - start[touched]), axis=1)
         newval = np.minimum(update[touched], weight[touched] - 1.0 / np.maximum(1.0, old_size))

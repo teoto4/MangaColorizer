@@ -353,5 +353,5 @@ def paint(p, image, held, base, draft, auxiliary, field, stop=lambda: False):
         guard=diagnostics,
         marks=ink_areas,
         trim=bands,
-        revision="exposure-2",
+        revision="exposure-3",
     )

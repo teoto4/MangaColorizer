@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from . import moss_second, moss_light as ml, press_garment, press_material, press_spatial
 from . import press_islands, press_tint, press_relief_guard as guard, press_exposure
-from . import press_pigment as pg
+from . import press_pigment as pg, press_atmosphere, panel_evidence
 
 VERSION = "moss-plus-1.9"
 
@@ -67,6 +67,18 @@ def _check(page, base, old, held, trial):
     return mask
 
 
+def _validate(validate, trial, previous):
+    verified = validate(trial)
+    if len(verified) != len(previous) or not all(
+        current["passed"]
+        and current["panel"] == earlier["panel"]
+        and current["retained"] >= earlier["retained"]
+        for current, earlier in zip(verified, previous)
+    ):
+        raise ValueError("Ослаблены штрихи ранее принятой версии")
+    return verified
+
+
 class Atelier(press_material.Material):
     version = VERSION
     modules = press_material.Material.modules + (
@@ -76,6 +88,10 @@ class Atelier(press_material.Material):
         press_exposure.press_inlay,
         guard,
         guard.registration,
+        guard.taper,
+        press_atmosphere,
+        panel_evidence,
+        panel_evidence.scene,
     )
 
     def __init__(self, root, skin, *, state=None, panels, checks, auxiliary=None):
@@ -84,7 +100,7 @@ class Atelier(press_material.Material):
         self.checks = checks
         self.auxiliary = auxiliary
 
-    def _expose(self, page, base, old, held, draft, previous, validate, stop):
+    def _materials(self, page, base, old, held, draft, previous, validate, stop):
         g = page.g
 
         def skip(status):
@@ -134,19 +150,91 @@ class Atelier(press_material.Material):
             report["status"] = "abstained"
             return old, previous, report
         pg._poll(stop)
-        verified = validate(trial)
-        if len(verified) != len(previous) or not all(
-            current["passed"]
-            and current["panel"] == earlier["panel"]
-            and current["retained"] >= earlier["retained"]
-            for current, earlier in zip(verified, previous)
-        ):
-            raise ValueError("Ослаблены штрихи ранее принятой версии")
+        guard.taper.check(page.g, old, trial)
+        verified = _validate(validate, trial, previous)
         report.update(
             changed_y=int((ml.luma(old) != ml.luma(trial)).sum()),
             accepted_rgb=sha256(np.ascontiguousarray(trial)).hexdigest(),
         )
         return trial, verified, report
+
+    def _background(self, page, base, original, held, material, previous, validate, stop):
+        """One disjoint exposure on unassigned scenery. A failure keeps the garment pass."""
+        pg._poll(stop)
+        if press_spatial._free() < 1024**3 + 320 * page.g.size:
+            return material, previous, dict(status="insufficient-memory", changed=0)
+        # Keep a one-pixel gap around the accepted material. A plateau
+        # edge split across passes must still satisfy the joint gradient.
+        used = np.uint8(np.any(original != material, 2))
+        keep = held | (cv2.dilate(used, np.ones((3, 3), "u1")) > 0) | page.lock
+        keep.setflags(write=False)
+        frozen = material.view()
+        frozen.setflags(write=False)
+        proposal, note = press_atmosphere.propose(self.root, page, frozen, keep, self.skin, stop)
+        _rgb(proposal, page.g.shape)
+        change = np.any(proposal != material, 2)
+        note.update(changed=0, proposed=int(change.sum()))
+        if not note["proposed"]:
+            if note["status"] == "proposal":
+                note["status"] = "abstained"
+            return material, previous, note
+        if note["status"] != "proposal" or np.any(change & keep):
+            raise ValueError("Фон вышел за пределы свободного участка")
+        known = (page.mat != 0) | (page.prior != 0) | (page.claims != 0) | (page.owners != 0)
+        if np.any(change & (known | (self.skin > -0.115))):
+            raise ValueError("Фон пересёк распознанный предмет или фигуру")
+        adjusted, guard_log = guard.project(page, material, proposal, base, ~change, stop)
+        trial, examination = guard.proof(
+            page, material, adjusted, base, self.panels, self.checks, previous, stop
+        )
+        mask = _check(page, base, material, keep, trial)
+        if np.any(mask & ~change):
+            raise ValueError("Тень вышла за границы предложения")
+        note.update(examination, guard=guard_log, changed=int(mask.sum()))
+        if not note["changed"]:
+            note.update(status="abstained")
+            return material, previous, note
+        pg._poll(stop)
+        union = _check(page, base, original, held, trial)
+        if not np.array_equal(union, mask | (used != 0)):
+            raise ValueError("При сборке фона изменился материал")
+        guard.taper.check(page.g, original, trial)
+        checked = _validate(validate, trial, previous)
+        note.update(status="hypothesis", changed_y=int((ml.luma(material) != ml.luma(trial)).sum()))
+        return trial, checked, note
+
+    def _expose(self, page, base, old, held, draft, previous, validate, stop):
+        result, checked, report = self._materials(
+            page, base, old, held, draft, previous, validate, stop
+        )
+        if report["status"] not in ("hypothesis", "abstained", "no-evidence"):
+            return result, checked, report
+        report.update(revision="exposure-3", material_changed=report["changed"])
+        start = time.monotonic()
+        try:
+            candidate, tests, evidence = self._background(
+                page, base, old, held, result, checked, validate, stop
+            )
+            if evidence["changed"]:
+                # Report the union relative to the original 1.8 print.
+                report.update(
+                    status="hypothesis",
+                    material_rgb=report.get("accepted_rgb", report["previous_rgb"]),
+                    accepted_rgb=sha256(np.ascontiguousarray(candidate)).hexdigest(),
+                    changed=report["changed"] + evidence["changed"],
+                    changed_y=int((ml.luma(old) != ml.luma(candidate)).sum()),
+                )
+                result, checked = candidate, tests
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            evidence = dict(status="declined", reason=str(exc) or type(exc).__name__, changed=0)
+        evidence.update(
+            version=press_atmosphere.VERSION, seconds=round(time.monotonic() - start, 3)
+        )
+        report["background"] = evidence
+        report["proposed"] = report.get("proposed", 0) + evidence.get("proposed", 0)
+        return result, checked, report
 
     def details(self, page, base, image, pairs, occupied, draft, previous, validate, stop):
         old, earlier, log = super().details(

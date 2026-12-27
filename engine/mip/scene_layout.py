@@ -34,7 +34,11 @@ def decode(gray, coords, logits):
 
 def propose(root, gray, cache):
     path = back.weights(root,('layout',),cache,pack='portraits')['layout']
-    session = pc.detector(path)
+    return predict(pc.detector(path), gray)
+
+
+def predict(session, gray):
+    """Share verified weights between views, without sharing detections."""
     x = cv2.resize(gray,(576,576),interpolation=cv2.INTER_AREA).astype('f')[:,:,None]/255.
     x = (x-[.485,.456,.406])/[.229,.224,.225]
     coords,scores = session.run(['dets','labels'],{'input':x.transpose(2,0,1)[None].astype('f')})
