@@ -33,7 +33,7 @@ def inputs(root,selected):
             raise ValueError('Слишком большой журнал одной страницы.')
         job = json.loads(path.read_bytes())
         if (job.get('independent') is not False or job.get('personal_guidance') is not False
-                or job.get('color_pass',{}).get('mode')!='moss_plus'
+                or job.get('color_pass',{}).get('mode') not in ('moss_plus','original')
                 or job['config']['mode']!='chapter' or job['config']['format']!='PNG'
                 or job.get('review_skipped') or job.get('jpg')):
             raise ValueError('Подходит только чистый прогон главы MOSS+ в PNG.')
@@ -136,7 +136,8 @@ def publish(root,log,*,cast=None,expected=None,paths=None,progress=lambda *a:Non
         del sheet
         sheets.append(source)
         entries.extend(source.observations)
-    if len({(p.proof['engine'],p.proof['models'],p.proof['settings']) for p in sheets})!=1:
+    if len({(p.proof['engine'],p.proof['models'],p.proof['settings']) for p in sheets
+            if p.proof['engine']!='colour-scan-1'})>1:
         raise ValueError('Нельзя смешивать разные модели и конфигурации раскраски.')
     if len(entries)!=len({s['id'] for s in entries}):
         raise ValueError('Повторное наблюдение того же портрета.')

@@ -15,7 +15,7 @@ from . import color_panels, color_sources as evidence, understanding
 from .runtime import digest
 
 VERSION='color-engine-2.0'
-MODES=('legacy','precise','artistic','context','moss','moss_plus')
+MODES=('legacy','precise','artistic','context','moss','moss_plus','moss_direct')
 CONTEXT_MODES=('context','moss','moss_plus')
 GENERATORS=('flux','color-unet')
 
@@ -23,6 +23,11 @@ GENERATORS=('flux','color-unet')
 def options(cfg,mode=None,generator=None):
     if mode is None:
         mode=cfg.get('color_engine','legacy')
+    if mode=='moss_direct':
+        if (cfg.get('personal_guidance',True) or cfg.get('fix_memory',False) or
+                cfg.get('format')!='PNG' or cfg.get('mode')!='chapter' or generator not in (None,'moss')):
+            raise ValueError('MOSS Direct требует чистого режима, PNG и генератора MOSS.')
+        return mode,'moss'
     if generator is None:
         generator=cfg.get('color_generator','flux')
     if mode not in MODES or generator not in GENERATORS:

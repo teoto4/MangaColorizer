@@ -103,8 +103,8 @@ def reconcile(gray, rows, observations):
     return [selected[k] for k in order([p['rect'] for p in selected])]
 
 
-def plan(gray, job):
-    session = new_session()
+def plan(gray, job, *, session=None):
+    session = new_session() if session is None else session
     rows = recover(gray,job['boxes'][0],session=session)
     if rows and rows[0]['method'] not in ('open-page','page-fallback'):
         rows = reconcile(gray,rows,extra_views(gray,session))

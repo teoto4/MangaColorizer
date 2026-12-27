@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import atelier_color, book_palette as palette, cast_index, color_engine
 from .runtime import digest, fingerprint, local
@@ -104,6 +104,26 @@ class Source:
 def open_page(root,record,original,entry,roster):
     record = local(root/'Logs',Path(record).absolute())
     path = local(record,Path('run.json'))
+    job = json.loads(path.read_bytes())
+    if job.get('color_pass',{}).get('mode')=='original':
+        # A copied cover belongs in the book, but is not a hair observation.
+        from .moss_direct_job import existing_colour
+        out = local(root/'Result',Path(job['output']))
+        page = job['source_hash']
+        if (job.get('color_engine')!='moss_plus' or job.get('personal_guidance') is not False
+                or job.get('independent') is not False or job.get('review_skipped') or job.get('jpg')
+                or job['config']['format']!='PNG' or job['config']['mode']!='chapter'
+                or local(root/'input',Path(job['source']))!=original or page!=entry['page']
+                or digest(original)!=page or digest(out)!=job['output_hash'] or not existing_colour(original)):
+            raise ValueError('Не подтверждено происхождение цветной страницы.')
+        with Image.open(original) as before,Image.open(out) as after:
+            src = ImageOps.exif_transpose(before)
+            if (after.format!='PNG' or src.size!=after.size or
+                    src.convert('RGBA').tobytes()!=after.convert('RGBA').tobytes()):
+                raise ValueError('Изменились цвета обложки.')
+            proof = dict(engine='colour-scan-1',page=page,output=job['output_hash'],
+                         dimensions=list(src.size),run=digest(path))
+        return Source(record,original,out,proof,[],[]),None
     source,after,info = atelier_color.read_run(root,path)
     raw = json.loads(_bytes(path,info['run']))
     if (info['page']!=entry['page'] or local(root/'input',Path(raw['source']))!=original

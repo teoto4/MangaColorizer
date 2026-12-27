@@ -171,10 +171,17 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
         from mip.moss_checks import configure
         configure(ROOT,cfg,moss_checks,mode,jpg=jpg,consensus=skin_consensus,finish=print_finish,
                   proof=color_proof,spatial=spatial_proof,material=material_proof,light=light_proof)
-    generate=backend(provider)
+    if mode=='moss_direct' and jpg:
+        raise ValueError('MOSS Direct сохраняет PNG.')
+    generate=None if mode=='moss_direct' else backend(provider)
+    direct_state={}
     enhanced=mode!='legacy'
     if enhanced:
         cfg.update(color_engine=mode,color_generator=provider)
+    if mode=='moss_direct':
+        cfg.update(chapter_review=False,seed=7,long_side=1152,understanding_graph=False,
+                   detail_panels=0,material_checks=0,detail_guard=False,spot_check=False,
+                   panel_context=False,repeat_art=False,surface_check=False,skin_islands=False)
     # CLI calls have no interview. Keep lookups scoped to the current
     # work, including when two subfolders contain identical file names.
     implicit=(enhanced and implicit_studio and cfg.get('character_studio',True) and
@@ -195,7 +202,8 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
         return 0
     failed=0
     done=0
-    print('Stop.cmd завершит текущую страницу и сохранит готовые файлы.',flush=True)
+    print(('Stop.cmd остановит MOSS Direct. Уже готовые страницы останутся в Result.'
+           if mode=='moss_direct' else 'Stop.cmd завершит текущую страницу и сохранит готовые файлы.'),flush=True)
     for i,p in enumerate(pages,1):
         if stop():break
         if progress:progress(message=f'Страница {i} из {len(pages)} · {p.name}')
@@ -204,15 +212,29 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
         try:
             print(f'[{i}/{len(pages)}] {p.name}',flush=True)
             t=time.perf_counter()
+            info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
+                config=cfg,fast=fast,jpg=jpg,boxes=[[],[]],version='2.2',independent=independent,
+                personal_guidance=personal,
+                artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
+            if mode in ('moss','moss_plus','moss_direct') and not jpg and not personal:
+                from mip import moss_direct_job
+                colour=moss_direct_job.existing_colour(p)
+                if colour or mode=='moss_direct':
+                    info.update(color_engine=mode,color_generator=provider)
+                    dest=result/p.relative_to(folder).parent
+                    if colour:
+                        moss_direct_job.preserve(p,record,dest,info,colour,t)
+                    else:
+                        moss_direct_job.finish(ROOT,record,dest,read(p),info,direct_state,stop,t,progress)
+                    done+=1
+                    if progress:progress(record=record,done=done)
+                    continue
             g=read(p)
             with tempfile.TemporaryDirectory(dir=ROOT/'engine') as temp:
                 tmp=Path(temp)
                 boxes=layout(g)
                 seed=int(cfg['seed'])
-                info=dict(source=str(p),source_hash=hashlib.sha256(p.read_bytes()).hexdigest(),
-                    config=cfg,fast=fast,jpg=jpg,boxes=boxes,version='2.2',independent=independent,
-                    personal_guidance=personal,
-                    artifacts=hashlib.sha256((ROOT/'artifacts.json').read_bytes()).hexdigest())
+                info['boxes']=boxes
                 palette=''
                 if not fast and cfg['mode']=='palette':
                     palette=plan(g,tmp)
@@ -423,6 +445,11 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
         except KeyboardInterrupt:
             stop.signal.touch()
             break
+        except InterruptedError:
+            if stop():break
+            (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')
+            failed+=1
+            traceback.print_exc()
         except Exception:
             previous.pop(p.parent,None)
             (record/'error.txt').write_text(traceback.format_exc(),encoding='utf8')
@@ -444,7 +471,7 @@ def _run(folder,result,fast,jpg,pages,log,stop,guide,progress=None,independent=F
                         progress(record=record)
             failed+=errors
             done-=errors
-    if stop():print('Остановка. Незавершённая общая сверка пропущена.')
+    if stop():print('Остановка. Сохранены завершённые страницы.' if mode=='moss_direct' else 'Остановка. Незавершённая общая сверка пропущена.')
     if progress:progress(stopped=stop(),done=done)
     print(f'Сохранено в Result — {done} из {len(pages)}')
     return int(bool(failed))

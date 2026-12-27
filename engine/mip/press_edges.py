@@ -124,12 +124,17 @@ def enforce(reference, old, target, stop):
     )
 
 
-def recover(gray, base, previous, ink, proposal, stop):
+def recover(gray, base, previous, ink, proposal, stop, *, interior=None):
     """All arguments are full-resolution. Repair rounding before panel validation."""
     reference = geometry(gray, base, previous)
     old = ml.luma(previous)
     new = ml.luma(proposal)
-    held = ink | (gray <= 32)
+    if interior is not None and (interior.shape != gray.shape or interior.dtype != np.bool_):
+        raise ValueError('Invalid solid fill mask')
+    # Only the experimental direct print opts into lighting large dark fills.
+    # Explicit locks are unconditional. All source stroke tests still apply.
+    black = gray <= 32
+    held = ink | (black if interior is None else black & ~interior)
     new[held] = old[held]
     projected, steps = project(reference, old, new, held, stop)
     value, log = enforce(reference, old, projected, stop)

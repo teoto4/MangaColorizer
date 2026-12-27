@@ -13,6 +13,7 @@ from . import color_changes
 
 
 MODES = dict(legacy='Start 2.2', precise='Precise', artistic='Artistic',
+             moss_direct='MOSS Direct · свет из RAW', original='Цветной оригинал',
              context='Context 2.1', moss='MOSS 1.1', moss_plus='MOSS+ 1.3', draft='Черновик')
 
 
@@ -68,6 +69,7 @@ class Gallery:
             ('precise',work/'precise.png',report.get('precise_sha256')),
             ('context',work/'context-2.1.png',report.get('context_sha256')),
             ('raw',work/'moss'/'raw.png',moss.get('draft',{}).get('sha256')),
+            ('aligned',work/'moss'/'aligned.png',moss.get('aligned_sha256')),
             ('moss',work/'moss'/'baseline.png',moss.get('baseline_sha256'))]:
             if compact and name!='moss':
                 continue
@@ -198,7 +200,12 @@ class Gallery:
                       'MOSS+ 1.7' if compact and config.get('spatial_proof') is True else
                       'MOSS+ 1.6' if compact else 'MOSS+ 1.5' if config.get('print_finish') else
                       'MOSS+ 1.4.1' if config.get('skin_consensus') else 'MOSS+ 1.4')
-        if actual!=requested or requested=='moss_plus' and config.get('moss_checks') is True and wanted!=mode:
+        if actual=='original':
+            notes.append('Страница уже цветная. Оригинал сохранён без раскраски.')
+        elif actual=='moss_direct':
+            notes.append(('Использован сохранённый RAW. ' if moss.get('reused') else 'Новый RAW. ')+
+                         'Свет и цвет перенесены на исходные линии без предварительной раскраски.')
+        elif actual!=requested or requested=='moss_plus' and config.get('moss_checks') is True and wanted!=mode:
             notes.append(f'Запрошен {wanted}. Сохранён {mode}.')
         if report.get('context_fallback') and actual in ('moss','moss_plus'):
             notes.append('Context был недоступен. Свет наложен поверх Precise.')
@@ -241,10 +248,11 @@ class Gallery:
                 pass
         boxes = [p['rect'] for p in panels if len(p.get('rect',[]))==4]
         self.pages.append(dict(title=output.name,section=source.parent.name,variants=variants,panels=boxes,
-            mode=mode,warning=detail_warning or actual!=requested or bool(plus.get('warnings')) or compact and wanted!=mode,
+            mode=mode,warning=actual!='original' and (detail_warning or actual!=requested or bool(plus.get('warnings')) or compact and wanted!=mode),
+            labels={'aligned':'MOSS · совмещён с оригиналом'} if actual=='moss_direct' else {},
             notes=notes,compact=compact,
             changes=color_changes.describe(self.read,variants,counts),
-            stats=dict(panels=moss.get('layout',{}).get('panels',job.get('understanding',{}).get('panels')),
+            stats=dict(panels=moss.get('layout',{}).get('panels',moss.get('panels',job.get('understanding',{}).get('panels'))),
                        portraits=moss.get('portraits'),transfers=len(moss.get('adjustments',[])) if moss else None,
                        seconds=round(job.get('seconds',0),1) or None)))
 

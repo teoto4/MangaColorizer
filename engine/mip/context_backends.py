@@ -139,6 +139,11 @@ def proposals(root, gray, job, directory, cache, stop, *, include_sana):
     for kind in (['matte','panelpainter','sana'] if include_sana else ['matte','panelpainter']):
         if stop():
             raise InterruptedError('Context pass stopped')
+        # context_color.refine requires both matte and panelpainter. SANA
+        # cannot replace either mandatory input.
+        if (kind!='matte' and 'matte' not in output) or (kind=='sana' and 'panelpainter' not in output):
+            audit[kind] = dict(skipped='missing-required-input', seconds=0.)
+            continue
         start = time.perf_counter()
         try:
             print('Проверяю материалы ·',kind,flush=True)
@@ -148,8 +153,8 @@ def proposals(root, gray, job, directory, cache, stop, *, include_sana):
             else:
                 candidate = run_sd(root,gray,directory,seed,side,kind,cache)
             rgb, confidence, meta = align(gray,candidate)
-            output[kind] = rgb, confidence
             audit[kind] = dict(alignment=meta, sha256=digest(directory/(kind+'.png')))
+            output[kind] = rgb, confidence
         except InterruptedError:
             raise
         except Exception as exc:

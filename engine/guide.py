@@ -273,6 +273,8 @@ class Session:
         if plan and config['mode']!='chapter':raise ValueError('Для подсказок нужен режим chapter в Config/settings.json')
         if type(first)!=int or not 0<=first<len(self.files):raise ValueError('Выберите начальную страницу')
         pages=self.files[first:]
+        if self.color_options.get('color_engine')=='moss_direct':
+            self.result=self.dest/self.selection['group']/'MOSS Direct'
         if (use_studio and not self.singles and self.selection['mode']=='chapter'
                 and config['mode']=='chapter' and config.get('character_studio',True)
                 and (ROOT/'Logs/platform/knowledge.sqlite3').is_file()):
@@ -296,6 +298,13 @@ class Session:
             result=paint.run(self.folder,self.result,pages=pages,guide=plan or {},progress=self.progress,
                              independent=self.selection['mode']=='single',**self.color_options)
         done=self.status.get('done',0)
+        # Already-coloured pages may be ready before their chapter neighbours.
+        if not self.singles:
+            order={p.resolve():i for i,p in enumerate(pages)}
+            with self.lock:
+                self.gallery.pages.sort(key=lambda row:order.get(
+                    self.gallery.assets[row['variants']['scan']][1],len(order)))
+                self.records.sort(key=lambda path:int(path.name))
         msg='Есть ошибки, проверьте Logs. ' if result else ''
         if self.status.get('stopped'):
             msg+='Остановка по запросу. '
@@ -634,5 +643,5 @@ def serve(session,launch=True,start_page=''):
 if __name__=='__main__':
     serve(Session(ROOT/'input',ROOT/'Result',ROOT/'Logs/guides'),'--no-browser' not in sys.argv,
           'atelier' if '--atelier' in sys.argv else 'studio' if '--studio' in sys.argv else
-          '#moss_review' if '--moss-review' in sys.argv else
+          '#moss_direct' if '--moss-direct' in sys.argv else '#moss_review' if '--moss-review' in sys.argv else
           '#moss_next' if '--moss-next' in sys.argv else '#moss_plus' if '--moss-plus' in sys.argv else '#moss' if '--moss' in sys.argv else '')

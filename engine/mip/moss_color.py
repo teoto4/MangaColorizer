@@ -13,19 +13,25 @@ from .runtime import digest, local
 VERSION = 'moss-light-1.1'
 
 
-def verified(root, cache):
-    back.weights(root, ('mossclip','moss','mosslora'), cache, pack='moss')
+def signature(root):
+    """Expected identity for saved RAW. Does not read model weights."""
     specs = json.loads((root/'artifacts.json').read_text('utf-8-sig'))
     vae = next(x for x in specs if x['name']=='flux2-vae.safetensors' and x['kind']=='model')
-    path = local(root/'models',Path(vae['name']))
-    stat = path.stat()
-    key = (str(path),stat.st_size,stat.st_mtime_ns,vae['sha256'])
-    if key not in cache:
-        if digest(path)!=vae['sha256']:
-            raise ValueError('Bad MOSS VAE digest')
-        cache[key] = True
     return dict(model=digest(root/'Config/moss-probe.json'),vae=vae['sha256'],
                 worker=digest(root/'engine/moss_worker.py'))
+
+
+def verified(root, cache):
+    back.weights(root, ('mossclip','moss','mosslora'), cache, pack='moss')
+    proof = signature(root)
+    path = local(root/'models',Path('flux2-vae.safetensors'))
+    stat = path.stat()
+    key = (str(path),stat.st_size,stat.st_mtime_ns,proof['vae'])
+    if key not in cache:
+        if digest(path)!=proof['vae']:
+            raise ValueError('Bad MOSS VAE digest')
+        cache[key] = True
+    return proof
 
 
 def run(root, folder, stop, *, resident=False,second=False):
@@ -62,10 +68,13 @@ def run(root, folder, stop, *, resident=False,second=False):
 
 def load_raw(folder, weights, source):
     path = folder/'raw.png'
-    proof = json.loads((folder/'raw.json').read_text('utf8'))
+    receipt = folder/'raw.json'
+    if receipt.stat().st_size > 65536:
+        raise ValueError('Слишком большой журнал слоя MOSS')
+    proof = json.loads(receipt.read_text('utf8'))
     needed = dict(source=source,sha256=digest(path),manifest=weights['model'],seed=7,
                   layers=252,steps=30,cfg=3,sampler='er_sde')
-    if not all(proof.get(k)==v for k,v in needed.items()):
+    if not isinstance(proof,dict) or not all(proof.get(k)==v for k,v in needed.items()):
         raise ValueError('MOSS не подтвердил происхождение черновика')
     with Image.open(path) as im:
         if min(im.size)<320 or max(im.size)>1152 or im.mode!='RGB':
