@@ -9,7 +9,17 @@ import numpy as np
 import cv2
 from . import moss_light as ml, press_chroma as color, press_edges as pe
 from . import press_tint, press_relief_guard as guard
-from .press_islands import boundaries, cells, describe, in_view, outlined_marks, ramp, rivals, unit
+from . import press_inlay
+from mip.press_islands import (
+    boundaries,
+    cells,
+    describe,
+    in_view,
+    outlined_marks,
+    ramp,
+    rivals,
+    unit,
+)
 
 
 def blur(ix, features, mask, sigma):
@@ -35,21 +45,53 @@ def reflect(y, ab):
     return pe.exact(color.compress(y, tint)[None], y[None])[0]
 
 
-def pigment(rgb, level, delta, ink, sat, key, neutral, center, u, val, c, gap, quality, d):
+def _witness(reference, center):
+    """Support rotation from actual independent material decisions."""
+    if reference is None:
+        return 0.0
+    sample = color.lab(reference)[:, 1:]
+    direction, amount, coverage, coherence = describe(sample)
+    return (
+        ramp(amount, 5, 14)
+        * ramp(direction @ center, 0.72, 0.92)
+        * ramp(coverage, 0.42, 0.78)
+        * ramp(coherence, 0.62, 0.9)
+    )
+
+
+def dye_support(p, second, idx, ok, center, val, c, quality, d):
+    # A stable saturated surface should keep its character and rich shading.
+    # Near neutrals are strongly affected by reflected light. Verify pigment
+    # separately rather than interpreting the reflected hue as a new dye.
+    strength = max(ramp(min(val, c), 22, 29), ramp(c, 24, 31) * ramp(val, 9, 16)) * ramp(
+        min(quality, d), 0.87, 0.94
+    )
+    if strength >= 0.995:
+        return 1.0
+    support = max(
+        _witness(a[idx][ok], center) for a in (p.precise, p.context, second) if a is not None
+    )
+    return float(max(support, strength))
+
+
+def pigment(
+    rgb, level, delta, ink, sat, key, neutral, center, u, val, c, gap, quality, d, trust_color
+):
     y = level - delta
     if neutral:
         dest = rgb.astype("f") - delta[:, None]
         return pe.exact(np.uint8(np.rint(dest).clip(0, 255))[None], y[None])[0]
-    # Keep hue separate from contrast. Rotate toward the dominant observed
-    # hue only where both drafts agree about a saturated material.
-    factor = key * ramp(np.abs(delta), 1.0, 9.0)
+    # An independent observation or a coherent, saturated surface is
+    # required to rotate the hue while intensifying a shadow.
+    factor = key * ramp(np.abs(delta), 1.0, 9.0) * trust_color
     source = unit(ink)
     agreed = ramp(source @ center, 0.73, 0.96) * ramp(sat, 5.0, 14.0) * factor
     trust = ramp(u @ center, 0.89, 0.98) * ramp(min(quality, d), 0.89, 0.968)
     blend = 0.77 * trust * agreed
     axis = unit(source + blend[:, None] * (center - source))
-    budget = np.clip((c - val) * 0.68 + 0.013 * gap, 0.0, 10.0)
-    amount = sat + np.minimum(sat * 0.38, budget) * factor
+    rich = ramp(c - val, 5.0, 15.0) * ramp(c, 18.0, 29.0)
+    budget = np.clip((c - val) * (0.68 + 0.15 * rich) + 0.013 * gap, 0.0, 10.0 + 4 * rich)
+    amount = sat + np.minimum(sat * (0.38 + 0.15 * rich), budget) * factor
     dest = reflect(y, axis * amount[:, None])
     return dest
 
@@ -66,7 +108,7 @@ def cushion(idx, block, span):
     return ratio * ratio * (3.0 - 2.0 * ratio)
 
 
-def tone(p, image, held, g, field, raw, idx, h):
+def tone(p, image, held, g, field, raw, idx, h, second=None):
     y, x = idx
     if h.sum() < 270:
         return
@@ -219,6 +261,7 @@ def tone(p, image, held, g, field, raw, idx, h):
     if np.count_nonzero(use) < 0.075 * ok.sum():
         return
     delta = np.rint(shade[use])
+    pigment_weight = 0.0 if neutral else dye_support(p, second, idx, ok, center, val, c, quality, d)
     out = pigment(
         rgb[use],
         level[use],
@@ -234,10 +277,12 @@ def tone(p, image, held, g, field, raw, idx, h):
         gap,
         quality,
         d,
+        pigment_weight,
     )
     proof = dict(
         statistical=bool(corr < 0.34),
         neutral=bool(neutral),
+        pigment_support=round(pigment_weight, 3),
         n=int(use.sum()),
         c=round(c, 1),
         base=round(val, 1),
@@ -257,7 +302,7 @@ def paint(p, image, held, base, draft, auxiliary, field, stop=lambda: False):
     for i, idx, h, box in cells(g, stop):
         if not in_view(p, idx, held, regions):
             continue
-        result = tone(p, image, held, g, field, draft, idx, h)
+        result = tone(p, image, held, g, field, draft, idx, h, auxiliary)
         if result is None:
             continue
         sites, new, proof = result
@@ -292,6 +337,12 @@ def paint(p, image, held, base, draft, auxiliary, field, stop=lambda: False):
     changed = np.any(out != image, 2)
     if not changed.any():
         return image, dict(status="abstained", changed=0)
+    paper, bands = press_inlay.printed(g, image, changed, stop)
+    if np.any(paper):
+        out[paper] = image[paper]
+        changed &= ~paper
+        if not changed.any():
+            return image, dict(status="abstained", changed=0, trim=bands)
     lock = ~changed | held
     out, diagnostics = guard.project(p, image, out, base, lock, stop)
     changed = int(np.any(out != image, 2).sum())
@@ -301,4 +352,6 @@ def paint(p, image, held, base, draft, auxiliary, field, stop=lambda: False):
         views=rows,
         guard=diagnostics,
         marks=ink_areas,
+        trim=bands,
+        revision="exposure-2",
     )

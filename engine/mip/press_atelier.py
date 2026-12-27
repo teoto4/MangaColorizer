@@ -73,6 +73,7 @@ class Atelier(press_material.Material):
         press_islands,
         press_tint,
         press_exposure,
+        press_exposure.press_inlay,
         guard,
         guard.registration,
     )
