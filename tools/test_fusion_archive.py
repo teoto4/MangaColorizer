@@ -181,6 +181,48 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotIn('raw', archive.find(self.page))
         self.assertEqual(archive.suspect(self.page), {'raw'})
 
+    def test_flux_conditioning_has_full_grid_and_verified_crop(self):
+        page=self.logs/'sequence/1'
+        folder=page/'flux'
+        folder.mkdir(parents=True)
+        self.gray.save(page/'scan.png')
+        source=self.gray.convert('RGB')
+        source.save(folder/'source.png')
+        source.save(folder/'paint.png')
+        source.save(folder/'padded.png')
+        (folder/'native.dgl').write_text('fixture')
+        save(page.parent/'selection.json',[dict(folder='1',size=source.size,source=self.entry(self.page),
+                                                scan=self.entry(page/'scan.png'))])
+        receipt=dict(self.entry(folder/'paint.png'),scan=digest(page/'scan.png'),
+                     params=dict(model='flux-2-klein-4b-Q8_0',grid='flux-native-dgl-2'),
+                     padded=source.size,size=source.size,source=self.entry(folder/'source.png'),
+                     uncropped=self.entry(folder/'padded.png'),graph=self.entry(folder/'native.dgl'),
+                     shapes=dict(source_shape=[320,352,3,1],ref_shape=[20,22,128,1],target_shape=[20,22,128,1]))
+        save(folder/'flux.json',receipt)
+        self.assertIn('flux',Archive(self.root).find(self.page))
+        receipt['shapes']['ref_shape'][0]=12
+        save(folder/'flux.json',receipt)
+        broken=Archive(self.root)
+        self.assertEqual(broken.find(self.page),{})
+        self.assertEqual(broken.suspect(self.page),{'flux'})
+
+    def test_expanded_moss_crop_validated(self):
+        self.job(moss=False)
+        path=self.logs/'other/1'
+        path.mkdir(parents=True)
+        self.gray.save(path/'scan.png')
+        save(path.parent/'selection.json',[dict(folder='1',size=self.gray.size,source=self.entry(self.page),
+                                                scan=self.entry(path/'scan.png'))])
+        self.native(path/'native',path/'scan.png')
+        receipt=path/'native/native.json'
+        data=json.loads(receipt.read_bytes())
+        data['version']=moss_native.FULL_VERSION
+        save(receipt,data)
+        self.assertEqual(Archive(self.root).find(self.page)['origin'],'native')
+        data['padded'][1]+=16
+        save(receipt,data)
+        self.assertNotIn('raw',Archive(self.root).find(self.page))
+
     def test_interrupted_chapter_needs_reference_metadata_and_paired_pixels(self):
         stage = self.old/'stages'
         stage.mkdir()

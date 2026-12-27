@@ -121,8 +121,20 @@ class Archive:
     def _native(self, folder, scan, gray):
         proof = self._read(folder/'native.json')
         size = gray.shape[::-1]
-        require(proof['version'] == moss_native.VERSION and proof['source'] == scan['sha256'])
-        require(proof['size'] == list(size) and proof['padded'] == list(moss_native.geometry(*size)))
+        require(proof['source'] == scan['sha256'] and proof['size'] == list(size))
+        if proof['version']==moss_native.TILE_VERSION:
+            rects=moss_native.tiles(*size)
+            require(len(rects)>1 and [z['rect'] for z in proof['tiles']]==[list(box) for box in rects])
+            for i,(rect,item) in enumerate(zip(rects,proof['tiles'])):
+                l,t,r,b=rect
+                sub=folder/str(i)
+                tile=self._scan(sub/'scan.png',item['scan']['sha256'],gray[t:b,l:r])
+                require(tile==item['scan'] and digest(self._path(sub/'native/native.json'))==item['receipt']['sha256'])
+                self._native(sub/'native',tile,gray[t:b,l:r])
+        else:
+            require(proof['version'] in (moss_native.VERSION,moss_native.FULL_VERSION))
+            geometry=moss_native.geometry if proof['version']==moss_native.VERSION else moss_native.full_geometry
+            require(proof['padded']==list(geometry(*size)))
         require(proof['weights']['model'] == digest(self.root/'Config/moss-probe.json'))
         return self._entry(folder/'raw.png', proof['sha256'], size=size)
 
@@ -172,7 +184,22 @@ class Archive:
             size = None
             if 'params' in receipt:
                 require(receipt['params']['model'] == 'flux-2-klein-4b-Q8_0')
-                size = paint.size(gray, receipt['params']['side'])
+                if receipt['params'].get('grid')=='flux-native-dgl-2':
+                    size=gray.shape[::-1]
+                    padded=tuple((s+31)//32*32 for s in size)
+                    require(receipt['size']==list(size) and receipt['padded']==list(padded))
+                    require(receipt['shapes']['source_shape']==[*padded,3,1])
+                    require(receipt['shapes']['ref_shape']==receipt['shapes']['target_shape']==[padded[0]//16,padded[1]//16,128,1])
+                    require(digest(self._path(page/'flux/native.dgl'))==receipt['graph']['sha256'])
+                    for field,file in [('source','source.png'),('uncropped','padded.png')]:
+                        image=self._entry(page/'flux'/file,receipt[field]['sha256'],size=padded)
+                        require(image==receipt[field])
+                    with Image.open(page/'flux/source.png') as im:
+                        require(im.crop((0,0,*size)).tobytes()==Image.fromarray(gray).convert('RGB').tobytes())
+                    with Image.open(page/'flux/padded.png') as im, Image.open(self._path(page/'flux/paint.png')) as final:
+                        require(im.crop((0,0,*size)).tobytes()==final.tobytes())
+                else:
+                    size = paint.size(gray, receipt['params']['side'])
             layer = self._entry(page/'flux/paint.png', receipt['sha256'], size=size)
             require(receipt['file'] == layer['file'])
             found['flux'] = layer

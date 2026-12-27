@@ -7,6 +7,39 @@ from unittest.mock import patch
 from .runtime import digest
 
 VERSION = 'moss-native-1'
+FULL_VERSION = 'moss-native-full-2'
+TILE_VERSION = 'moss-native-overlap-2'
+
+
+def full_geometry(w,h):
+    """Unscaled extension for the lower on-device KV cache. The older probe is unchanged."""
+    width,height=((n+15)//16*16 for n in (w,h))
+    if min(w,h)<320 or max(width,height)>2352 or width*height>1360*1920:
+        raise ValueError('Для такого размера нужны перекрывающиеся фрагменты')
+    return width,height
+
+
+def tiles(w,h):
+    """Partition a spread in pixel coordinates. Neighbours overlap by at least 64 px."""
+    try:
+        full_geometry(w,h)
+        return [(0,0,w,h)]
+    except ValueError:
+        if min(w,h)<320 or max(w,h)>8192:
+            raise
+    for parts in range(2,65):
+        x,y=min(((a,b) for a in range(1,parts+1) for b in (parts//a,) if a*b==parts),
+                key=lambda pair:abs(w/pair[0]-h/pair[1]))
+        xs,ys=([round(k*length/n) for k in range(n+1)] for length,n in ((w,x),(h,y)))
+        rects=[(max(0,l-32),max(0,t-32),min(w,r+32),min(h,b+32))
+               for t,b in zip(ys,ys[1:]) for l,r in zip(xs,xs[1:])]
+        try:
+            for l,t,r,b in rects:
+                full_geometry(r-l,b-t)
+        except ValueError:
+            continue
+        return rects
+    raise ValueError('Страница вне диапазона размеров')
 
 
 def geometry(w, h):
@@ -77,7 +110,7 @@ def stream_references(torch, hot=12):
         yield info
 
 
-def render(root, source, output, hot=12):
+def render(root, source, output, hot=12, full=False):
     from types import SimpleNamespace
     from studio_anima import torch, Image, np
     import comfy.ldm.moss_image.model as model
@@ -93,7 +126,9 @@ def render(root, source, output, hot=12):
         if scan.mode!='L' or scan.format!='PNG' or scan.n_frames!=1:
             raise ValueError('Native expects one greyscale PNG scan')
         w,h = scan.size
-        width,height = geometry(w,h)
+        width,height = (full_geometry if full else geometry)(w,h)
+        if full and hot>6:
+            raise ValueError('Extended grid requires fewer cached layers')
         array = np.asarray(scan)
     sha = digest(source)
     cfg = root/'Config/moss-probe.json'
@@ -132,7 +167,7 @@ def render(root, source, output, hot=12):
             raise ValueError('Unexpected decoded grid')
         with raw.open('xb') as f:
             im.crop((0,0,w,h)).save(f,format='PNG')
-    proof = dict(version=VERSION, source=sha, sha256=digest(raw), size=[w,h], padded=[width,height],
+    proof = dict(version=FULL_VERSION if full else VERSION, source=sha, sha256=digest(raw), size=[w,h], padded=[width,height],
                  padding='edge-right-bottom', weights=signature, cache=cache, model=digest(Path(model.__file__)),
                  receipt=header,code=digest(Path(__file__)),elapsed=round(perf_counter()-start,3))
     with (output/'native.json').open('x',encoding='utf8') as f:

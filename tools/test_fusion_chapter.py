@@ -166,13 +166,68 @@ class IdentityTests(unittest.TestCase):
 
 
 class LibraryTests(unittest.TestCase):
-    def test_rounding_landscape_grid_must_fit_registration(self):
+    def test_source_canvas_never_scales_any_axis(self):
         for w,h in [(1280,694),(1280,576),(1280,1791),(1807,1280)]:
-            side=fusion_queue.side_for((w,h))
-            u,v=donors.paint.size(np.zeros((h,w),np.uint8),side)
-            self.assertLessEqual(abs(w/h-u/v),.035)
-        self.assertEqual(fusion_queue.side_for((1280,1791)),1152)
-        self.assertEqual(fusion_queue.side_for((1280,694)),1184)
+            u,v=fusion_queue.pad_size((w,h),32)
+            self.assertTrue(w<=u<w+32 and h<=v<h+32)
+            original=np.arange(w*h,dtype=np.uint8).reshape(h,w)
+            prepared=donors.native.pad(original,(u,v))
+            np.testing.assert_array_equal(prepared[:h,:w],original)
+            self.assertEqual(prepared[-1,-1],original[-1,-1])
+
+    def test_dgl_uses_reference_directly(self):
+        program=donors.native.graph(Path('models'),Path('src.png'),Path('pad.png'),1280,1792,'x',42)
+        self.assertNotIn('interpolate',program)
+        self.assertIn('vae_encode(vae, pixels',program)
+        self.assertIn('tensor::shape(reference)',program)
+        self.assertIn('tensor::shape(prior)',program)
+
+    def test_large_moss_and_spread(self):
+        self.assertEqual(archive.moss_native.full_geometry(1353,1920),(1360,1920))
+        self.assertEqual(archive.moss_native.full_geometry(1005,2297),(1008,2304))
+        rects=archive.moss_native.tiles(2463,1790)
+        self.assertEqual(len(rects),2)
+        self.assertEqual(rects[0][2]-rects[1][0],64)
+        self.assertEqual(rects[0][:2],(0,0))
+        self.assertEqual(rects[1][2:],(2463,1790))
+
+    def test_tile_overlap_preserves_pixel_grid(self):
+        ids=np.arange(360*180,dtype=np.uint8).reshape(180,360)
+        image=np.repeat(ids[...,None],3,axis=2)
+        count=np.zeros_like(ids,'f')
+        accum=np.zeros_like(image,'f')
+        donors.native.blend_piece(accum,count,(0,0,212,180),image[:,:212])
+        donors.native.blend_piece(accum,count,(148,0,360,180),image[:,148:])
+        np.testing.assert_allclose(count,1.,atol=.00001)
+        np.testing.assert_array_equal(np.rint(accum/count[...,None]),image)
+
+    def test_lettering_at_break_not_identity_evidence(self):
+        seq=['1','2','3','4','5']
+        docs={k:True for k in seq}
+        docs['3']=None
+        self.assertEqual(library.unbroken(seq,'4',docs),['4','5'])
+        self.assertEqual(library.unbroken(seq,'1',docs),['1','2'])
+        self.assertFalse(library.sparse_print(np.full((128,128),134,np.uint8)))
+
+    def test_lettering_fallback_can_resume_after_writing_pixels(self):
+        g=np.full((320,340),255,np.uint8)
+        g[145:153,50:135]=0
+        saved=np.repeat(g[...,None],3,axis=2)
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'parts/1'
+            path.mkdir(parents=True)
+            donors.Image.fromarray(saved).save(path/'checked-fallback.png')
+            with patch.object(library.donors,'record',return_value={}), \
+                 patch.object(library.donors,'validate',return_value='mock'), \
+                 patch.object(library.donors.paint,'read',return_value=g), \
+                 patch.object(library.trial.layout,'layout',return_value=[[],[]]), \
+                 patch.object(library.trial.layout,'new_session',return_value=None), \
+                 patch.object(library.direct,'paper',return_value=(g<0,None)), \
+                 patch.object(library,'entry',return_value={'file':'stub'}), \
+                 patch.object(library,'rgb',return_value=saved):
+                result=library.fallback(Path(temp),{'folder':'1'},'no match')
+                self.assertEqual(result['origin'],'source-lettering')
+                self.assertTrue(result['isolated'])
 
     def test_adjacent_windows_stop_at_book_changes(self):
         rows=[dict(folder=str(k),book='b' if k<10 else 'c',colour=k==8) for k in range(13)]
@@ -192,8 +247,8 @@ class LibraryTests(unittest.TestCase):
 
     def test_cached_no_generation(self):
         row={'layers':dict(raw={'sha256':'m'},flux={'sha256':'f'},origin='moss')}
-        with patch.object(donors.acquire,'acquire_native',side_effect=AssertionError), \
-             patch.object(donors.acquire,'acquire_flux',side_effect=AssertionError):
+        with patch.object(donors.native,'moss',side_effect=AssertionError), \
+             patch.object(donors.native,'flux',side_effect=AssertionError):
             self.assertEqual(donors.donors(Path('unused'),row,None,{}),row['layers'])
 
     def test_partial_donor_fills_only_missing_layer(self):
@@ -201,13 +256,12 @@ class LibraryTests(unittest.TestCase):
             dest=Path(temp)
             (dest/'1').mkdir()
             row={'layers':dict(flux={'sha256':'old'})}
-            scan=dict(scan={'sha256':'s'},size=[1280,1807],proxy={'sha256':'p'})
-            with patch.object(donors.acquire,'acquire_flux',side_effect=AssertionError), \
-                 patch.object(donors.acquire,'acquire_native') as run, \
-                 patch.object(donors.acquire,'receipt',return_value={'sha256':'m'}):
+            scan=dict(scan={'sha256':'s'},size=[1280,1807])
+            with patch.object(donors.native,'flux',side_effect=AssertionError), \
+                 patch.object(donors.native,'moss',return_value={'sha256':'m'}) as run:
                 provided=donors.donors(dest,row,scan,{})
-                run.assert_called_once_with(dest/'1/fit',scan['proxy'])
-                self.assertEqual(provided['origin'],'fit')
+                run.assert_called_once_with(dest/'1/native',scan['scan'])
+                self.assertEqual(provided['origin'],'native')
                 self.assertEqual(provided['flux'],row['layers']['flux'])
 
     def test_incomplete_gpu_output_not_regenerated(self):
@@ -215,7 +269,9 @@ class LibraryTests(unittest.TestCase):
             dest=Path(temp)
             (dest/'1/native').mkdir(parents=True)
             row={'layers':dict(flux={'sha256':'f'})}
-            with patch.object(donors.acquire,'acquire_native',side_effect=AssertionError):
+            with patch.object(donors.native,'checked',return_value=dest/'1/scan.png'), \
+                 patch.object(donors.native.acquire,'acquire_native',side_effect=AssertionError):
+                donors.Image.new('L',(970,1270)).save(dest/'1/scan.png')
                 with self.assertRaises(ValueError):
                     donors.donors(dest,row,dict(scan={},size=[970,1270]),{})
 

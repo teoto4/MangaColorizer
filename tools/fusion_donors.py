@@ -10,10 +10,10 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'engine'),str(ROOT/'tools')]
 from colour_trial import read,save,checked,check,entry
-from fusion_archive import Archive,work_size
+from fusion_archive import Archive
+import fusion_native as native
 from mip.runtime import digest,local
 from mip import moss_direct_job,moss_native
-import acquire_fusion as acquire
 import paint
 
 
@@ -37,7 +37,7 @@ def plan(job,pages):
         size=gray.shape[::-1]
         layers={}
         if not colour:
-            work_size(size)
+            moss_native.tiles(*size)
             layers=lookup.find(path)
             check(not lookup.suspect(path),'An older donor needs verification. No inference started.')
         check(digest(path)==source['sha256'])
@@ -71,31 +71,6 @@ def scan_copy(path,image):
     return entry(path)
 
 
-def setup(dest,row):
-    src=validate(row)
-    data=row['layers']
-    check(not row['colour'])
-    for k in ('scan','flux','raw'):
-        if k in data:
-            checked(data[k])
-    if 'raw' in data and 'flux' in data:
-        return None
-    work=dest/'1'
-    work.mkdir(parents=True,exist_ok=True)
-    page=Image.fromarray(paint.read(src))
-    check(list(page.size)==row['size'] and page.mode=='L')
-    item=dict(folder='1',source=row['source'],name=row['name'],size=row['size'],scan=scan_copy(work/'scan.png',page))
-    size=work_size(page.size)
-    if size!=page.size:
-        item['proxy']=scan_copy(work/'proxy.png',page.resize(size,Image.Resampling.LANCZOS))
-    manifest=dest/'selection.json'
-    if manifest.exists():
-        check(read(manifest)==[item])
-    else:
-        save(manifest,[item])
-    return item
-
-
 def donors(dest,row,item,signature):
     data=dict(row['layers'])
     work=dest/'1'
@@ -106,22 +81,12 @@ def donors(dest,row,item,signature):
         if not (path/'flux.json').exists():
             check(not path.exists(),'Incomplete FLUX donor. Inspect the GPU log.')
             if not signature:
-                signature.update(acquire.flux_signature())
-            acquire.acquire_flux(path,item['scan'],signature)
-        data['flux']=acquire.receipt(item,path,'flux')
+                signature.update(native.flux_setup())
+            native.flux(path,item['scan'],signature)
+        data['flux']=native.verify_flux(path,item)
     if 'raw' not in data:
-        mode='fit' if 'proxy' in item else 'native'
-        path=work/mode
-        scan=item.get('proxy',item['scan'])
-        size=work_size(tuple(item['size']))
-        if not (path/'native.json').exists():
-            check(not path.exists(),'Incomplete MOSS donor. Inspect the GPU log.')
-            acquire.acquire_native(path,scan)
-        proof=dict(scan=scan,size=list(size),grid=list(moss_native.geometry(*size)))
-        data['raw']=acquire.receipt(proof,path,'native')
-        data['origin']=mode
-        if mode=='fit':
-            data['proxy']=scan
+        data['raw']=native.moss(work/'native',item['scan'])
+        data['origin']='native'
     return data
 
 
@@ -135,6 +100,8 @@ def check_result(row,layers):
             check(layers[key]['sha256']==row['layers'][key]['sha256'])
         with Image.open(p) as im:
             check(im.mode==('L' if key=='scan' else 'RGB'))
+            if key=='raw' and layers['origin']=='native' or key=='flux' and layers[key].get('params',{}).get('grid')==native.FLUX_GRID:
+                check(list(im.size)==row['size'],'Native source grid drifted')
             if key=='scan':
                 check(list(im.size)==row['size'] and np.array_equal(np.asarray(im),paint.read(checked(row['source']))))
     check(layers['raw']['sha256']!=layers['flux']['sha256'])
@@ -162,7 +129,7 @@ def generate(job):
             continue
         print(time.strftime('%Y-%m-%d %H:%M:%S'),row['folder'],row['book'],row['name'],'acquire',flush=True)
         dest=emitted(job,row)
-        item=setup(dest,row)
+        item=native.stage(dest,row)
         layers=donors(dest,row,item,signature)
         check_result(row,layers)
         temp=dest/'verified.json'

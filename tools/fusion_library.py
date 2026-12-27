@@ -16,6 +16,7 @@ from PIL import Image,ImageOps
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'engine'),str(ROOT/'tools')]
 from colour_trial import read,save,checked,check,entry
+from score_colour_trial import rgb
 from mip.runtime import digest,local,fingerprint
 import fusion_donors as donors
 import fusion_chapter as chapter
@@ -27,7 +28,7 @@ from mip import moss_direct as direct
 
 def stamp():
     return dict(chapter=chapter.signature(),driver={Path(p).name:digest(Path(p)) for p in
-        (__file__,trial.__file__,donors.__file__,publish.__file__)})
+        (__file__,trial.__file__,donors.__file__,publish.__file__,donors.native.__file__)})
 
 
 def match(row,data):
@@ -297,14 +298,102 @@ def collect(job,target,rows):
     return done
 
 
+def adopt_native(job):
+    """Pin new acquisition code without rewriting any historical proof or accepted image."""
+    plan=read(job/'assembly.json')
+    code=stamp()
+    check(plan['code']['chapter']==code['chapter'],'Material code changed')
+    for module in (trial,publish):
+        name=Path(module.__file__).name
+        check(plan['code']['driver'][name]==code['driver'][name])
+    rows=read(checked(plan['pages']))
+    target=local(ROOT/'Result',Path(plan['target']))
+    done=collect(job,target,rows)
+    for row in rows:
+        donors.validate(row)
+    report=dict(assembly=entry(job/'assembly.json'),code=code,
+                previous={key:data['output'] for key,data in done.items()})
+    save(job/'source-grid.json',report)
+
+
+def check_stamp(job,plan):
+    code=stamp()
+    if code==plan['code']:
+        return
+    upgrade=read(job/'source-grid.json')
+    check(checked(upgrade['assembly'])==job/'assembly.json' and upgrade['code']==code,
+          'Software changed. Inspect the chapter plan.')
+    for asset in upgrade['previous'].values():
+        checked(asset)
+
+
+def sparse_print(gray):
+    """No scene to colour on an almost blank sheet of lettering."""
+    return float(np.mean(gray>=247))>.94 and float(np.mean(gray<=65))<.022
+
+
+def fallback(job,row,message):
+    """Use only the original grid. Never regard an unreadable proof as a rendering problem."""
+    where=part(job,row['folder'])
+    layer=donors.record(job,row)
+    gray=donors.paint.read(donors.validate(row))
+    scan=cv2.cvtColor(gray,cv2.COLOR_GRAY2RGB)
+    boxes=trial.layout.layout(gray,session=trial.layout.new_session())
+    frames=[dict(id=str(n),rect=box) for n,box in enumerate(boxes[0])]
+    fixed,_=direct.paper(gray,boxes,ROOT,lambda:False)
+    from mip.fusion_light import protect_chapters
+    locked=protect_chapters(gray,fixed,boxes[1])
+    if sparse_print(gray):
+        image=scan
+        origin='source-lettering'
+    else:
+        for donor in ('raw','flux'):
+            try:
+                image,_=direct.render(gray,rgb(layer[donor]),locked,frames)
+                origin='direct-'+donor
+                break
+            except ValueError as exc:
+                if str(exc) not in GEOMETRY_ERRORS:
+                    raise
+        else:
+            raise ValueError('Neither donor passed geometry. Keep both RAWs for inspection.')
+    audit=direct.audit(gray,scan,image,locked,frames)
+    check(all(r['retained']==r['edges'] for r in audit))
+    out=where/'checked-fallback.png'
+    if out.exists():
+        check(np.array_equal(rgb(entry(out)),image))
+    else:
+        trial.png(out,image)
+    return dict(kind='fallback',image=entry(out),origin=origin,isolated=True,
+                reason=message,protected=int(locked.sum()),edges=audit[-1]['edges'],panels=len(frames),
+                review=[r['panel'] for r in audit if not r['passed']])
+
+
+GEOMETRY_ERRORS={'MOSS не удержал расположение линий. Сырой слой сохранён отдельно.',
+                 'Геометрия не прошла проверку. Сырой слой сохранён отдельно.',
+                 'Local line protection failed. Keep the two original layers.',
+                 'A panel lost a stroke','Ослаблены штрихи скана'}
+
+
+def unbroken(context,key,docs):
+    """A missing page must not create artificial adjacency between two scenes."""
+    start=context.index(key)
+    left=right=start
+    while left>0 and docs[context[left-1]] is not None:
+        left-=1
+    while right+1<len(context) and docs[context[right+1]] is not None:
+        right+=1
+    return context[left:right+1]
+
+
 def assemble(job,watch):
     cv2.setNumThreads(5)
     plan=read(job/'assembly.json')
-    check(plan['code']==stamp(),'Software changed. Inspect the chapter plan.')
+    check_stamp(job,plan)
     target=local(ROOT/'Result',Path(plan['target']))
     rows=read(checked(plan['pages']))
     done=collect(job,target,rows)
-    docs={}
+    docs={key:None for key,r in done.items() if r.get('isolated')}
     cache=dict(layer={},cast={})
     reuse=plan['reuse']
     def finish(row,data):
@@ -349,8 +438,14 @@ def assemble(job,watch):
             if 'flux' not in row['layers'] and not (donors.emitted(job,row)/'ready.json').is_file():
                 continue
             status(job,target,rows,done,'Разбор страницы · '+row['book']+' / '+row['name'])
-            doc=observe(job,row,reuse.get(key,{}),cache)
-            check(doc)
+            try:
+                doc=observe(job,row,reuse.get(key,{}),cache)
+                check(doc)
+            except ValueError as exc:
+                if str(exc) not in GEOMETRY_ERRORS or key in done:
+                    raise
+                finish(row,fallback(job,row,str(exc)))
+                doc=None
             docs[key]=doc
             progress=True
             for other in rows:
@@ -361,7 +456,7 @@ def assemble(job,watch):
                 if all(n in docs for n in context):
                     if paused():
                         return
-                    finish(other,compose(job,other,reuse.get(k,{}),context,docs))
+                    finish(other,compose(job,other,reuse.get(k,{}),unbroken(context,k,docs),docs))
         if not progress:
             status(job,target,rows,done,'Ожидание следующих RAW')
             if not watch:
@@ -374,7 +469,7 @@ def assemble(job,watch):
 if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('job',type=Path)
-    cli.add_argument('action',choices=['init','assemble'])
+    cli.add_argument('action',choices=['init','adopt-native','assemble'])
     cli.add_argument('--target',type=Path)
     cli.add_argument('--options',type=Path)
     cli.add_argument('--watch',action='store_true')
@@ -384,5 +479,7 @@ if __name__=='__main__':
         if not args.target:
             cli.error('Choose an unused directory in Result')
         initialize(folder,local(ROOT/'Result',args.target),read(local(ROOT/'Logs',args.options)) if args.options else {})
+    elif args.action=='adopt-native':
+        adopt_native(folder)
     else:
         assemble(folder,args.watch)
