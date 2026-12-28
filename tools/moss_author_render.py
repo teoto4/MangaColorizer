@@ -105,8 +105,10 @@ def compare_native(item,out,scan,prior):
     require(data['code']==digest(Path(moss_native.__file__)),'Wrong native driver receipt')
     for key in ('version','source','size','padded','weights','model','padding','cache'):
         require(data[key]==prior[key],'Changed comparison geometry/implementation '+key)
-    for key in ('seed','steps','cfg','sampler','manifest','layers','text'):
+    for key in ('seed','steps','cfg','sampler','manifest','layers'):
         require(data['receipt'][key]==prior['receipt'][key],'Changed sampler '+key)
+    require(all(data['receipt']['text'][k]==prior['receipt']['text'][k] for k in ('key','sha256')),
+            'Different text conditioning')
     require(data['receipt']['memory']['loader']==prior['receipt']['memory']['loader'],'Changed loader')
     return data
 

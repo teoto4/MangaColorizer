@@ -78,6 +78,19 @@ def memory(page,source,neighbours):
             dict(neighbours=stats,votes=int((amount>.01).sum()),switches=int((mixed.argmax(1)!=v.argmax(1)).sum())))
 
 
+def screen_structure(gray):
+    """Suppress dense isolated dots for component boundaries only. Never return this to a renderer."""
+    check(gray.ndim==2 and gray.dtype==np.uint8)
+    smooth=cv2.GaussianBlur(gray,(0,0),.82)
+    kernel=np.ones((9,9),np.uint8)
+    def ridge(x):
+        return cv2.morphologyEx(x,cv2.MORPH_CLOSE,kernel)-x
+    loose=(ridge(gray)>=36)&(ridge(smooth)<29)&(smooth>41)
+    density=cv2.boxFilter(loose.astype('f'),-1,(35,35))
+    thick=cv2.dilate(np.uint8(density>.18),np.ones((15,15),np.uint8))
+    return np.where(thick,smooth,gray)
+
+
 def zones(gray):
     check(gray.ndim==2 and gray.dtype==np.uint8)
     q=int(max(2,min(6,round(max(gray.shape)/380))))
@@ -97,12 +110,12 @@ def average(values,ids,areas):
     return np.stack(out,axis=-1)
 
 
-def resolve(gray,grid):
+def resolve(gray,grid,screen=False):
     """One vote per unbroken area, with local veto on a clearly different object."""
     check(grid.ndim==3 and grid.shape[-1]==4 and np.isfinite(grid).all())
     h,w=gray.shape
     values=cv2.resize(grid,(w,h),interpolation=cv2.INTER_LINEAR)
-    ids,stats=zones(gray)
+    ids,stats=zones(screen_structure(gray) if screen else gray)
     areas=stats[:,4]
     means=average(values,ids,areas)
     priors=means.argmax(1)

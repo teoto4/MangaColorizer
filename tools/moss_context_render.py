@@ -37,6 +37,9 @@ def settings(job,opts):
                 guide=digest(guide/'setup.json'),script=digest(Path(__file__)),code=digest(Path(net.__file__)),
                 injection=digest(ROOT/'tools/moss_guided_render.py'),controller=palette.key if palette else None,
                 original=original)
+    if opts.appearance:
+        from mip import moss_colour_regions
+        config.update(appearance=digest(Path(moss_colour_regions.__file__)))
     file=new/'setup.json'
     if file.exists():
         require(read(file)==config,'Different study parameters')
@@ -86,7 +89,11 @@ def run(job,opts):
                 continue
             out.mkdir(exist_ok=False)
             cloth=[r for r in record['colours'] if r['material']=='cloth']
-            controller=palette.index(mask,cloth) if palette and cloth else None
+            regions=[]
+            if opts.appearance:
+                controller,regions=palette.appearance(scan,mask,record['colours'])
+            else:
+                controller=palette.index(mask,cloth) if palette and cloth else None
             reused=earlier is not None and not record['colours']
             start=time.monotonic()
             details=[]
@@ -105,7 +112,7 @@ def run(job,opts):
                 require(pic.mode=='RGB' and list(pic.size)==row['crop'][2:],'Control shape changed')
             save(mark,dict(index=i,setup=key,raw=header['sha256'],scan=header['source'],guide=checksum,
                            elapsed=round(time.monotonic()-start,2),peak=header['peak_torch_mib'],reused=reused,
-                           cues=details,sampler=controller.observations if controller else []))
+                           cues=details,regions=regions,sampler=controller.observations if controller else []))
             print('Verified',i,'reused' if reused else 'new',len(details),flush=True)
 
 
@@ -122,7 +129,9 @@ if __name__=='__main__':
     cli.add_argument('--axes',type=Path)
     cli.add_argument('--rate',type=float,default=0.)
     cli.add_argument('--step',type=int)
+    cli.add_argument('--appearance',action='store_true',help='Use visible skin, hair and tonal zones as well')
     args=cli.parse_args()
     require(bool(args.head)==bool(args.axes)==bool(args.rate),'Need all control inputs')
+    require(not args.appearance or args.rate,'Appearance needs measured colour feedback')
     with local_gpu_job(ROOT):
         run(local(ROOT/'Logs',args.job),args)

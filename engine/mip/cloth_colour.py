@@ -77,9 +77,9 @@ def cloth_tones(profile):
     return [m['ab'] for m in sorted(options,key=merit,reverse=True)]
 
 
-def components(gray,grid):
+def components(gray,grid,screen=False):
     """Stable cells for spatial guidance. Component agreement comes from the source only."""
-    votes,ids,stats=cm.resolve(gray,grid)
+    votes,ids,stats=cm.resolve(gray,grid,screen)
     area=stats[:,4]
     local=cv2.resize(grid,gray.shape[::-1],interpolation=cv2.INTER_LINEAR)
     means=cm.average(local,ids,area)
@@ -98,12 +98,12 @@ def components(gray,grid):
     return votes,ids,stats,possible[ids]
 
 
-def fields(gray,grid,owner,decisions,profile,arms=()):
+def fields(gray,grid,owner,decisions,profile,arms=(),screen=False):
     """No user mask and no adjacent material override. Adjacent votes may suggest hue only."""
     h,w=gray.shape
     check(gray.dtype==np.uint8 and owner.ndim==2 and max(decisions,default=0)<65536)
     pixels=cv2.resize(owner,(w,h),interpolation=cv2.INTER_NEAREST_EXACT)
-    scores,ids,stats,solid=components(gray,grid)
+    scores,ids,stats,solid=components(gray,grid,screen)
     label,margin=cm.choose(scores,.07)
     ab=np.zeros((h,w,2),np.float32)
     amount=np.zeros((h,w),np.float32)

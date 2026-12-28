@@ -47,13 +47,17 @@ def stored(archive,card,native):
         return {}
     catalogue=read(archive/'set.json')['candidates']
     row=card['archive']
-    i=next(i for i,s in enumerate(catalogue) if all(s[k]==v for k,v in row.items()))
+    i=next((i for i,s in enumerate(catalogue) if all(s[k]==v for k,v in row.items())),None)
     proof=read(checked(row['proof'],ROOT/'Logs'))
     require(row['source']==card['source'] and proof['sha256']==row['raw']['sha256'])
     require(all(native[k]==proof[k] for k in ('source','size','padded','weights','padding')))
     require(all(native['receipt'][k]==proof['receipt'][k] for k in
-                ('seed','steps','cfg','sampler','manifest','layers','text')))
+                ('seed','steps','cfg','sampler','manifest','layers')))
+    require(all(native['receipt']['text'][k]==proof['receipt']['text'][k] for k in ('key','sha256')))
     values={'raw':checked(row['raw'],ROOT/'Logs')}
+    if i is None:
+        require(row['source']==card['source'] and row['scan']['sha256']==native['source'])
+        return values
     for k in ('native-tone','field-tone'):
         path=archive/'render'/k
         if not (path/str(i)/'accepted.json').exists():

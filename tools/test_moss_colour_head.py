@@ -13,12 +13,32 @@ if importlib.util.find_spec('torch') is None:
 from studio_anima import torch,comfy,np,Image
 from mip import moss_colour_head as ch
 from mip import moss_colour_steer as steer
-from moss_guided_render import cue
+from moss_guided_render import cue,capture_latent
 
 
 class PaletteLoss(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(8)
+
+    def test_native_final_capture_is_private_and_optional(self):
+        x=torch.randn(1,128,5,8)
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)
+            def dummy(_,y):
+                return y
+            with patch.object(comfy.sd.VAE,'decode',dummy):
+                with capture_latent(path,False) as off:
+                    self.assertIs(comfy.sd.VAE.decode(None,x),x)
+                self.assertFalse(off)
+                with capture_latent(path,True) as stored:
+                    self.assertIs(comfy.sd.VAE.decode(None,x),x)
+                self.assertIs(comfy.sd.VAE.decode,dummy)
+                self.assertEqual(stored['shape'],[1,128,5,8])
+                self.assertTrue((path/stored['file']).is_file())
+                with self.assertRaises(ValueError):
+                    with capture_latent(path,True):
+                        comfy.sd.VAE.decode(None,x)
+                self.assertIs(comfy.sd.VAE.decode,dummy)
 
     def test_loss_and_gradient(self):
         f=ch.head().eval().requires_grad_(False)

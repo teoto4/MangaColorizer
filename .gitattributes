@@ -1,0 +1,11 @@
+# Native study receipts include the exact bytes of these workers and inputs.
+engine/moss_worker.py text eol=lf
+engine/mip/moss*.py text eol=lf
+engine/mip/cloth*.py text eol=lf
+engine/mip/wardrobe.py text eol=lf
+engine/mip/fusion_people.py text eol=lf
+engine/mip/press_hand_pose.py text eol=lf
+tools/moss*.py text eol=lf
+Config/moss-probe.json text eol=crlf
+Config/cast-judge.json text eol=lf
+artifacts.json text eol=crlf

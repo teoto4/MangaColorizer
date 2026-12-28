@@ -14,7 +14,7 @@ import cv2
 from mip import wardrobe as w,cloth_colour as col,cloth_memory as cm,cloth_cast as cc,fusion_people as fp
 from mip.runtime import local,digest
 from mip import cloth_limbs as limbs
-from moss_author_set import read,write,entry,checked
+from moss_author_set import read,write,entry,checked,freeze_candidates
 from moss_wardrobe_index import Owners,Scans
 
 VERSION='moss-cloth-plan-2'
@@ -40,7 +40,7 @@ def freeze_gallery(source,study):
     return dict(colours=col.palette(samples),train=hashes,study=entry(study/'set.json'))
 
 
-def cast(source,owners,book):
+def cast(source,owners,book,layered=False):
     """Always use original, unique pages of just one selected volume."""
     seen=set()
     ids=[]
@@ -55,10 +55,15 @@ def cast(source,owners,book):
     for i in ids:
         meta,owner,emb=owners.load(i)
         seq.append((meta,emb))
-        records[i]=cc.inspect(source.image(i),owner,*source.field(i),meta['heads'])
+        records[i]=cc.inspect(source.image(i),owner,*source.field(i),meta['heads'],layered=layered)
     _,dist,rows=fp.chapter(seq)
     links=cc.anchors(rows,dist)
-    return cc.continuity(ids,records,links)
+    if layered:
+        links=cc.veto_lookalikes(ids,records,links)
+    views=cc.continuity(ids,records,links)
+    # Repeated scans have the same appearance but count as only one identity witness.
+    by_hash={source.rows[i]['sha256']:values for i,values in views.items()}
+    return {i:by_hash[source.rows[i]['sha256']] for i in owners.inputs if source.rows[i]['book']==book}
 
 
 def save_picture(path,rgb):
@@ -74,16 +79,21 @@ def original_candidate(row,study):
             return {k:record[k] for k in ('scan','source','proof','raw')}
 
 
-def prepare(home,source,owners,study,indices):
+def prepare(home,source,owners,study,indices,screen=False,layered=False,library=None):
     start=time.monotonic()
     cv2.setNumThreads(3)
     w.check(indices and set(indices)<=set(owners.inputs) and len(indices)==len(set(indices)))
     home.mkdir(exist_ok=True,parents=True)
     metadata=freeze_gallery(source,study)
     archive=read(checked(metadata['study'],ROOT/'models/moss-author'))
-    lock=dict(schema=VERSION,scans=source.signature,owners=owners.key,profile=metadata,
+    if library:
+        extra=freeze_candidates(library,{source.rows[i]['book'] for i in indices})
+        archive['candidates'].extend(extra)
+    lock=dict(schema=VERSION,scans=source.signature,owners=owners.key,profile=metadata,screen=screen,layered=layered,
               code=[digest(Path(m.__file__)) for m in (w,col,cm,cc,fp,limbs,limbs.pose,limbs.pose.fp)],
               pose=limbs.pose.DIGEST,tool=digest(Path(__file__)))
+    if library:
+        lock['extra']=entry(library/'assembly.json')
     setup=home/'setup.json'
     if setup.exists():
         w.check(read(setup)==lock)
@@ -104,12 +114,12 @@ def prepare(home,source,owners,study,indices):
             print('Reuse',i,flush=True)
             continue
         if book not in books:
-            books[book]=cast(source,owners,book)
+            books[book]=cast(source,owners,book,layered)
         hypotheses=books[book][i]
         gray=source.image(i)
         meta,owner,_=owners.load(i)
         paths=limbs.arms(ROOT,gray,meta,hypotheses)
-        ab,confidence,kind=col.fields(gray,source.field(i)[1],owner,hypotheses,metadata['colours'],paths)
+        ab,confidence,kind=col.fields(gray,source.field(i)[1],owner,hypotheses,metadata['colours'],paths,screen)
         hint=col.condition(gray,ab,confidence)
         out.mkdir(exist_ok=False)
         scan=save_picture(out/'scan.png',gray)
@@ -133,8 +143,12 @@ if __name__=='__main__':
     cli.add_argument('author',type=Path)
     cli.add_argument('output',type=Path)
     cli.add_argument('indices',type=int,nargs='+')
+    cli.add_argument('--screen',action='store_true',help='Dotted screen tones can enclose a continuous material')
+    cli.add_argument('--layered',action='store_true',help='Do not colour dark jackets and light shirts as one item')
+    cli.add_argument('--library',type=Path,help='Additional verified native MOSS comparisons')
     opts=cli.parse_args()
     base=local(ROOT/'Logs',opts.job)
     scans=Scans(local(base,opts.maps))
     people=Owners(scans,local(base,opts.owners))
-    prepare(local(base,opts.output),scans,people,local(ROOT/'models/moss-author',opts.author),opts.indices)
+    prepare(local(base,opts.output),scans,people,local(ROOT/'models/moss-author',opts.author),opts.indices,
+            opts.screen,opts.layered,local(ROOT/'Logs',opts.library) if opts.library else None)

@@ -87,7 +87,7 @@ def anchors(rows,dists):
             if i in proposed and i not in conflicts}
 
 
-def inspect(gray,owner,tokens,scores,heads):
+def inspect(gray,owner,tokens,scores,heads,layered=False):
     """Use only the current original here. Count upper-body evidence near visible heads."""
     check(gray.ndim==2 and owner.ndim==2 and tokens.shape[:2]==scores.shape[:2])
     h,w=scores.shape[:2]
@@ -123,10 +123,49 @@ def inspect(gray,owner,tokens,scores,heads):
             vec=tokens[garment].mean(0)
             vec/=max(float(np.linalg.norm(vec)),1.e-6)
             mark.update(tone=int(np.median(light[garment])),vector=vec)
+            if layered:
+                # Do not let a light collar stand in for the whole suit. Include solid blacks here.
+                body=(assigned==who)&(label==3)&(margin>.12)
+                mark.update(visible=int(body.sum()),ink=round(float((light[body]<65).mean()),4))
         hair=(assigned==who)&(label==2)&(margin>.22)
         if hair.sum()>=4:
             mark['hair']=int(np.median(light[hair]))
+        if layered:
+            crown=(u>=l)&(u<r)&(v>=t)&(v<b)&(label==2)&(margin>.13)
+            if crown.sum()>=2:
+                mark['portrait_tone']=int(np.median(light[crown]))
         result[who]=mark
+    return result
+
+
+def veto_lookalikes(ids,records,links):
+    """A low-margin face with a contradictory hairstyle cannot borrow a costume."""
+    removed=set()
+    for (a,who),value in links.items():
+        if value['score']<.067:
+            continue
+        shade=records[ids[a]][who].get('portrait_tone')
+        if shade is None:
+            continue
+        others={}
+        for (page,person),candidate in links.items():
+            if page==a or candidate['track']!=value['track'] or candidate['score']>.065:
+                continue
+            tone=records[ids[page]][person].get('portrait_tone')
+            if tone is not None:
+                others.setdefault(page,[]).append(tone)
+        if len(others)<3:
+            continue
+        sample=np.array([np.median(points) for points in others.values()])
+        contrast=abs(float(np.median(sample))-shade)
+        if contrast>=48 and np.ptp(sample)<=46 and np.all(abs(sample-shade)>=35):
+            removed.add((a,who))
+    result={}
+    for k,item in links.items():
+        if k not in removed:
+            votes=[r for r in item['votes'] if tuple(r[:2]) not in removed]
+            if len({r[0] for r in votes})>=2:
+                result[k]=dict(item,votes=votes)
     return result
 
 
@@ -168,6 +207,14 @@ def continuity(ids,records,links):
                 if len({t[0] for t in witnessed})>=2:
                     entry['support']=sorted(witnessed)
                     entry['garment_proposal']=int(np.median([current['tone']]+[t[3] for t in witnessed]))
+                    if 'ink' in current:
+                        dark={j for j,p,_,_ in witnessed if records[j][p]['visible']>=25
+                              and records[j][p]['ink']>=.31}
+                        # A single shade cannot stand for a dark outer garment AND its light lining.
+                        # Retain the identity and the source evidence, withhold this colour shortcut.
+                        if current['ink']>=.31 or len(dark)>=2 or current['visible']<9:
+                            entry['defer']='layered' if current['visible']>=9 else 'small'
+                            entry.pop('garment_proposal')
             result[who]=entry
         outputs[i]=result
     return outputs

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sys
 import time
+from uuid import uuid4
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -11,12 +12,34 @@ sys.path[:0]=[str(ROOT/'engine'),str(ROOT/'tools')]
 from studio_anima import torch,comfy,np,Image
 from mip.runtime import local,digest,local_gpu_job
 from mip import moss_native,moss_author as net
+from mip import cloth_contracts as contract,moss_prompts
 from mip.moss_author import require
 import moss_author_render as original
 from moss_author_render import loader,read,save,checked
 from moss_author_keep import verify
 
 VERSION='moss-guided-native-1'
+
+
+@contextmanager
+def capture_latent(home,enabled):
+    """Keep the original final latent locally for controller tests without resampling MOSS."""
+    data={}
+    if not enabled:
+        yield data
+        return
+    from safetensors.torch import save_file
+    decoder=comfy.sd.VAE.decode
+    target=home/'final.safetensors'
+    def collect(self,x,*args,**kwargs):
+        require(not data and not target.exists() and x.ndim==4 and x.shape[:2]==(1,128)
+                and torch.isfinite(x).all(),'Invalid final MOSS latent')
+        save_file({'decoded_input':x.detach().cpu().contiguous()},str(target))
+        data.update(file=target.name,sha256=digest(target),shape=list(x.shape))
+        return decoder(self,x,*args,**kwargs)
+    with patch.object(comfy.sd.VAE,'decode',collect):
+        yield data
+    require(data and data['sha256']==digest(target),'Missing final MOSS latent')
 
 
 @contextmanager
@@ -76,27 +99,63 @@ def one(guide,i,out):
     return native,info[0]
 
 
+def preflight(root,src,i,guide_key,blocked,prompt,old=False):
+    """Reject stale sources before reuse. An archived native comparison requires compatible text."""
+    spec=read(src/'guide.json')
+    require(spec['index']==i and spec['setup']==guide_key and spec['source']['sha256'] not in blocked,
+            'Invalid application set')
+    checked(spec['source'],root/'input')
+    for k in ('scan','hint','mask'):
+        checked(spec[k],src)
+    if spec.get('archive'):
+        pair=spec['archive']
+        require(pair['source']==spec['source'],'Changed archive link')
+        for k in ('scan','raw','proof'):
+            checked(pair[k],root/'Logs')
+        sealed=read(root/pair['proof']['file'])
+        require(sealed['source']==pair['scan']['sha256'] and sealed['sha256']==pair['raw']['sha256'],
+                'Changed archive receipt')
+        if not old:
+            original.check_native(sealed)
+            require(prompt and all(sealed['receipt']['text'][k]==prompt[k] for k in ('key','sha256')),
+                    'Restore matching MOSS prompt cache before a paired comparison')
+    return spec
+
+
 def render(job,opts):
     torch.set_num_threads(4)
     guide=local(job,opts.guide)
     base=local(job,opts.output)
     palette=None
     if opts.train:
-        proof,tables=original.adapter(local(ROOT/'Logs',opts.train),opts.adapter,opts.step)
+        author_home=local(ROOT/'Logs',opts.train)
+        proof,tables=original.adapter(author_home,opts.adapter,opts.step)
+        training=read(local(author_home/'training',opts.adapter)/'run.json')
     else:
         require(opts.step is None,'Step is only used for measured training runs')
-        meta,tables=verify(local(ROOT/'models/moss-author',opts.adapter))
+        author_home=local(ROOT/'models/moss-author',opts.adapter)
+        meta,tables=verify(author_home)
+        training=read(author_home/'run.json')
         proof=meta['proof']
+    require(len(set(opts.indices))==len(opts.indices) and min(opts.indices)>=0,'Invalid page indices')
+    blocked=contract.application(ROOT,read(guide/'setup.json'),author_home,training)
     require(0<opts.strength<=1.5 and bool(tables),'Invalid author strength')
     setup=dict(schema=VERSION,guide=digest(guide/'setup.json'),proof=proof,strength=opts.strength,
                script=digest(Path(__file__)),driver=digest(Path(original.__file__)),
-               engine=digest(Path(moss_native.__file__)),code=digest(Path(net.__file__)))
+               engine=digest(Path(moss_native.__file__)),code=digest(Path(net.__file__)),
+               contracts=digest(Path(contract.__file__)))
     if opts.controls:
         from moss_sampler_colour import Palette,sampling
         controls=local(job,opts.controls)
         require(read(controls/'setup.json')['guide']==setup['guide'],'Mismatched palette fields')
-        palette=Palette(local(ROOT/'Logs',opts.colour_study),opts.head,opts.axes,opts.rate)
+        home=local(ROOT/'Logs',opts.colour_study) if opts.colour_study else author_home
+        contract.colour_match(home,author_home,opts.head,opts.axes,training)
+        palette=Palette(home,opts.head,opts.axes,opts.rate)
         setup.update(palette=palette.key,regions=digest(controls/'setup.json'))
+    if opts.capture:
+        setup.update(capture=True)
+    cached=moss_prompts.read_cache(ROOT/'Logs/moss-prompts',moss_prompts.key_for(ROOT,torch),torch)
+    embedded=cached[1] if cached else None
     stamp=base/'setup.json'
     if stamp.exists():
         require(read(stamp)==setup,'Different run in directory')
@@ -110,27 +169,32 @@ def render(job,opts):
                 print('Stopped',flush=True)
                 return
             src=guide/str(i)
-            record=read(src/'guide.json')
-            dest=base/str(i)
-            mark=dest/'accepted.json'
+            final=base/str(i)
+            mark=final/'accepted.json'
+            record=preflight(ROOT,src,i,setup['guide'],blocked,embedded,mark.is_file())
             checksum=digest(src/'guide.json')
             adjust,policy=(palette.garment(controls,i,checksum) if palette else (None,None))
             if mark.is_file():
                 rec=read(mark)
                 require(rec['index']==i and rec['setup']==digest(stamp) and rec['guide']==checksum and
                         rec.get('constraint')==policy and
-                        rec['raw']==digest(dest/'raw.png') and rec['native']==digest(dest/'native.json'),
+                        rec['source']==record['source']['sha256'] and rec['hint']==record['hint']['sha256'] and
+                        (not opts.capture or rec['latent']['sha256']==digest(final/'final.safetensors')) and
+                        rec['raw']==digest(final/'raw.png') and rec['native']==digest(final/'native.json'),
                         'Previous result changed')
                 print('Reuse',i,flush=True)
                 continue
             start=time.monotonic()
+            require(not final.exists(),'Incomplete legacy attempt found. Preserve it and choose a new output folder.')
+            dest=base/('.partial-'+str(i)+'-'+uuid4().hex)
             dest.mkdir(exist_ok=False)
             print('Begin',time.strftime('%H:%M:%S'),i,flush=True)
-            if adjust:
-                with sampling(adjust):
+            with capture_latent(dest,opts.capture) as latent:
+                if adjust:
+                    with sampling(adjust):
+                        native,info=one(src,i,dest)
+                else:
                     native,info=one(src,i,dest)
-            else:
-                native,info=one(src,i,dest)
             header=native['receipt']
             require(header['memory']['author_layers']==len(tables) and
                     header['memory']['author_scale']==opts.strength and checksum==digest(src/'guide.json'),
@@ -141,7 +205,11 @@ def render(job,opts):
                         peak=header['peak_torch_mib'])
             if adjust:
                 result.update(constraint=policy,sampler=adjust.observations)
-            save(mark,result)
+            if latent:
+                result.update(latent=latent)
+            save(dest/'accepted.json',result)
+            require(not final.exists(),'Another run produced this output')
+            dest.rename(final)
             print('Verified',time.strftime('%H:%M:%S'),i,result,flush=True)
 
 
@@ -155,13 +223,15 @@ if __name__=='__main__':
     cli.add_argument('--train',type=Path)
     cli.add_argument('--step',type=int)
     cli.add_argument('--strength',type=float,default=1.)
+    cli.add_argument('--capture',action='store_true',help='Keep private sampler output for VAE experiments')
     cli.add_argument('--colour-study',type=Path)
     cli.add_argument('--controls',type=Path)
     cli.add_argument('--head',type=Path)
     cli.add_argument('--axes',type=Path)
     cli.add_argument('--rate',type=float,default=0.)
     args=cli.parse_args()
-    require(bool(args.head)==bool(args.controls)==bool(args.axes)==bool(args.colour_study)==bool(args.rate),
+    require(bool(args.head)==bool(args.controls)==bool(args.axes)==bool(args.rate)
+            and (not args.colour_study or args.controls),
             'Need a complete colour response profile')
     with local_gpu_job(ROOT):
         render(local(ROOT/'Logs',args.job),args)

@@ -20,7 +20,7 @@ class Palette:
         profile=local(home,head)
         directions=local(home,axes)
         meta=read(directions/'proof.json')
-        require(.0<strength<=1.5 and checked(meta['decoder'],home)==profile/'head.json',
+        require(.0<strength<=1.5 and meta['decoder']['sha256']==digest(profile/'head.json'),
                 'Different controller model')
         self.reader=ch.restore(profile,read(profile/'head.json'),digest(home/'cache/cache.json'))
         self.axis=steer.restore(directions,meta)
@@ -53,6 +53,19 @@ class Palette:
         track=self.index(checked(data['regions'],folder),data['targets'])
         require(track is not None,'No measured garment. Reuse an unregulated result instead')
         return track,digest(src)
+
+    def appearance(self,scan,path,items):
+        from mip.moss_colour_regions import constraints
+        with Image.open(scan) as src,Image.open(path) as pic:
+            require(src.mode==pic.mode=='L','Invalid material support')
+            rows=constraints(np.asarray(src),np.asarray(pic),items)
+        regions=[]
+        for mask,meta in rows:
+            h,w=mask.shape
+            ready=np.pad(mask,((0,-h%16),(0,-w%16)))
+            regions.append((torch.from_numpy(ready),meta['ab']))
+        feedback=steer.Regulator(self.reader,self.axis,regions,self.strength) if regions else None
+        return feedback,[entry for _,entry in rows]
 
 
 @contextmanager
