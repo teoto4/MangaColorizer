@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:;">
+<title>Сравнение раскраски · 02.8</title>
+<style>
+:root{color-scheme:dark;--bg:#101317;--panel:#1a2028;--edge:#303b46;--ink:#f3f5f6;--muted:#a8b5c3;--hi:#9be4ce;--accent:#497d72}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:2050px;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",sans-serif;padding:0 clamp(12px,2.4vw,48px) 25px}
+header,.row,.buttonbar,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{margin:22px 0 14px;justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(20px,2vw,28px);font-weight:620;letter-spacing:-.7px}h2{font-size:17px}
+b,.brand{color:var(--hi)}.brand{letter-spacing:1.55px;font-weight:650;font-size:12px}
+.dim,summary{color:var(--muted)}
+button,select,a{font:inherit;line-height:1.3;cursor:pointer;min-height:36px;border:1px solid var(--edge);padding:7px 12px;border-radius:8px;background:var(--panel);color:var(--ink);text-decoration:none}
+button:hover,a:hover,select:hover{border-color:var(--hi)}button[aria-pressed=true]{color:var(--hi);background:#19362f;border-color:var(--accent)}
+:focus-visible{outline:2px solid #e6bb76;outline-offset:2px}
+.toolbar{position:sticky;z-index:10;top:0;padding:10px 0 9px;border-block:1px solid var(--edge);background:var(--bg)}
+.toolbar>.row{justify-content:space-between}
+.pick,.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pick{margin-top:8px}select{width:100%;min-width:0;font-size:15px;font-weight:600;flex:1}
+.pick>div{display:flex;min-width:0;gap:5px}.pick a{color:var(--muted)}
+.metrics{font-variant-numeric:tabular-nums;font-size:13px;margin:6px 0 0;color:#beccda}
+#stage{max-height:calc(100vh - 154px);overflow:auto;border:1px solid var(--edge);background:#0b0e11;min-height:180px;border-radius:7px;overscroll-behavior:contain}
+#board{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;margin:auto}
+#board.wipe{display:block}
+#board img{display:block;width:100%;height:auto;min-width:0;user-select:none;pointer-events:none}
+#board.wipe img+img{position:absolute;inset:0;clip-path:inset(0 0 0 var(--split))}
+#board.wipe:after{content:"";position:absolute;top:0;bottom:0;left:var(--split);background:var(--hi);width:2px;box-shadow:0 0 3px #000;pointer-events:none}
+#divider{width:clamp(120px,18vw,400px);accent-color:var(--hi)}
+#notice{color:#ffd69c}
+.line{justify-content:space-between;padding:11px 0 8px}
+article{border:1px solid var(--edge);border-radius:11px;padding:15px;margin-top:12px;background:var(--panel)}
+article p{max-width:1080px;margin-top:8px}details{margin-top:12px}summary{cursor:pointer}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;border-bottom:1px solid var(--edge);padding:7px 6px}th:first-child,td:first-child{text-align:left}
+tbody tr:hover{background:#242d37}th{color:var(--muted);font-weight:500}.tbl{overflow:auto}
+[hidden]{display:none!important}
+@media(max-width:750px){body{font-size:13px}.toolbar{position:static}select{font-size:13px;padding:6px}.pick a{display:none}.metrics{font-size:11px}button{padding:6px 8px}#stage{max-height:75vh}header{margin-top:14px}}
+</style></head>
+<body>
+<header><div><span class="brand">MANGA COLORIZER · 18+ · ЛОКАЛЬНО</span><h1>Проверка цвета и штриха</h1></div><nav id="pages" class="buttonbar" aria-label="Страницы"></nav></header>
+<div class="toolbar">
+<div class="row"><div class="buttonbar"><button id="native">Как получено</button><button id="aligned">Яркость оригинала</button><button id="diff" title="Оранжевым выделены изменённые пиксели относительно 02.8">Где правки</button><button id="swap" aria-label="Поменять стороны">⇄</button></div>
+<div class="buttonbar"><button id="pair">Рядом</button><button id="wipe">Шторка</button>
+<input hidden id="divider" aria-label="Положение шторки" type="range" min="0" max="100" value="50">
+<button id="fit">По ширине</button><button id="zoom">1∶1</button></div></div>
+<div class="pick"><div><select id="left" aria-label="Слева"></select><a target="_blank" rel="noopener" id="openL">PNG ↗</a></div>
+<div><select id="right" aria-label="Справа"></select><a target="_blank" rel="noopener" id="openR">PNG ↗</a></div></div>
+<div class="metrics"><div id="statL"></div><div id="statR"></div></div>
+</div>
+<div class="line"><div id="name"></div><div class="dim" id="size"></div></div>
+<div id="notice" role="status"></div>
+<div id="stage"><div id="board" style="--split:50%"><img id="L" alt="Левая версия"><img id="R" alt="Правая версия"></div></div>
+<article><h2 id="caption"></h2><p id="verdict"></p><p id="comment" class="dim"></p></article>
+<article id="edits" hidden><h2>Где модели расходятся</h2>
+<p class="dim">Нажмите на координаты участка для сравнения выбранных версий под шторкой. Два первых числа показывают количество изменённых пикселей при мягкой и строгой проверке. Далее показана медианная насыщенность C* на одних и тех же пикселях мягкой правки. Сравнение с Qwen помогает заметить разногласие, но не устанавливает верный цвет.</p>
+<div class="tbl"><table><thead><tr><th>Участок</th><th>Правка 2/3</th><th>Правка 3/3</th><th>02.8</th><th>Цвет 2/3</th><th>Цвет 3/3</th><th>Qwen</th></tr></thead><tbody id="regions"></tbody></table></div></article>
+<article><h2>Оценка страницы до выравнивания яркости</h2>
+<p class="dim">Совпадение штрихов показывает сохранение линий. C* отражает насыщенность. «Почти серые» — доля полутонов с C* ниже 5. Меньшее отклонение Y означает более близкую яркость. Канонические цвета этих сканов неизвестны.</p>
+<div class="tbl"><table><thead><tr><th>Вариант</th><th>Штрихи</th><th>C*</th><th>Почти серые</th><th>Отклонение Y</th></tr></thead><tbody id="rows"></tbody></table></div>
+<details><summary>Как читать сравнение</summary><p id="about"></p><p>«Как получено» показывает сохранённую 02.8, выходы генераторов до обработки и отдельные локальные пробы. Для сравнения генераторов выберите слева исходный RAW Fan. «Яркость оригинала» переносит цвета каждой версии на одну исходную сетку, включая текст. Это диагностический режим, он не устраняет смещения самого цвета. Метрики всегда рассчитаны до этого переноса.</p></details></article>
+<script>
+const catalog=/*ALBUM*/
+const $=id=>document.getElementById(id)
+const num=x=>x.toFixed(2).replace('.',',')
+let p=catalog.pages.find(x=>x.key===location.hash.slice(1))||catalog.pages[0]
+let single=false,exact=false,aligned=false,diff=false
+function button(id,value){$(id).setAttribute('aria-pressed',String(value))}
+function draw(){
+ const l=$('left').value,r=$('right').value
+ const a=p.modes[l],b=p.modes[r]
+ $('diff').hidden=!(p.modes.local?.diff&&p.modes.strict?.diff)
+ if(!a.diff&&!b.diff)diff=false
+ const field=aligned?'aligned':'raw'
+ $('notice').textContent=diff?'Оранжевым отмечены все пиксели, изменённые локальной правкой относительно 02.8. Серый скан без отметок означает, что правок нет.':''
+ for(const [side,v] of [['L',a],['R',b]]){
+  const pic=$(side)
+  pic.width=p.size[0];pic.height=p.size[1]
+  pic.onerror=()=>{$('notice').textContent='Не удалось прочитать PNG. Сохраните все папки рядом с этим файлом.'}
+  const mask=diff&&v.diff
+  const src=mask||v[field]
+  if(pic.getAttribute('src')!==src)pic.src=src
+  $('open'+side).href=src
+  $('stat'+side).textContent=mask?'Изменено '+v.changed.toLocaleString('ru-RU')+' пикс.':v.stroke==null?'Исходный скан':(aligned?'До переноса · ':'')+'Штрихи '+num(v.stroke)+'% · C* '+num(v.c)
+ }
+ $('caption').textContent=p.title
+ $('verdict').textContent=p.notes
+ $('comment').textContent=catalog.labels[r].note||''
+ $('board').classList.toggle('wipe',single)
+ $('divider').hidden=!single
+ $('board').style.width=exact?(p.size[0]*(single?1:2)+(single?0:6))+'px':'100%'
+ for(const [id,value] of Object.entries({native:!aligned&&!diff,aligned,diff,fit:!exact,zoom:exact,pair:!single,wipe:single}))button(id,value)
+}
+function inspect(box){
+ const x=(box[0]+box[2])/2,y=(box[1]+box[3])/2
+ single=exact=true
+ const v=Math.round(100*x/p.size[0])
+ $('divider').value=v
+ $('board').style.setProperty('--split',v+'%')
+ draw()
+ const area=$('stage')
+ area.scrollIntoView({block:'center'})
+ area.scrollTo(x-area.clientWidth/2,y-area.clientHeight/2)
+}
+function change(page){
+ const old=[$('left').value,$('right').value]
+ p=page
+ for(const el of $('pages').children)el.setAttribute('aria-pressed',String(el.textContent===p.tab))
+ $('name').textContent=p.book
+ $('size').textContent=p.size.join(' × ')+' px'
+ $('rows').replaceChildren()
+ $('regions').replaceChildren()
+ $('edits').hidden=!p.edits.length
+ for(const region of p.edits){
+  const row=document.createElement('tr')
+  const label=document.createElement('td')
+  const link=document.createElement('button')
+  link.textContent=region.box.slice(0,2).join(', ')
+  link.onclick=()=>inspect(region.box)
+  label.append(link)
+  row.append(label)
+  for(const item of [region.modified,region.kept,num(region.fan),num(region.local),num(region.strict),num(region.qwen)]){
+   const cell=document.createElement('td')
+   cell.textContent=item
+   row.append(cell)
+  }
+  $('regions').append(row)
+ }
+ for(const id of ['left','right'])$(id).replaceChildren()
+ for(const [key,desc] of Object.entries(catalog.labels)){
+  const s=p.modes[key]
+  if(!s)continue
+  for(const id of ['left','right'])$(id).add(new Option(desc.name,key))
+  if(s.stroke==null)continue
+  const tr=document.createElement('tr')
+  for(const val of [desc.name,num(s.stroke)+'%',num(s.c),num(s.low)+'%',num(s.y)]){
+   const td=document.createElement('td')
+   td.textContent=val
+   tr.append(td)
+  }
+  $('rows').append(tr)
+ }
+ $('left').value=p.modes[old[0]]?old[0]:'fan'
+ $('right').value=Object.hasOwn(p.modes,old[1])?old[1]:(p.modes.qwen?'qwen':'gray')
+ $('stage').scrollTo(0,0)
+ draw()
+}
+$('about').textContent=catalog.overview
+for(const page of catalog.pages){
+ const b=document.createElement('button')
+ b.textContent=page.tab
+ b.onclick=()=>{change(page);location.hash=page.key}
+ $('pages').append(b)
+}
+window.onhashchange=()=>{const v=catalog.pages.find(x=>x.key===location.hash.slice(1));if(v&&v!==p)change(v)}
+$('left').onchange=$('right').onchange=draw
+$('swap').onclick=()=>{const v=$('left').value;$('left').value=$('right').value;$('right').value=v;draw()}
+$('native').onclick=()=>{diff=aligned=false;draw()}
+$('aligned').onclick=()=>{diff=false;aligned=true;draw()}
+$('diff').onclick=()=>{
+ if(!p.modes[$('left').value].diff&&!p.modes[$('right').value].diff){
+  $('left').value='local'
+  $('right').value='strict'
+ }
+ aligned=false;diff=!diff;draw()
+}
+$('pair').onclick=()=>{single=false;draw()}
+$('wipe').onclick=()=>{single=true;draw()}
+$('divider').oninput=e=>$('board').style.setProperty('--split',e.target.value+'%')
+$('fit').onclick=()=>{exact=false;draw()}
+$('zoom').onclick=()=>{exact=true;draw()}
+change(p)
+</script></body></html>

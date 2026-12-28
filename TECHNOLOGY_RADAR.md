@@ -1,5 +1,20 @@
 # Manga Intelligence Platform
 
+## 28 декабря 2026 · раскраска и проверка материалов
+
+Публичный поиск Hugging Face по 84 запросам вернул 969 уникальных имён репозиториев. В числе совпадений есть дубли, нерелевантные модели и варианты квантизации. Ниже только интересные для конкретной задачи ветки. У каждого загруженного файла локально сохранены URL с полной ревизией, размер, код лицензии из метаданных и SHA-256. Проверенные в опыте веса закреплены хешами в [скриптах исследования](MOSS_TRIALS.md). Общий объём дополнительного кэша 34,04 ГиБ. Пользовательские страницы в поиск не передавались.
+
+| Источник и ревизия | Локальные ключи и назначение |
+|---|---|
+| [Axiom Anime](https://huggingface.co/axiomofmind/Moss-image-anime-lora/tree/38fa56fa567b70412828ac67c050a4c2c1a5c40a) | `seinen`, ComfyUI safetensors, Apache 2.0. Стилистическая LoRA поверх Fan. В опыте специально сохранён исходный промпт авторской ветки. |
+| [Pony V6 XL](https://huggingface.co/AstraliteHeart/pony-diffusion-v6/tree/5ec9c05863255568f1b59753e3838107befaa712) | `pony`, v6.safetensors, CreativeML Open RAIL-M. Контроль SDXL для обоих вариантов Muapi. |
+| [Muapi Hard Core](https://huggingface.co/Muapi/hentai-comic-random-generator-hard-core-pony-il-xl/tree/9e985c4421fc29be8b759d897095d8fc424d0c9f) и [Full Color](https://huggingface.co/Muapi/hentai-comic-random-generator-full-color-pony-il-xl/tree/80fddd920c19ed06b03621b08c381315bbb0fdac) | `hard`, `color`. OpenRAIL++. Взяты LoRA для Pony. Оба файла изменяют 722 группы параметров модели и 264 группы CLIP. Они несовместимы с архитектурой MOSS. |
+| [SubMaroon ControlNet](https://huggingface.co/SubMaroon/ControlNet-manga-recolor/tree/e8f57f799f0c46bc894b10257bed66c982bca28c) и [NSFW Anime XL](https://huggingface.co/John6666/nsfw-anime-xl-v1-sdxl/tree/6b51413294f84a7a9fdadd5e63cad24003c822b2) | `recolor`, файл SDXL без суффикса 15, MIT. Серые фрагменты 768 × 768 в обучении по описанию автора. Вторая база `anime0…3` с отметкой other. В порядке загрузки идут U-Net, два текстовых энкодера и VAE. |
+| [Qwen Image 2.1](https://huggingface.co/Qwen/Qwen-Image-2.1) и [Comfy-Org](https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/aacf31a6d48e707f352ecba714cee0680da3479b) | `qwen0…2` — основная модель и Qwen3-VL 8B в INT8 ConvRot, VAE BF16. Qwen Research. Локальное исследование отдельной модели редактирования по скану. |
+| [01miku](https://huggingface.co/01miku/anime-nsfw-segm-yolo26/tree/1697d5d1827b6a818b350b44bf3ec27f08837a2a), [DeepGHS](https://huggingface.co/deepghs/anime_censor_detection) и [Kitsumed](https://huggingface.co/kitsumed/yolov11m_seg-2d-censorship-detection) | Добавлен экспорт `nano` в ONNX с входом 640. Остальные четыре модели проверяются по закреплённым ревизиям в `ink_parts`, `ink_locator`, `ink_protect`. Использованы только для наблюдений и отдельного теста. |
+
+Вне сравнения остались [Axiom NSFW](https://huggingface.co/axiomofmind/Moss-image-nsfw-uncensored-lora?not-for-all-audiences=true) и [Qwen Anatomy Fix](https://huggingface.co/perpetual3x/Qwen-Image-Genitalia-Anatomy-Fix-NSFW-LoRA-v1). Первый адаптер ориентирован на фотографии, его условия отдельно ограничивают сцены принуждения. Проверен файл, инференса с ним не было. Для второго указаны ограничения использования и некоммерческая лицензия. Эти веса не оценивались на выбранном материале. Единого рейтинга всех моделей из поиска по данному опыту получить нельзя.
+
 ## 28 декабря 2026 · адаптеры и печатная палитра
 
 Используется [MOSS-Image Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) в упаковке [Comfy-Org](https://huggingface.co/Comfy-Org/MOSS-Image) BF16 с [MangaColorist v1](https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1). Третий слой представляет собой сменный адаптер внимания. Исходные цвета, карточки моделей, разрешение на распространение иллюстраций и права на производные материалы проверяются отдельно. В репозитории храним код и методику.
