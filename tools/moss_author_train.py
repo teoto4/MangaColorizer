@@ -166,7 +166,18 @@ def train(job,opts):
         require(head_record['validation']<4.5,'Chroma decoder not accurate enough for training')
     schedule=None
     paired=getattr(opts,'paired',False)
-    if paired:
+    trajectory=getattr(opts,'trajectory',None)
+    if trajectory:
+        import comfy.samplers
+        import comfy.sample
+        import comfy.k_diffusion.sampling as sampling
+        from mip import moss_author_trajectory as trace
+        require(opts.init and decoder is not None and not paired and not opts.gamut,
+                'Solver study needs parent weights, decoder and a single objective')
+        code=[digest(Path(m.__file__)) for m in (sampling,comfy.sample,comfy.samplers,net,net.moss_resident)]
+        schedule,states,trace_doc=trace.prepare(ROOT,job,local(job,trajectory),banks['train'],opts,known,
+                                               digest(job/'cache/cache.json'),code)
+    elif paired:
         from mip import moss_author_paired as pair
         require(opts.init and decoder is not None and not opts.gamut,
                 'Paired view needs an existing adapter on this study and a calibrated decoder')
@@ -182,10 +193,12 @@ def train(job,opts):
     spec=dict(cache=digest(job/'cache/cache.json'),script=digest(Path(__file__)),model=digest(Path(net.__file__)),
               base=net.moss_resident.BASE,colourist=net.moss_resident.ADAPTER,backend=str(torch.__version__),
               device=torch.cuda.get_device_name(0),train=len(banks['train']),val=len(banks['validation']),
-              args={k:v for k,v in vars(opts).items() if k not in ('job','name','init','profile','head')})
+              args={k:v for k,v in vars(opts).items() if k not in ('job','name','init','profile','head','trajectory')})
     if decoder is not None:
         spec['head']=dict(code=head_record['code'],sha256=head_record['hash'],proof=digest(folder/'head.json'))
-    if paired:
+    if trajectory:
+        spec['trajectory']=trace_doc
+    elif paired:
         spec['paired']=dict(code=digest(Path(pair.__file__)),schema=pair.VERSION,
                             weight=pair.STRENGTH,schedule=schedule)
     elif schedule:
@@ -216,7 +229,9 @@ def train(job,opts):
             return fit
         neg=net.forward(dit,x,t,negative,ref,opts.first,skip=22)
         guided=3*pos.float()-2*neg.float()
-        if schedule and not paired:
+        if trajectory and stats is not None:
+            return trace.penalty(decoder,guided,sample,data,opts.palette,stats)
+        if schedule and not paired and not trajectory:
             return fit+opts.palette*gamut.penalty(decoder,guided,x,t,data,w)
         if decoder is not None:
             loss=fit+opts.palette*ch.penalty(decoder,guided,x,t,data['chroma'],w)
@@ -246,6 +261,8 @@ def train(job,opts):
         del official,sample,x,ref,t
     if opts.init:
         spec['initial']=initialize(job,opts.init,bank,opts.rank,opts.first)
+    if trajectory:
+        require(spec['initial']==spec['trajectory']['teacher'],'Solver trace belongs to another parent')
     if opts.profile:
         spec['initial']=initialize_profile(job,opts.profile,bank,opts.rank,opts.first)
     save(dest/'run.json',spec)
@@ -284,7 +301,7 @@ def train(job,opts):
                 rng.shuffle(order)
             i,data=order.pop()
             sigma=max(.12,min(.985,1/(1+math.exp(-rng.gauss(.84,1.12)))))
-        sample=batch(data,sigma,opts.seed+step)
+        sample=trace.batch(data,states[i],choice['slot']) if trajectory else batch(data,sigma,opts.seed+step)
         optimizer.zero_grad(set_to_none=True)
         lr=opts.lr*min(1.,step/min(10,max(1,opts.steps//10)))*(.7+.3*math.cos(math.pi*step/opts.steps))
         optimizer.param_groups[0]['lr']=lr
@@ -332,6 +349,7 @@ if __name__=='__main__':
     cli.add_argument('--palette',type=float,default=0.)
     cli.add_argument('--gamut',action='store_true',help='Balance original pages and calibrate hue supervision')
     cli.add_argument('--paired',action='store_true',help='Mine colour mistakes across registered training views')
+    cli.add_argument('--trajectory',type=Path,help='Distil colour residuals on captured parent solver states')
     cli.add_argument('--smoke',action='store_true')
     args=cli.parse_args()
     with local_gpu_job(ROOT):
