@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Читальня · Перевод</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e9e9ee;background:#111119;font:15px/1.45 "Segoe UI",sans-serif}button,a{color:inherit;font:inherit;border:0;text-decoration:none;cursor:pointer;background:transparent;padding:7px 12px;border-radius:8px}button:hover,a:hover{background:#373649}button[aria-pressed=true],a.primary{background:#ffbf94;color:#2a1420;font-weight:650}button:focus-visible,a:focus-visible{outline:2px solid #ffd39e}header,footer,.row{display:flex;align-items:center;gap:8px}header{min-height:66px;background:#1c1c28;border-bottom:1px solid #323240;padding:10px 20px;flex-wrap:wrap}strong{font-size:17px}.brand{border-radius:11px;color:#271c21;background:#ffbf94;font-weight:800;font-size:21px;padding:3px 11px}.grow{flex:1;min-width:0}.ell{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#tabs{display:flex;align-items:center;gap:3px;background:#101018;border-radius:10px;padding:4px}small,.muted{color:#acaec1}main{display:grid;grid-template-columns:104px minmax(0,1fr) min(26vw,395px);height:calc(100dvh - 125px)}nav,aside{overflow:auto;scrollbar-width:thin;scrollbar-color:#555168 #1c1b27;background:#191924;padding:12px;border-right:1px solid #333342}nav button{display:block;width:100%;margin-bottom:10px;padding:4px;font-size:13px;font-weight:600}nav img{width:100%;display:block;max-height:100px;object-fit:contain;border-radius:4px;margin-bottom:3px}aside{border-left:1px solid #333342;padding:14px}#stage{min-height:0;overflow:auto;display:flex;gap:12px;padding:14px;align-items:stretch}figure{position:relative;min-width:0;flex:1;display:grid;grid-template-rows:24px minmax(0,1fr);margin:0;text-align:center}figcaption{color:#c1bdcf;font-size:13px;letter-spacing:.03em}figure img{max-width:100%;width:100%;height:100%;min-height:0;object-fit:contain;cursor:zoom-in}#stage.zoom figure{flex:0 0 max-content;display:block}#stage.zoom figure img{width:auto;height:auto;max-width:none;cursor:zoom-out}#stage.zoom{display:block}section{border:1px solid #444154;background:#242332;border-radius:12px;padding:13px;overflow-wrap:anywhere;margin:11px 0}section p{margin:7px 0}.phrase{font-size:17px;color:#fff4ea}.flag{color:#ffd2aa;font-size:13px}.note{line-height:1.55;border-left:3px solid #dfac87;background:#2d2831;padding:13px;margin:12px 0;border-radius:4px 8px 8px 4px}summary{cursor:pointer;color:#bbb7d2}details{margin-top:7px;overflow-wrap:anywhere}footer{min-height:52px;padding:8px 17px;border-top:1px solid #323240;background:#191924}footer button{font-size:20px;padding:2px 15px;background:#323143}#source{color:#b4a9cc}
+body.wide main{grid-template-columns:90px minmax(0,1fr)}body.wide aside{display:none}#counter{min-width:66px;text-align:center}
+@media(max-width:980px){header{padding:9px 10px;gap:6px}header .grow{min-width:105px}#tabs{order:6;flex-basis:100%;overflow:auto}#tabs button{flex:1;white-space:nowrap;font-size:13px}main,body.wide main{grid-template-columns:minmax(0,1fr);height:auto}nav{display:none}#stage{height:calc(100dvh - 179px);padding:4px;gap:5px}footer{position:sticky;bottom:0}footer .muted{display:none}body.wide #stage{height:calc(100dvh - 179px)}aside{border-top:1px solid #333342}strong{font-size:14px}}
+</style></head>
+<body>
+<header><span class="brand">文</span><div class="grow"><strong id="title" class="ell" style="display:block"></strong><small id="source"></small></div>
+<div id="tabs"></div><button id="panel" title="Показать или скрыть расшифровку">Реплики</button><a id="open" class="primary" target="_blank" rel="noopener">PNG ↗</a></header>
+<main><nav id="thumbs"></nav><div id="stage"></div><aside id="lines"></aside></main>
+<footer><button id="prev" title="Предыдущая">←</button><span id="counter"></span><button id="next" title="Следующая">→</button><span class="grow muted" style="text-align:center">Пробел — оригинал · Клик по странице — масштаб 1:1</span><button id="scale">1:1</button></footer>
+<script id="data" type="application/json">__MIP_PAYLOAD__</script>
+<script>
+const data=JSON.parse(document.getElementById("data").textContent),$=id=>document.getElementById(id);
+const modes={src:"Оригинал",auto:"Авто",...(data.reviewed?{final:"Вычитка"}:{}),both:"Рядом"};
+let page=0,mode=data.reviewed?"final":"auto",last=mode;
+function el(tag,text,cls){const t=document.createElement(tag);if(text!=null)t.textContent=text;if(cls)t.className=cls;return t}
+$("title").textContent=data.title;document.title=data.title+" · Перевод";
+Object.entries(modes).forEach(([key,name])=>{let b=el("button",name);b.dataset.mode=key;b.onclick=()=>{mode=key;draw()};$("tabs").append(b)});
+data.pages.forEach((p,i)=>{const b=el("button"),img=el("img");img.src=p.thumb;img.alt="";img.loading="lazy";b.append(img,el("span",p.number));b.onclick=()=>go(i);$("thumbs").append(b)});
+function go(i){page=(i+data.pages.length)%data.pages.length;draw()}
+function zoom(){const active=$("stage").classList.toggle("zoom");$("scale").textContent=active?"Вписать":"1:1"}
+function note(parent,text){if(text)parent.append(el("div",text,"note"))}
+function draw(){
+ const p=data.pages[page],stage=$("stage"),side=$("lines"),actual=mode==="both"?(data.reviewed?"final":"auto"):mode;
+ stage.replaceChildren();stage.classList.remove("zoom");$("scale").textContent="1:1";side.replaceChildren();
+ $("open").href=p[actual];$("counter").textContent=(page+1)+" / "+data.pages.length;
+ $("source").textContent=p.label+" · "+p.lang+" → "+data.target+" · "+p.size.join(" × ");
+ for(const b of $("tabs").children)b.setAttribute("aria-pressed",b.dataset.mode===mode);
+ Array.from($("thumbs").children).forEach((b,i)=>b.setAttribute("aria-pressed",i===page));
+ $("thumbs").children[page].scrollIntoView({block:"nearest"});
+ for(const k of mode==="both"?["src",actual]:[actual]){
+  const fig=el("figure"),im=el("img");im.src=p[k];im.alt=modes[k]+" "+p.number;im.onclick=zoom;
+  fig.append(el("figcaption",modes[k]),im);stage.append(fig)
+ }
+ const showEdit=data.reviewed&&actual!=="auto";
+ side.append(el("strong","Реплики и контекст"));
+ if(showEdit)note(side,p.note);
+ const details=el("details");details.append(el("summary","Гипотезы модели о сюжете"),el("p",p.summary||"Не определено"));
+ if(p.markers.length)details.append(el("p","Опорные фразы"),...p.markers.map(x=>el("p",x.line+" · "+x.quote)));
+ side.append(details);
+ side.append(el("p",showEdit?"Сверено по скану. Прямоугольные подписи наложены на отдельную копию.":"Непроверенные реплики и спорные места доступны в списке. Имена и роли предположительны.","muted"));
+ for(const b of p.rows){
+  const sec=el("section"),who=showEdit?b.speaker:b.guess;
+  sec.append(el("small",b.id+"   ·   "+(who||"?")+(b.panel?"   ·   Кадр "+b.panel:"")));
+  sec.append(el("p",b.source,"muted"),el("p",showEdit?b.translation:b.auto,"phrase"));
+  if(!showEdit&&b.status!=="typeset")sec.append(el("p","Отдельно от рисунка","flag"));
+  if(showEdit&&b.status2==="caption")sec.append(el("p","Отдельная подпись","flag"));
+  if(!showEdit&&b.warnings.length)sec.append(el("p",b.warnings.join(" · "),"flag"));
+  const d=el("details");d.append(el("summary","Сравнить варианты"));
+  for(const [name,v] of [["OCR",b.ocr],["Чтение страницы",b.visual],["Hy-MT3",b.draft],["Редактура",b.first],["Авто",b.auto],["Предложение корректора · не применено",b.suggestion],["Вычитка",data.reviewed?b.translation:""]]){
+   if(v)d.append(el("small",name),el("p",v))
+  }
+  sec.append(d);side.append(sec)
+ }
+ side.scrollTop=stage.scrollTop=stage.scrollLeft=0;
+}
+$("prev").onclick=()=>go(page-1);$("next").onclick=()=>go(page+1);$("scale").onclick=zoom;
+$("panel").onclick=()=>document.body.classList.toggle("wide");
+document.addEventListener("keydown",ev=>{
+ if(ev.key==="ArrowRight")go(page+1);if(ev.key==="ArrowLeft")go(page-1);
+ if(ev.code==="Space"){ev.preventDefault();if(ev.repeat)return;if(mode==="src")mode=last;else{last=mode;mode="src"}draw()}
+});
+draw();
+</script></body></html>

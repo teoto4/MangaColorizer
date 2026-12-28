@@ -1,5 +1,13 @@
 # Manga Intelligence Platform
 
+## 28 декабря 2026 · перевод манги
+
+Изучены [Koharu](https://github.com/koharu-rs/koharu), [Comic Translate](https://github.com/ogkalu2/comic-translate), [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) и [Manga Image Translator](https://github.com/zyddnys/manga-image-translator). Сравнение по документации касается организации OCR, контекста и вёрстки. Полные приложения в локальном соревновании не участвовали.
+
+Для проверки на одинаковых входах выбраны отдельные компоненты. [PP-OCRv6 Manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) и [латинский PP-OCRv5](https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx) дают геометрию строк и два чтения. [Hy-MT3 7B GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) Q8_0 даёт независимый черновой перевод. [Qwen3.5 9B](https://huggingface.co/Qwen/Qwen3.5-9B) в уже установленном варианте Q5_K_M с проектором используется раздельно для чтения страницы и редактирования по контексту. Лицензии новых весов по карточкам Apache-2.0, Balsamiq Sans и PT Sans Narrow под OFL. URL, редакции, размеры и хеши зафиксированы в [перечне](Config/translation.json).
+
+Перевод использует одну карту 16 ГБ с последовательной загрузкой, существующие ONNX Runtime и llama.cpp. Контекст черновика 8192, редактора 16384. Результаты и ограничения приведены в [экспериментах](EXPERIMENTS.md). Выбор относится к этой выборке и установленной среде.
+
 ## 28 декабря 2026 · первая иллюстрация по цветной манге
 
 Локальные пробы на RTX 5070 Ti 16 ГБ с уже доступными весами. Точные SHA-256 записаны в планах и протоколах испытаний. Результаты касаются одного персонажа и одной серии оригиналов. [Сравнение и условия](EXPERIMENTS.md).
