@@ -93,6 +93,7 @@ def main(args):
     print('Выбрано',len(selected),'· монохромных оригиналов',count,'· уже в цвете',kept,flush=True)
     flow=app.Flow(book,rows)
     flow.preserve_light=args.preserve_light
+    flow.preserve_skin=args.preserve_skin
     if args.pause:
         flow.pause()
         return
@@ -118,6 +119,7 @@ def options():
     group.add_argument('--resume',action='store_true',help='Продолжить прерванную книгу')
     parser.add_argument('--prepare',action='store_true',help='Только анализ, без MOSS')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
+    parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     return parser.parse_args()
 
 

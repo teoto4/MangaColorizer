@@ -23,6 +23,7 @@ import moss_chapter_balance as cb
 from moss_book_flow import immutable,Pause,ADAPTER
 from moss_book_light import Highlights
 from moss_book_eyes import Eyes
+import moss_book_complexion as complexion
 import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
@@ -171,7 +172,7 @@ def portrait_proposals(flow,table,ready,fields):
                 ensure(matches,'Обложка не из этой книги.')
                 extra.add(matches[0])
             by_run[row['render']].append(i)
-    if len(ready)>1 or extra:
+    if len(ready)>1 or extra or complexion.available(flow,ADAPTER):
         flow.run('hair_fields',job.name,'fields','people',fields.name,*sorted(set(ready)|extra),'--gpu')
     for run,numbers in by_run.items():
         guide=table[numbers[0]]['fields']
@@ -196,7 +197,7 @@ def context(flow,table,ready,targets):
     job=flow.job
     fields=job/'portraits'
     portraits=portrait_proposals(flow,table,ready,fields)
-    multiple=len(ready)>1 or portraits
+    multiple=len(ready)>1 or portraits or complexion.available(flow,ADAPTER)
     stamp=digest(fields/'setup.json') if multiple else None
     subjects,tones,faces=shades(job,ready,fields,stamp)
     parts,goals=fabric(job,table,ready)
@@ -204,10 +205,12 @@ def context(flow,table,ready,targets):
     panels=Panels(job,table,ready)
     lights=Highlights(job,{} if getattr(flow,'preserve_light',False) else portraits,ADAPTER)
     eyes=Eyes(lights,fields,stamp,flow.poll)
+    skin=complexion.Complexion(flow,ADAPTER,table,ready,fields,stamp)
+    flow.skin_notes={}
     flow.light_notes={}
     flow.eye_notes={}
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
-                light=lights.config,eyes=eyes.config,
+                light=lights.config,eyes=eyes.config,skin=skin.config,
                 portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],targets=sorted(targets),
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
                 code=[digest(Path(m.__file__)) for m in (balance,hairs,cb,hb,cloth_colour)])
@@ -236,6 +239,11 @@ def context(flow,table,ready,targets):
             if known['notes'].get('eyes'):
                 eyes.verify(known['notes']['eyes'])
                 flow.eye_notes[i]=known['notes']['eyes']
+            if skin.config:
+                skin.verify(known['notes']['complexion'],change)
+                flow.skin_notes[i]=known['notes']['complexion']
+            else:
+                ensure(not (change==10).any(),'Оттенки кожи без профиля.')
             output[i]=known['result']
             continue
         prior=portraits.get(str(i))
@@ -256,8 +264,12 @@ def context(flow,table,ready,targets):
         if detail:
             stats['eyes']=detail
             flow.eye_notes[i]=detail
+        image,mask,skin_note=skin.apply(i,gray,image,mask,paper)
+        if skin_note:
+            stats['complexion']=skin_note
+            flow.skin_notes[i]=skin_note
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,10)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,11)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
@@ -317,6 +329,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['lighting']=flow.light_notes[origin]
         if not paused and origin in getattr(flow,'eye_notes',{}):
             evidence[-1]['eyes']=flow.eye_notes[origin]
+        if not paused and origin in getattr(flow,'skin_notes',{}):
+            evidence[-1]['complexion']=flow.skin_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
@@ -376,6 +390,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' Светлые волосы сверены с обложкой и соседними кадрами. Яркость двух причёсок подобрана по образцу автора. Это гипотеза.'
         if row.get('eyes'):
             hint+=' Радужки получили палитру обложки по замкнутым границам скана. Сила бликов оценочная.'
+        if row.get('complexion',{}).get('pixels'):
+            hint+=' Оттенки кожи уточнены по кривой автора с сохранением светотени. Привязка фигуры оценочная.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
