@@ -105,6 +105,7 @@ def main(args):
     flow=app.Flow(book,rows)
     flow.preserve_light=args.preserve_light
     flow.preserve_skin=args.preserve_skin
+    flow.preserve_accents=args.preserve_accents
     flow.selection_only=args.selection_only
     if args.pause:
         flow.pause()
@@ -134,6 +135,7 @@ def options():
     parser.add_argument('--selection-only',action='store_true',help='Сравнение без цветов из ранее обработанных страниц вне выбора')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
+    parser.add_argument('--preserve-accents',action='store_true',help='Пропустить акценты на штриховке лица')
     return parser.parse_args()
 
 

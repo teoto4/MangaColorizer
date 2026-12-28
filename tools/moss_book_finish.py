@@ -28,7 +28,7 @@ import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
-RELEASE='02.3'
+RELEASE='02.4'
 
 
 def fabric(job,table,ready):
@@ -247,7 +247,7 @@ def context(flow,table,ready,targets):
                 skin.verify(known['notes']['complexion'],change)
                 flow.skin_notes[i]=known['notes']['complexion']
             else:
-                ensure(not (change==10).any(),'Оттенки кожи без профиля.')
+                ensure(not (change>=10).any(),'Оттенки кожи без профиля.')
             output[i]=known['result']
             continue
         prior=portraits.get(str(i))
@@ -273,7 +273,7 @@ def context(flow,table,ready,targets):
             stats['complexion']=skin_note
             flow.skin_notes[i]=skin_note
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,11)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,12)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
@@ -403,6 +403,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' Радужки получили палитру обложки по замкнутым границам скана. Сила бликов оценочная.'
         if row.get('complexion',{}).get('pixels'):
             hint+=' Оттенки кожи уточнены по кривой автора с сохранением светотени. Привязка фигуры оценочная.'
+        if row.get('complexion',{}).get('hatching',{}).get('pixels'):
+            hint+=' На штриховке лица добавлен оттенок из авторских образцов. Это гипотеза.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
