@@ -22,6 +22,7 @@ import moss_hair_balance as hb
 import moss_chapter_balance as cb
 from moss_book_flow import immutable,Pause,ADAPTER
 from moss_book_light import Highlights
+from moss_book_eyes import Eyes
 import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
@@ -202,9 +203,11 @@ def context(flow,table,ready,targets):
     proof=balloons.recipe()
     panels=Panels(job,table,ready)
     lights=Highlights(job,{} if getattr(flow,'preserve_light',False) else portraits,ADAPTER)
+    eyes=Eyes(lights,fields,stamp,flow.poll)
     flow.light_notes={}
+    flow.eye_notes={}
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
-                light=lights.config,
+                light=lights.config,eyes=eyes.config,
                 portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],targets=sorted(targets),
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
                 code=[digest(Path(m.__file__)) for m in (balance,hairs,cb,hb,cloth_colour)])
@@ -230,6 +233,9 @@ def context(flow,table,ready,targets):
             if known['notes'].get('lighting'):
                 ensure(i in lights.cases,'Свет без подтверждённой пары портретов.')
                 flow.light_notes[i]=known['notes']['lighting']
+            if known['notes'].get('eyes'):
+                eyes.verify(known['notes']['eyes'])
+                flow.eye_notes[i]=known['notes']['eyes']
             output[i]=known['result']
             continue
         prior=portraits.get(str(i))
@@ -246,8 +252,12 @@ def context(flow,table,ready,targets):
         if art:
             stats['lighting']=art
             flow.light_notes[i]=art
+        image,mask,detail=eyes.apply(i,gray,image,mask,paper)
+        if detail:
+            stats['eyes']=detail
+            flow.eye_notes[i]=detail
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,9)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,10)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
@@ -305,6 +315,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
                     seconds=proof['seconds'],peak=proof['peak'],type=ocr.get(origin)))
         if not paused and origin in getattr(flow,'light_notes',{}):
             evidence[-1]['lighting']=flow.light_notes[origin]
+        if not paused and origin in getattr(flow,'eye_notes',{}):
+            evidence[-1]['eyes']=flow.eye_notes[origin]
     if not evidence:
         return None
     status='пауза' if paused else 'проверка' if skipped else 'готово'
@@ -357,6 +369,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
         hint='Цвет получен одним проходом MOSS с авторским профилем. Сравнение использует локальные файлы в Logs.'
         if row.get('lighting'):
             hint+=' Светлые волосы сверены с обложкой и соседними кадрами. Яркость двух причёсок подобрана по образцу автора. Это гипотеза.'
+        if row.get('eyes'):
+            hint+=' Радужки получили палитру обложки по замкнутым границам скана. Сила бликов оценочная.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
