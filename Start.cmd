@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 if not "%~1"=="" goto automatic
-engine\python\python.exe -X utf8 engine\guide.py
+engine\python\python.exe -B -u -X utf8 tools\moss_shelf.py
 if errorlevel 1 pause
 exit /b
 :automatic

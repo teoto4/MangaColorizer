@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title MOSS Author 02.8 - Print Palette
-engine\python\python.exe -B -u -X utf8 tools\moss_book.py --pick --scan-light --garment-memory --print-palette
-if errorlevel 1 pause
+title MangaColorizer - Original
+if not "%~1"=="" goto cli
+call Start.cmd
+exit /b
+:cli
+engine\python\python.exe -B -u -X utf8 tools\moss_editions.py %*
+exit /b %errorlevel%

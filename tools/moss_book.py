@@ -20,6 +20,25 @@ def listing(rows):
         print(f"  {i+1:>3}   {Path(info['file']).name}    {w} × {h}{mark[rec['mode']]}")
 
 
+def finish_pages(flow,routes,ready,ids):
+    """The same post-processing path serves the historical CLI and Consistent."""
+    print('Сверяю цвета одежды и волос.',flush=True)
+    palette,scope=app.palette_scope(flow,routes,ready)
+    pages=finish.context(flow,palette,scope,ids)
+    if getattr(flow,'suppress_moire',False):
+        from moss_book_raster import refine
+        pages=refine(flow,palette,scope,pages,flow.context_root)
+    if getattr(flow,'scan_light',False) or getattr(flow,'garment_memory',False):
+        from moss_book_polish import refine as polish
+        pages=polish(flow,palette,scope,pages)
+    if getattr(flow,'print_palette',None):
+        from moss_book_pigment import refine as pigment
+        pages=pigment(flow,scope,pages)
+    print('Проверяю печать по сканам.',flush=True)
+    pages,notes=finish.letters(flow,ready,pages)
+    return pages,notes
+
+
 def process(flow,selection,prepare=False,resume=False,interactive=False,cached_only=False):
     """Stop means publish the finished prefix immediately. A later run can refine the set."""
     refs=bk.variants(flow.rows,selection)
@@ -51,20 +70,7 @@ def process(flow,selection,prepare=False,resume=False,interactive=False,cached_o
                     ensure(not missing,'Нет проверенного RAW для '+', '.join(missing)+'. MOSS не запускался.')
                 else:
                     ready=flow.paint(routes)
-                print('Сверяю цвета одежды и волос.',flush=True)
-                palette,scope=app.palette_scope(flow,routes,ready)
-                pages=finish.context(flow,palette,scope,ids)
-                if getattr(flow,'suppress_moire',False):
-                    from moss_book_raster import refine
-                    pages=refine(flow,palette,scope,pages,flow.context_root)
-                if getattr(flow,'scan_light',False) or getattr(flow,'garment_memory',False):
-                    from moss_book_polish import refine as polish
-                    pages=polish(flow,palette,scope,pages)
-                if getattr(flow,'print_palette',None):
-                    from moss_book_pigment import refine as pigment
-                    pages=pigment(flow,scope,pages)
-                print('Проверяю печать по сканам.',flush=True)
-                pages,notes=finish.letters(flow,ready,pages)
+                pages,notes=finish_pages(flow,routes,ready,ids)
             return finish.export(flow,selection,refs,ready,pages,notes)
         except (app.Pause,KeyboardInterrupt):
             flow.pause()

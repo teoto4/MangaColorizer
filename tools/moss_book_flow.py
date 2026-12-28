@@ -360,6 +360,12 @@ class Flow:
             ensure(set(pending)==set(tables),'Не определён режим части страниц.')
             for i,row in tables.items():
                 immutable(routes/f'{i}.json',row)
+        return self.read_routes(ids)
+
+    def read_routes(self,ids):
+        """Check already prepared inputs without a GPU preflight or any new plans."""
+        job=self.job
+        routes=job/'routes'
         names=defaultdict(list)
         for i in ids:
             ref=read(routes/f'{i}.json')

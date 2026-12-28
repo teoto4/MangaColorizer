@@ -1,0 +1,294 @@
+"""One local book, a page selection and three independent exports. No cloud services."""
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import io
+import json
+import mimetypes
+import os
+import secrets
+import sys
+import threading
+import traceback
+import webbrowser
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT/'engine'),str(ROOT/'tools')]
+from PIL import Image
+import moss_editions as editions
+from mip import cloth_book as bk
+from mip.cloth_book import child,ensure
+from mip.runtime import digest,local,fingerprint
+from moss_author_set import read
+
+MODES = editions.EDITIONS
+TEMPLATE = Path(__file__).with_name('moss_shelf.html')
+
+
+def existing(book,rows):
+    """Report available files for this edition only. The worker rechecks the full chain."""
+    profile = digest(editions.app.ADAPTER/'author.json')
+    job = child(ROOT/'Logs',bk.route(rows,profile))
+    refs = bk.variants(rows,range(len(rows)))
+    cached = set()
+    for i in set(refs.values()):
+        try:
+            route = read(job/'routes'/f'{i}.json')
+            if not editions.app.routes_match(route['fields'],route['controls']):
+                continue
+            folder = child(job,route['render'])/str(i)
+            mark = read(folder/'accepted.json')
+            if (i==mark['index']==route['index'] and mark['source']==rows[i]['scan']['sha256']
+                    and mark['raw']==digest(folder/'raw.png') and mark['native']==digest(folder/'native.json')):
+                cached.add(i)
+        except (KeyError,ValueError,TypeError,OSError):
+            continue
+    versions = [{} for _ in rows]
+    if (job/'editions').is_dir():
+        for path in sorted((job/'editions').glob('*.json'),key=lambda f:f.stat().st_mtime_ns):
+            try:
+                meta = read(path)
+                i = meta['index']
+                mode = meta['mode']
+                scan = rows[i]['scan']
+                if (meta['version']!=editions.VERSION or fingerprint(meta)!=path.stem or
+                    meta['book']!=book or meta['source']['sha256']!=scan['sha256']):
+                    continue
+                p = local(child(ROOT/'Result',book),ROOT/meta['file']['file'])
+                prefix = editions.output_dir(book,mode)
+                version = child(child(prefix.parent,'Versions'),MODES[mode])
+                if (p.name==scan['name']+'.png' and (p.parent==prefix or p.parent.parent==version)
+                        and digest(p)==meta['file']['sha256']):
+                    versions[i][mode] = p
+            except (TypeError,KeyError,IndexError,OSError,ValueError):
+                continue
+    return {i for i,j in refs.items() if j in cached},versions
+
+
+class Session:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.stop = threading.Event()
+        self.groups = bk.books(ROOT/'input')
+        self.rows = []
+        self.ready = set()
+        self.paths = []
+        self.book = None
+        self.key = ''
+        self.task = dict(phase='idle')
+        self.worker = None
+        self.changing = False
+
+    def snapshot(self):
+        with self.lock:
+            return dict(groups=self.groups,book=self.book,key=self.key,task=dict(self.task),
+                        pages=[dict(name=Path(item['scan']['file']).name,size=item['scan']['size'],
+                                    kind=item['mode'],ready=i in self.ready,views=list(self.paths[i]))
+                               for i,item in enumerate(self.rows)])
+
+    def choose(self,book=None):
+        with self.lock:
+            ensure(self.task['phase']!='running' and not self.changing,'Сначала завершите текущую операцию.')
+            self.groups = bk.books(ROOT/'input')
+            if book is None:
+                if not self.groups:
+                    self.book,self.key,self.rows,self.ready,self.paths = None,'',[],set(),[]
+                    self.task = dict(phase='idle')
+                    return self.snapshot()
+                book = self.book if self.book in self.groups else self.groups[0]
+            ensure(book in self.groups,'Папка отсутствует в Input.')
+            self.changing = True
+        try:
+            rows = bk.inventory(ROOT/'input',book)
+            ready,paths = existing(book,rows)
+            with self.lock:
+                self.book,self.rows,self.ready,self.paths = book,rows,ready,paths
+                self.key = secrets.token_hex(10)
+                self.task = dict(phase='idle')
+        finally:
+            with self.lock:
+                self.changing = False
+        return self.snapshot()
+
+    def check(self,key):
+        ensure(self.key and key==self.key,'Обновите список страниц.')
+
+    def path(self,key,i,view):
+        self.check(key)
+        ensure(type(i) is int and 0<=i<len(self.rows),'Страница отсутствует.')
+        if view=='source':
+            image = child(child(ROOT/'input',self.book),Path(self.rows[i]['scan']['file']).name)
+            ensure(digest(image)==self.rows[i]['scan']['sha256'],'Исходник изменился. Обновите список.')
+            return image
+        ensure(view in MODES and view in self.paths[i],'Нет такой версии страницы.')
+        return local(child(ROOT/'Result',self.book),self.paths[i][view])
+
+    def image(self,key,i,view,kind):
+        ensure(kind in ('thumb','preview','full'),'Неверный вид изображения.')
+        with self.lock:
+            path = self.path(key,i,view)
+        if kind=='full':
+            return path.read_bytes(),mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
+        with Image.open(path) as im:
+            im.thumbnail((130,176) if kind=='thumb' else (1280,1740),Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.convert('RGB').save(buf,'JPEG',quality=84 if kind=='thumb' else 95)
+            return buf.getvalue(),'image/jpeg'
+
+    def reveal(self,key,i,view):
+        with self.lock:
+            path = self.path(key,i,view)
+            ensure(view in MODES,'Выберите готовую страницу.')
+            os.startfile(path.parent)
+
+    def start(self,key,mode,ids):
+        with self.lock:
+            self.check(key)
+            ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
+            ensure(mode in MODES and type(ids) is list and ids and len(ids)<=len(self.rows) and
+                   all(type(i) is int and 0<=i<len(self.rows) and self.rows[i]['mode']!='oversize'
+                       for i in ids) and len(ids)==len(set(ids)),'Неверный выбор страниц.')
+            if mode!='original':
+                ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
+                       'Сначала создайте Original для выбранных страниц.')
+            self.stop.clear()
+            self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,
+                             message='Сверяю исходники',step=None,stopping=False)
+            self.worker = threading.Thread(target=self.process,args=(mode,sorted(ids)),daemon=False)
+            self.worker.start()
+            return self.snapshot()
+
+    def notify(self,event,value):
+        with self.lock:
+            if event=='page':
+                i = value['index']
+                mode = self.task['mode']
+                folder = child(ROOT/'Result',self.book)
+                path = local(folder,ROOT/'Result'/value['path'])
+                self.paths[i][mode] = path
+                if path.parent!=editions.output_dir(self.book,mode):
+                    self.task['alternate'] = True
+                if self.rows[i]['mode']=='native':
+                    sha = self.rows[i]['scan']['sha256']
+                    self.ready.update(j for j,r in enumerate(self.rows) if r['scan']['sha256']==sha)
+                self.task.update(count=self.task['count']+1,last=i,step=None)
+            elif event=='step':
+                self.task.update(step=value)
+            else:
+                self.task.update(message=value,step=None)
+
+    def process(self,mode,ids):
+        try:
+            current = bk.inventory(ROOT/'input',self.book)
+            ensure(self.rows==current,'Входная папка изменилась. Обновите список.')
+            result = editions.run(self.book,current,ids,mode,resume=True,
+                                  notify=self.notify,stop=self.stop.is_set)
+            with self.lock:
+                self.task.update(phase='paused' if result['paused'] else 'done',step=None)
+        except Exception as exc:
+            traceback.print_exc()
+            with self.lock:
+                self.task.update(phase='error',message=str(exc)[:480] or type(exc).__name__,step=None)
+
+    def pause(self,key):
+        with self.lock:
+            self.check(key)
+            if self.task['phase']=='running':
+                self.stop.set()
+                self.task['stopping'] = True
+        return self.snapshot()
+
+
+def server(session):
+    token = '/'+secrets.token_urlsafe(27)+'/'
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def send(self,value,code=200,kind='application/json'):
+            data = value if isinstance(value,bytes) else json.dumps(value,ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header('Content-Type',kind)
+            self.send_header('Content-Length',str(len(data)))
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def handle_api(self,post):
+            url = urlsplit(self.path)
+            if self.headers.get('Host')!=host or not url.path.startswith(token):
+                return self.send({},404)
+            route = url.path[len(token):]
+            if not post:
+                if route=='':
+                    return self.send(TEMPLATE.read_bytes(),kind='text/html; charset=utf-8')
+                if route=='state':
+                    return self.send(session.snapshot())
+                if route.startswith('image/'):
+                    _,key,index,view,kind = route.split('/')
+                    data,mime = session.image(key,int(index),view,kind)
+                    return self.send(data,kind=mime)
+            else:
+                n = int(self.headers.get('Content-Length',0))
+                if not 0<n<=32768:
+                    return self.send({},400)
+                self.connection.settimeout(8)
+                body = self.rfile.read(n)
+                if self.headers.get('Origin')!=origin or self.headers.get('X-Moss')!='1':
+                    return self.send({},403)
+                req = json.loads(body)
+                if route=='choose':
+                    return self.send(session.choose(req['book']))
+                if route=='refresh':
+                    return self.send(session.choose())
+                if route=='start':
+                    return self.send(session.start(req['key'],req['mode'],req['ids']))
+                if route=='pause':
+                    return self.send(session.pause(req['key']))
+                if route=='folder':
+                    session.reveal(req['key'],req['index'],req['view'])
+                    return self.send({'ok':True})
+            self.send({},404)
+
+        def dispatch(self,post):
+            try:
+                self.handle_api(post)
+            except (ConnectionError,TimeoutError):
+                return
+            except (KeyError,ValueError,OSError,TypeError,IndexError) as exc:
+                self.send(dict(error=str(exc)),400)
+
+        def do_GET(self):
+            self.dispatch(False)
+
+        def do_POST(self):
+            self.dispatch(True)
+
+    http = ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    host = '127.0.0.1:'+str(http.server_port)
+    origin = 'http://'+host
+    return http,origin+token
+
+
+def main():
+    session = Session()
+    http,url = server(session)
+    print('MangaColorizer  ·  Original / Consistent / Pure MOSS\n'+url,flush=True)
+    print('Оставьте окно открытым во время работы. Для выхода нажмите Ctrl+C.')
+    try:
+        if '--no-browser' not in sys.argv:
+            webbrowser.open(url)
+        http.serve_forever()
+    except KeyboardInterrupt:
+        session.stop.set()
+        if session.worker:
+            session.worker.join()
+    finally:
+        http.server_close()
+
+
+if __name__=='__main__':
+    main()

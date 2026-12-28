@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MangaColorizer · Студия цвета</title>
+<style>
+:root{color-scheme:dark;--bg:#101116;--surface:#191a22;--line:#30313c;--soft:#252630;--text:#f2f1f8;--dim:#b1b2c2;--ink:#ffb79b;--green:#94dbbf;--strong:#ffad8b}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--text);font:15px/1.45 "Segoe UI",sans-serif;max-width:2100px}
+header,.row,.pair,nav,.logo,.chip,button,.brand,.pagehead{display:flex;align-items:center;gap:8px}
+header,.pair,.pagehead{justify-content:space-between}
+header{height:74px;padding:0 28px;border-bottom:1px solid var(--line);background:#15161d}
+.logo{height:39px;width:39px;border-radius:12px;justify-content:center;background:linear-gradient(125deg,#ffd29b,#fc8f80 65%,#e880a5);color:#281c28}
+svg{display:block;width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.logo svg{width:26px;height:26px;stroke-width:2.1}
+.brand{font-size:20px;letter-spacing:-.7px;font-weight:650;gap:11px}.chip{font-size:13px;font-weight:500;letter-spacing:.1px;color:var(--dim)}
+.dot{height:7px;width:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px #94dbbf18}
+header .chip{margin-right:15px}
+button,input,select,a{font:inherit;color:inherit}button,select,input{border-radius:8px;background:var(--soft);border:1px solid var(--line);padding:9px 11px;min-height:36px;font-size:14px}
+button,select,a{cursor:pointer}button{justify-content:center;line-height:1.3;font-weight:550;transition:background .12s,border-color .12s}
+button:hover:enabled,select:hover:enabled{background:#32333e;border-color:#494a58}
+button:disabled,select:disabled,input:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #ffc797;outline-offset:3px}
+a{color:var(--ink);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3,p{margin:0}h2{font-size:17px;font-weight:620;letter-spacing:-.2px}
+h1{font-size:21px;font-weight:650;letter-spacing:-.35px;overflow-wrap:anywhere;line-height:1.22}
+#app{display:grid;grid-template-columns:clamp(264px,22vw,375px) minmax(0,1fr) clamp(294px,23vw,370px);min-height:610px;height:calc(100dvh - 74px)}
+aside,main{min-width:0}aside{background:var(--surface);padding:20px;overflow:auto;scrollbar-color:#454655 transparent;scrollbar-width:thin}
+#library{display:flex;flex-direction:column;border-right:1px solid var(--line);overflow:hidden}
+#right{border-left:1px solid var(--line)}
+#books{width:100%;margin:12px 0 18px;font-size:15px;font-weight:550;text-overflow:ellipsis;flex:none}
+#refresh{min-height:29px;padding:5px;border:0;background:none;color:var(--dim)}
+.muted,small{color:var(--dim);font-size:13px}
+#choose{display:grid;grid-template-columns:1fr auto;gap:6px;margin:10px 0 8px}#range{min-width:0;background:#111219}
+#selectBtns{gap:4px;flex-wrap:wrap;margin-bottom:12px}
+#selectBtns button{background:transparent;color:var(--dim);font-size:13px;padding:5px 8px;min-height:30px}
+#selectBtns button:hover:enabled{color:var(--ink);border-color:#84584d}
+#tiles{min-height:60px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(93px,1fr));gap:13px 10px;align-content:start;margin:0 -7px 0 -3px;padding:4px 7px 8px 3px;scrollbar-width:thin}
+.tile{min-width:0;position:relative;text-align:center}
+.pic{display:block;position:relative;padding:0;border:2px solid transparent;overflow:hidden;border-radius:7px;aspect-ratio:3/4;width:100%;background:#272934;min-height:0}
+.pic img{object-fit:contain;display:block;width:100%;height:100%}
+.tile.current .pic{border-color:var(--ink);box-shadow:0 0 0 2px #ffae8b25}
+.tile input{position:absolute;z-index:2;left:5px;top:5px;accent-color:var(--strong);margin:0;min-height:0;width:19px;height:19px;cursor:pointer;box-shadow:0 1px 5px #0008}
+.tag{position:absolute;bottom:6px;right:6px;font-size:10px;font-weight:700;color:var(--green);background:#10241fe8;padding:3px 6px;border-radius:5px}
+.tag.skip{color:#ffd697;background:#281a12ef}
+.tile-name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;padding:4px 1px 0;color:var(--dim)}
+.current .tile-name{color:var(--ink)}
+#library>small{margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
+main{display:flex;flex-direction:column;padding:19px clamp(14px,2.1vw,38px) 18px;gap:15px}
+.pagehead{min-height:45px}#full{font-size:13px;white-space:nowrap}
+#canvas{position:relative;display:grid;place-items:center;flex:1;overflow:hidden;border-radius:12px;min-height:0;background:radial-gradient(ellipse at center,#25273080,transparent 70%)}
+#art{position:absolute;inset:0;display:block;object-fit:contain;width:100%;height:100%;filter:drop-shadow(0 6px 14px #0005)}
+#empty{color:var(--dim);padding:20px;text-align:center;max-width:360px}
+nav{justify-content:center;flex-wrap:wrap;gap:5px}
+nav button,.navarrow{color:var(--dim);background:transparent;border-color:transparent;font-size:13px;min-height:34px;padding:7px 10px}
+nav [aria-pressed=true]{color:var(--ink);background:#382923;border-color:#715144}
+#pager{font-variant-numeric:tabular-nums;justify-content:center;font-size:13px;color:var(--dim)}
+#pager strong{color:var(--text)}.navarrow{border-color:var(--line)}
+#right p{font-size:14px;color:var(--dim);line-height:1.55}
+.smallcap{font-size:11px;color:var(--dim);font-weight:650;letter-spacing:1.4px;text-transform:uppercase}
+.card{margin-top:16px;border:1px solid #795348;background:linear-gradient(115deg,#342723,#242127);border-radius:14px;padding:17px}
+.card h2{color:#ffc7ad;font-size:24px;letter-spacing:-.6px}
+.card .smallcap{color:#efb89d}#right h3{font-size:16px;font-weight:620;margin:3px 0 6px}
+.card p,.option p{margin:7px 0 14px}#right button{width:100%;min-height:42px}
+button.primary{background:var(--strong);color:#211711;border-color:transparent;font-weight:700}
+button.primary:hover:enabled{background:#ffc0a3;border-color:transparent}
+.option{padding:18px 0;border-bottom:1px solid var(--line)}
+.option .pair{margin-bottom:3px}
+.option small{font-size:11px;color:var(--green)}.option:last-of-type small{color:#ecc09f}
+#actionHint{margin-top:13px;font-size:13px!important}
+#progress{margin-top:16px;padding:14px;border:1px solid #414350;border-radius:12px;background:#14151b}
+#progress p{font-size:13px;margin:6px 0;overflow-wrap:anywhere}
+progress{width:100%;height:7px;display:block;border:0;border-radius:10px;overflow:hidden;margin:12px 0;accent-color:var(--strong)}
+progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--strong)}
+#pause{margin-top:9px}#progress[data-phase=done] strong{color:var(--green)}#progress[data-phase=error] strong,#notice{color:#ffa59a}
+#notice{font-size:14px;margin:0 auto 10px;overflow-wrap:anywhere}
+#results{margin-top:13px;color:var(--green)}
+[hidden]{display:none!important}
+@media(min-height:1000px){aside{padding:26px}.card{padding:20px}.option{padding:24px 0}}
+@media(max-height:760px){header{height:58px}#app{height:calc(100dvh - 58px);min-height:540px}aside{padding:15px}.card{margin-top:10px;padding:12px}.option{padding:12px 0}.card p,.option p{margin:5px 0 9px}main{gap:10px;padding-block:12px}#right p{font-size:13px}}
+@media(max-width:940px){#app{grid-template-columns:240px minmax(0,1fr);height:auto;min-height:0}#library{height:72vh;padding:14px}main{height:72vh}#right{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}header{padding:0 16px}.chip{font-size:12px}#tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:630px){#app{display:flex;flex-direction:column}header .chip{display:none}.brand{font-size:17px}header{height:58px}.logo{width:31px;height:31px}#folder{font-size:12px}#library{height:auto;flex-shrink:0;border:0}#tiles{display:flex;overflow-x:auto;min-height:0;flex-shrink:0}#tiles:empty{display:none}.tile{min-width:75px;width:75px}#library>small{display:none}#books{margin:7px 0 12px}main{height:64vh;min-height:390px}#right{overflow:visible}.pagehead h1{font-size:16px}nav button{padding:6px 8px}#selectBtns{margin-bottom:4px}}
+@media(max-width:390px){header{padding:0 10px}.brand{gap:7px;font-size:16px}#folder{padding:7px}nav button{padding:6px 5px}}
+</style></head>
+<body>
+<header><div class="brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M3 19V5l6 8 6-8v14M19 5v14"/><path d="M3 19l6-6 6 6"/></svg></div>MangaColorizer</div>
+<div class="row"><span class="chip"><i class="dot"></i>На этом ПК</span>
+<button id="folder" disabled><svg viewBox="0 0 24 24"><path d="M3 19V5h7l3 3h8v11zM3 11h18"/></svg>Открыть папку</button></div></header>
+<div id="app">
+<aside id="library">
+<div class="pair"><h2>Манга</h2><button id="refresh" title="Обновить папки и страницы" aria-label="Обновить"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M19 10a7.5 7.5 0 0 0-14-2M5 14a7.5 7.5 0 0 0 14 2"/></svg></button></div>
+<select id="books" aria-label="Папка в Input"></select>
+<div class="pair"><h2>Страницы</h2><span id="picked" class="muted"></span></div>
+<form id="choose"><input id="range" placeholder="Например, 1, 3–5" aria-label="Номера страниц по порядку"><button>Выбрать</button></form>
+<div class="row" id="selectBtns"><button id="all">Все</button><button id="one">Текущая</button><button id="ready">С RAW</button></div>
+<div id="tiles"></div>
+<small>Нажми на страницу для просмотра. Галочками отметь несколько. Номера идут по порядку в папке.</small>
+</aside>
+<main>
+<div class="pagehead"><div><h1 id="filename">Просмотр</h1><p id="size" class="muted"></p></div><a id="full" target="_blank" rel="noopener" hidden>Открыть 1:1 ↗</a></div>
+<div id="canvas"><p id="empty">Собираю список страниц…</p><img id="art" alt="Предпросмотр страницы" hidden></div>
+<nav id="views" aria-label="Варианты страницы"></nav>
+<div class="row" id="pager"><button class="navarrow" id="prev" aria-label="Предыдущая">←</button><span id="pos"></span><button class="navarrow" id="next" aria-label="Следующая">→</button></div>
+</main>
+<aside id="right">
+<div id="notice" role="alert" hidden></div>
+<div class="pair"><h2>Раскраска</h2><span class="muted" id="count"></span></div>
+<div id="progress" role="status" hidden><div class="pair"><strong id="phase"></strong><small id="score"></small></div><progress id="bar"></progress><p id="message"></p><button id="pause">Остановить после страницы</button><button id="results" hidden>Показать результат</button></div>
+<section class="card"><span class="smallcap">Основной режим</span><h2>Original</h2>
+<p>MOSS + Fan RAW. Цвет и свет сразу после генерации. Готовые RAW берутся из кэша.</p>
+<button class="primary" id="original">Раскрасить</button></section>
+<section class="option"><div class="pair"><h3>Consistent</h3><small>Без генерации</small></div>
+<p>Обработка 02.8. Согласует оттенки между кадрами и сверяет текст по скану.</p>
+<button id="consistent">Согласовать цвета</button></section>
+<section class="option"><div class="pair"><h3>Pure MOSS</h3><small>Отдельный проход</small></div>
+<p>MangaColorist по чёрно-белому скану без Fan. Для новых страниц потребуется время на GPU.</p>
+<button id="pure">Создать Pure MOSS</button></section>
+<p id="actionHint"></p>
+</aside></div>
+<script>
+const $=id=>document.getElementById(id)
+const labels={source:'Скан',original:'Original',consistent:'Consistent',pure:'Pure MOSS'}
+const modes=Object.keys(labels).slice(1)
+let data={pages:[],task:{phase:'idle'},groups:[]},picked=new Set(),at=0,view='source',loading=false,timer=0
+const running=()=>data.task.phase==='running'
+const busy=()=>loading||running()
+const usable=p=>p.kind!=='oversize'
+const available=p=>p.ready||p.kind==='preserve'
+const imageUrl=(i,v,kind)=>['image',data.key,i,v,kind].join('/')
+async function api(route,fields){
+ const r=await fetch(route,fields===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Moss':'1'},body:JSON.stringify({key:data.key,...fields})})
+ const result=await r.json()
+ if(!r.ok)throw Error(result.error||'Сеанс устарел. Открой приложение снова.')
+ return result
+}
+function notice(msg=''){
+ $('notice').textContent=msg
+ $('notice').hidden=!msg
+}
+function failed(e){
+ notice(e instanceof TypeError?'Нет связи с приложением. Проверь окно запуска и обнови вкладку.':e.message)
+}
+function updateButtons(){
+ const list=Array.from(picked).map(i=>data.pages[i])
+ const n=list.length
+ const missing=list.filter(p=>!available(p)).length
+ const blocked=busy()||!n
+ $('count').textContent='Выбрано '+n
+ $('picked').textContent=n+' из '+data.pages.length
+ $('original').disabled=blocked
+ $('original').textContent=n&&!missing?'Сохранить Original':'Раскрасить'+(n>1?' · '+n:'')
+ $('consistent').disabled=$('pure').disabled=blocked||!!missing
+ $('actionHint').textContent=!n?'Отметь нужные страницы.':missing?'Сначала создай Original. Страниц без RAW — '+missing+'.':list.every(p=>p.kind==='preserve')?'Уже цветные страницы сохраняются без изменения цвета.':'Все три версии сохраняются раздельно в папке манги.'
+ for(const el of [$('refresh'),$('books'),$('range'),$('choose').querySelector('button'),$('all'),$('one'),$('ready')])el.disabled=busy()
+ $('one').disabled=busy()||!data.pages[at]||!usable(data.pages[at])
+ $('ready').disabled=busy()||!data.pages.some(p=>p.ready)
+ const nodes=$('tiles').children
+ for(let i=0;i<nodes.length;i++){
+  const check=nodes[i].querySelector('input')
+  check.checked=picked.has(i)
+  check.disabled=busy()||!usable(data.pages[i])
+  nodes[i].classList.toggle('current',i===at)
+  const tag=nodes[i].querySelector('.tag')
+  const p=data.pages[i]
+  tag.textContent=p.kind==='oversize'?'Размер':p.kind==='preserve'?'Цвет':p.ready?'RAW':''
+  tag.hidden=!tag.textContent
+ }
+}
+function draw(){
+ const p=data.pages[at]
+ $('views').replaceChildren()
+ $('prev').disabled=!at
+ $('next').disabled=!p||at>=data.pages.length-1
+ $('folder').disabled=!p||!p.views.length
+ $('pos').textContent=p?(at+1)+' / '+data.pages.length:''
+ if(!p){
+  $('filename').textContent='Просмотр'
+  $('size').textContent=''
+  $('art').hidden=$('full').hidden=true
+  $('empty').hidden=false
+  $('empty').textContent=loading?'Читаю страницы…':'Добавь папку с изображениями в Input и обнови список.'
+  return
+ }
+ if(view!=='source'&&!p.views.includes(view))view='source'
+ $('filename').textContent=p.name
+ $('size').textContent=p.size.join(' × ')+' px  ·  '+(p.kind==='oversize'?'Размер вне диапазона':p.kind==='preserve'?'Цветной оригинал':labels[view])
+ for(const [key,name] of Object.entries(labels)){
+  const b=document.createElement('button')
+  b.textContent=name
+  b.setAttribute('aria-pressed',String(key===view))
+  b.disabled=key!=='source'&&!p.views.includes(key)
+  b.onclick=()=>{view=key;draw()}
+  $('views').append(b)
+ }
+ const url=imageUrl(at,view,'full')
+ $('full').href=url
+ $('full').hidden=false
+ $('folder').title='Открыть папку '+labels[view==='source'?p.views[0]:view]
+ const pic=$('art')
+ if(pic.getAttribute('src')!==url){
+  $('empty').hidden=false
+  $('empty').textContent='Читаю страницу…'
+  pic.hidden=true
+  pic.onload=()=>{pic.hidden=false;$('empty').hidden=true}
+  pic.onerror=()=>{$('empty').textContent='Файл недоступен. Обнови папку.'}
+  pic.src=url
+ }
+}
+function move(i,autoPick=true){
+ if(!data.pages[i])return
+ if(autoPick&&!busy()&&picked.size===1&&picked.has(at)&&usable(data.pages[i]))picked=new Set([i])
+ at=i
+ const tile=$('tiles').children[i]
+ if(tile){
+  const grid=$('tiles')
+  const b=tile.getBoundingClientRect(),a=grid.getBoundingClientRect()
+  if(b.top<a.top||b.bottom>a.bottom)grid.scrollTop+=(b.top-a.top)-(a.height-b.height)/2
+  if(b.left<a.left||b.right>a.right)grid.scrollLeft+=(b.left-a.left)-(a.width-b.width)/2
+ }
+ draw()
+ updateButtons()
+}
+function select(ids){
+ if(busy())return
+ picked=new Set(ids.filter(i=>data.pages[i]&&usable(data.pages[i])))
+ notice()
+ if(picked.size&&!picked.has(at))move([...picked][0],false)
+ updateButtons()
+}
+function renderBook(){
+ $('books').replaceChildren()
+ for(const name of data.groups)$('books').add(new Option(name,name))
+ $('books').value=data.book||''
+ const grid=$('tiles')
+ grid.replaceChildren()
+ data.pages.forEach((p,i)=>{
+  const tile=document.createElement('div')
+  tile.className='tile'
+  const img=document.createElement('img')
+  img.loading='lazy'
+  img.alt=''
+  img.src=imageUrl(i,'source','thumb')
+  const tag=document.createElement('span')
+  tag.className='tag'+(p.kind==='oversize'?' skip':'')
+  const btn=document.createElement('button')
+  btn.className='pic'
+  btn.title=p.name
+  btn.setAttribute('aria-label','Просмотр '+p.name)
+  btn.onclick=()=>move(i)
+  btn.append(img,tag)
+  const title=document.createElement('span')
+  title.className='tile-name'
+  title.textContent=(i+1)+' · '+p.name
+  const check=document.createElement('input')
+  check.type='checkbox'
+  check.setAttribute('aria-label','Выбрать '+p.name)
+  check.onchange=()=>{
+   if(check.checked){picked.add(i);move(i,false)}
+   else picked.delete(i)
+   updateButtons()
+  }
+  tile.append(btn,check,title)
+  grid.append(tile)
+ })
+ $('range').value=''
+ move(at,false)
+ draw()
+ updateButtons()
+ statusBar()
+}
+function statusBar(){
+ const task=data.task
+ $('progress').hidden=task.phase==='idle'
+ if($('progress').hidden)return
+ $('progress').dataset.phase=task.phase
+ $('pause').hidden=!running()
+ $('pause').disabled=task.stopping
+ $('pause').textContent=task.stopping?'Останавливаю…':'Остановить после страницы'
+ $('results').hidden=task.last===undefined
+ const label={running:'В работе',done:'Готово',paused:'Пауза',error:'Ошибка'}
+ $('phase').textContent=labels[task.mode]+' · '+label[task.phase]
+ $('bar').max=task.ids.length
+ $('bar').value=task.count+(task.step?task.step.percent/100:0)
+ if(running()&&!task.step&&!task.count)$('bar').removeAttribute('value')
+ $('score').textContent=task.count+' / '+task.ids.length
+ const step=task.step?' · '+data.pages[task.step.index].name+' · '+task.step.percent+'%':''
+ $('message').textContent=task.phase==='done'?'Сохранено в Result / '+data.book+' / '+labels[task.mode]:
+ task.phase==='paused'?'Готовые страницы сохранены. Повтори запуск, чтобы продолжить.':
+ task.stopping&&running()?'Сохраняю завершённые страницы.':task.message+step
+ if(task.alternate)$('message').textContent+=' Предыдущие файлы сохранены. Новая копия в Versions.'
+}
+function schedule(){
+ clearTimeout(timer)
+ if(running())timer=setTimeout(poll,1200)
+}
+async function poll(){
+ if(loading){schedule();return}
+ try{
+  const fresh=await api('state')
+  if(loading)return
+  if(fresh.key!==data.key){location.reload();return}
+  data=fresh
+  notice()
+  if(!running()&&data.task.last!==undefined){
+   view=data.task.mode
+   move(data.pages[at].views.includes(view)?at:data.task.last,false)
+  }else{draw();updateButtons()}
+  statusBar()
+ }catch(err){failed(err)}
+ schedule()
+}
+async function choose(book){
+ if(busy())return
+ loading=true
+ updateButtons()
+ notice()
+ $('art').hidden=true
+ $('empty').textContent='Читаю страницы…'
+ $('empty').hidden=false
+ try{
+  const next=await api(book?'choose':'refresh',{book})
+  data=next
+  at=0;view='source'
+  picked=new Set(data.pages.length&&usable(data.pages[0])?[0]:[])
+ }catch(err){failed(err)}
+ finally{
+  loading=false
+  $('art').removeAttribute('src')
+  renderBook()
+ }
+}
+async function run(mode){
+ if(busy()||$(mode).disabled)return
+ notice()
+ loading=true
+ updateButtons()
+ try{data=await api('start',{mode,ids:Array.from(picked)})}catch(err){failed(err)}
+ finally{loading=false;statusBar();updateButtons();schedule()}
+}
+$('choose').onsubmit=e=>{
+ e.preventDefault()
+ if(busy())return
+ const items=$('range').value.trim().replaceAll('–','-').replaceAll('—','-')
+ if(items==='*')return $('all').click()
+ const list=[]
+ for(const token of items.split(',')){
+  const m=token.match(/^\s*(\d{1,4})\s*(?:-\s*(\d{1,4}))?\s*$/)
+  if(!m)return notice('Пример диапазона — 1, 3-5.')
+  const a=Number(m[1]),b=Number(m[2]||m[1])
+  if(a<1||b<a||b>data.pages.length)return notice('Проверь номера страниц по порядку в папке.')
+  for(let i=a-1;i<b;i++)list.push(i)
+ }
+ select(list)
+}
+$('all').onclick=()=>select(data.pages.map((_,i)=>i))
+$('one').onclick=()=>select([at])
+$('ready').onclick=()=>select(data.pages.flatMap((p,i)=>p.ready?[i]:[]))
+$('books').onchange=e=>choose(e.target.value)
+$('refresh').onclick=()=>choose(null)
+$('prev').onclick=()=>move(at-1)
+$('next').onclick=()=>move(at+1)
+$('results').onclick=()=>{view=data.task.mode;move(data.task.last,false)}
+$('folder').onclick=()=>api('folder',{index:at,view:view==='source'?data.pages[at].views[0]:view}).catch(failed)
+$('pause').onclick=async()=>{
+ if(!running())return
+ try{data=await api('pause',{});statusBar();schedule()}catch(err){failed(err)}
+}
+for(const mode of modes)$(mode).onclick=()=>run(mode)
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('input,select')||e.ctrlKey||e.altKey||e.metaKey)return
+ if(e.key==='ArrowLeft')move(at-1)
+ if(e.key==='ArrowRight')move(at+1)
+})
+async function init(){
+ try{
+  data=await api('state')
+  if(!data.book&&data.groups.length)await choose(data.groups[0])
+  else{
+   at=data.task.ids?.[0]??0
+   if(data.task.phase==='done'&&data.pages[at]?.views.includes(data.task.mode))view=data.task.mode
+   picked=new Set(data.task.ids||[at].filter(i=>data.pages[i]&&usable(data.pages[i])))
+   renderBook();schedule()
+  }
+ }catch(err){failed(err)}
+}
+init()
+</script>
+</body></html>
