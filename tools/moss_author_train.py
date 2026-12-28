@@ -164,6 +164,13 @@ def train(job,opts):
         ch.attach(ROOT,job,read(job/'set.json'),banks)
         decoder=ch.restore(folder,head_record,digest(job/'cache/cache.json')).to('cuda')
         require(head_record['validation']<4.5,'Chroma decoder not accurate enough for training')
+    schedule=None
+    if getattr(opts,'gamut',False):
+        from mip import moss_author_gamut as gamut
+        require(decoder is not None,'Matched palette requires the calibrated decoder')
+        dataset=read(job/'set.json')
+        schedule=gamut.rounds(dataset,banks['train'],opts.steps,opts.seed)
+        gamut.attach(decoder,banks)
     dest=local(job/'training',opts.name)
     dest.mkdir(exist_ok=False,parents=True)
     spec=dict(cache=digest(job/'cache/cache.json'),script=digest(Path(__file__)),model=digest(Path(net.__file__)),
@@ -172,6 +179,8 @@ def train(job,opts):
               args={k:v for k,v in vars(opts).items() if k not in ('job','name','init','profile','head')})
     if decoder is not None:
         spec['head']=dict(code=head_record['code'],sha256=head_record['hash'],proof=digest(folder/'head.json'))
+    if schedule:
+        spec['gamut']=dict(code=digest(Path(gamut.__file__)),schema=gamut.VERSION,schedule=schedule)
     print('loading',spec,flush=True)
     dit=net.trainable_base(ROOT)
     mm.in_training=True
@@ -190,6 +199,8 @@ def train(job,opts):
             return fit
         neg=net.forward(dit,x,t,negative,ref,opts.first,skip=22)
         guided=3*pos.float()-2*neg.float()
+        if schedule:
+            return fit+opts.palette*gamut.penalty(decoder,guided,x,t,data,w)
         if decoder is not None:
             return fit+opts.palette*ch.penalty(decoder,guided,x,t,data['chroma'],w)
         return fit+opts.tone*colour_penalty(guided,target,w,t,basis)
@@ -232,16 +243,23 @@ def train(job,opts):
     base=validate(0)
     log(base)
     order=[]
+    lookup=dict(banks['train']) if schedule else None
     saves=[]
     for step in range(1,opts.steps+1):
         if (job/'STOP').exists():
             print('Stopped',flush=True)
             return
-        if not order:
-            order=list(banks['train'])
-            rng.shuffle(order)
-        i,data=order.pop()
-        sigma=max(.12,min(.985,1/(1+math.exp(-rng.gauss(.84,1.12)))))
+        if schedule:
+            choice=schedule[step-1]
+            i=choice['index']
+            data=lookup[i]
+            sigma=choice['sigma']
+        else:
+            if not order:
+                order=list(banks['train'])
+                rng.shuffle(order)
+            i,data=order.pop()
+            sigma=max(.12,min(.985,1/(1+math.exp(-rng.gauss(.84,1.12)))))
         sample=batch(data,sigma,opts.seed+step)
         optimizer.zero_grad(set_to_none=True)
         lr=opts.lr*min(1.,step/min(10,max(1,opts.steps//10)))*(.7+.3*math.cos(math.pi*step/opts.steps))
@@ -286,6 +304,7 @@ if __name__=='__main__':
     cli.add_argument('--profile',type=Path)
     cli.add_argument('--head',type=Path)
     cli.add_argument('--palette',type=float,default=0.)
+    cli.add_argument('--gamut',action='store_true',help='Balance original pages and calibrate hue supervision')
     cli.add_argument('--smoke',action='store_true')
     args=cli.parse_args()
     with local_gpu_job(ROOT):
