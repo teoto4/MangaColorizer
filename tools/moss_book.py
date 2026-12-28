@@ -54,6 +54,9 @@ def process(flow,selection,prepare=False,resume=False,interactive=False,cached_o
                 print('Сверяю цвета одежды и волос.',flush=True)
                 palette,scope=app.palette_scope(flow,routes,ready)
                 pages=finish.context(flow,palette,scope,ids)
+                if getattr(flow,'suppress_moire',False):
+                    from moss_book_raster import refine
+                    pages=refine(flow,palette,scope,pages,flow.context_root)
                 print('Проверяю печать по сканам.',flush=True)
                 pages,notes=finish.letters(flow,ready,pages)
             return finish.export(flow,selection,refs,ready,pages,notes)
@@ -110,6 +113,7 @@ def main(args):
     flow.preserve_groups=args.preserve_groups
     flow.preserve_ornaments=args.preserve_ornaments
     flow.flat_ornaments=args.flat_ornaments
+    flow.suppress_moire=getattr(args,'suppress_moire',False)
     flow.material_review=getattr(args,'material_review',False)
     flow.selection_only=args.selection_only
     if args.pause:
@@ -145,6 +149,7 @@ def options():
     parser.add_argument('--material-review',action='store_true',
                         help='Для новых маршрутов сверить кожу и ткань с крупным фрагментом оригинала')
     parser.add_argument('--selection-only',action='store_true',help='Сравнение без цветов из ранее обработанных страниц вне выбора')
+    parser.add_argument('--suppress-moire',action='store_true',help='Проверить цветной муар по частоте растра до чтения текста')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     parser.add_argument('--preserve-accents',action='store_true',help='Пропустить акценты на штриховке лица')

@@ -242,6 +242,7 @@ def context(flow,table,ready,targets,tone_profile=None):
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
                 code=[digest(Path(m.__file__)) for m in (balance,hairs,cb,hb,cloth_colour)])
     root=job/('context-'+fingerprint(config)[:16])
+    flow.context_root=root
     root.mkdir(exist_ok=True)
     immutable(root/'setup.json',config)
     output={}
@@ -394,6 +395,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['ornaments']=flow.ornament_notes[origin]
         if not paused and origin in getattr(flow,'tone_notes',{}):
             evidence[-1]['author_tones']=flow.tone_notes[origin]
+        if not paused and origin in getattr(flow,'raster_notes',{}):
+            evidence[-1]['raster']=flow.raster_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
@@ -472,6 +475,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
                 hint+=' Блеск рассчитан по форме детали. Это гипотеза.'
         if row.get('author_tones',{}).get('pixels'):
             hint+=' Образцы этого автора уточнили оттенки с сохранением яркости. Это гипотеза.'
+        if row.get('raster'):
+            hint+=' Ослаблен цветной муар. Период определён по растровым точкам исходника.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
