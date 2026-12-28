@@ -80,6 +80,7 @@ def render(job,opts):
     torch.set_num_threads(4)
     guide=local(job,opts.guide)
     base=local(job,opts.output)
+    palette=None
     if opts.train:
         proof,tables=original.adapter(local(ROOT/'Logs',opts.train),opts.adapter,opts.step)
     else:
@@ -90,6 +91,12 @@ def render(job,opts):
     setup=dict(schema=VERSION,guide=digest(guide/'setup.json'),proof=proof,strength=opts.strength,
                script=digest(Path(__file__)),driver=digest(Path(original.__file__)),
                engine=digest(Path(moss_native.__file__)),code=digest(Path(net.__file__)))
+    if opts.controls:
+        from moss_sampler_colour import Palette,sampling
+        controls=local(job,opts.controls)
+        require(read(controls/'setup.json')['guide']==setup['guide'],'Mismatched palette fields')
+        palette=Palette(local(ROOT/'Logs',opts.colour_study),opts.head,opts.axes,opts.rate)
+        setup.update(palette=palette.key,regions=digest(controls/'setup.json'))
     stamp=base/'setup.json'
     if stamp.exists():
         require(read(stamp)==setup,'Different run in directory')
@@ -107,9 +114,11 @@ def render(job,opts):
             dest=base/str(i)
             mark=dest/'accepted.json'
             checksum=digest(src/'guide.json')
+            adjust,policy=(palette.garment(controls,i,checksum) if palette else (None,None))
             if mark.is_file():
                 rec=read(mark)
                 require(rec['index']==i and rec['setup']==digest(stamp) and rec['guide']==checksum and
+                        rec.get('constraint')==policy and
                         rec['raw']==digest(dest/'raw.png') and rec['native']==digest(dest/'native.json'),
                         'Previous result changed')
                 print('Reuse',i,flush=True)
@@ -117,7 +126,11 @@ def render(job,opts):
             start=time.monotonic()
             dest.mkdir(exist_ok=False)
             print('Begin',time.strftime('%H:%M:%S'),i,flush=True)
-            native,info=one(src,i,dest)
+            if adjust:
+                with sampling(adjust):
+                    native,info=one(src,i,dest)
+            else:
+                native,info=one(src,i,dest)
             header=native['receipt']
             require(header['memory']['author_layers']==len(tables) and
                     header['memory']['author_scale']==opts.strength and checksum==digest(src/'guide.json'),
@@ -126,6 +139,8 @@ def render(job,opts):
                         scan=native['source'],raw=native['sha256'],native=digest(dest/'native.json'),
                         hint=record['hint']['sha256'],cue=info,elapsed=round(time.monotonic()-start,3),
                         peak=header['peak_torch_mib'])
+            if adjust:
+                result.update(constraint=policy,sampler=adjust.observations)
             save(mark,result)
             print('Verified',time.strftime('%H:%M:%S'),i,result,flush=True)
 
@@ -140,6 +155,13 @@ if __name__=='__main__':
     cli.add_argument('--train',type=Path)
     cli.add_argument('--step',type=int)
     cli.add_argument('--strength',type=float,default=1.)
+    cli.add_argument('--colour-study',type=Path)
+    cli.add_argument('--controls',type=Path)
+    cli.add_argument('--head',type=Path)
+    cli.add_argument('--axes',type=Path)
+    cli.add_argument('--rate',type=float,default=0.)
     args=cli.parse_args()
+    require(bool(args.head)==bool(args.controls)==bool(args.axes)==bool(args.colour_study)==bool(args.rate),
+            'Need a complete colour response profile')
     with local_gpu_job(ROOT):
         render(local(ROOT/'Logs',args.job),args)

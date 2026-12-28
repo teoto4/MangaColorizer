@@ -54,6 +54,9 @@ def get_cache(folder):
 def batch(record,sigma,seed):
     ref,target=record['pair'].to('cuda').split(1)
     weights=record['weight'].to('cuda')
+    if 'importance' in record:
+        weights=weights*record['importance'].to(weights)
+        weights=weights/weights.mean()
     g=torch.Generator('cuda').manual_seed(seed)
     noise=torch.randn(target.shape,dtype=torch.float32,device='cuda',generator=g)
     mixed=(1-sigma)*target+sigma*noise
@@ -108,6 +111,10 @@ def initialize(job,name,bank,rank,first):
     proof=doc['winner']['proof']
     require(proof['run']==doc['run'],'Incorrect parent')
     tables=net.load_lora(local(src,Path(proof['file'])),proof)
+    return apply_initial(bank,tables,proof)
+
+
+def apply_initial(bank,tables,proof):
     require(len(tables)==len(bank),'Incorrect number of parent layers')
     with torch.no_grad():
         for i,k,a,b in tables:
@@ -115,6 +122,20 @@ def initialize(job,name,bank,rank,first):
             delta.down.copy_(a)
             delta.up.copy_(b)
     return proof
+
+
+def initialize_profile(job,name,bank,rank,first):
+    """A new sampling plan may not change the actual source split or import other authors."""
+    from moss_author_keep import verify
+    directory=local(ROOT/'models/moss-author',name)
+    meta,tables=verify(directory)
+    study=read(job/'set.json')
+    require(study['pinned']['sha256']==digest(directory/'author.json') and
+            study['parent']['sha256']==digest(directory/'set.json') and
+            study['split']==read(directory/'set.json')['split'],'Unrelated parent or holdout changed')
+    args=read(directory/'run.json')['args']
+    require(rank==args['rank'] and first==args['first'],'Different adapter layout')
+    return apply_initial(bank,tables,meta['proof'])
 
 
 def train(job,opts):
@@ -131,13 +152,26 @@ def train(job,opts):
     text=cached[0][0][0][0].to('cuda',dtype=torch.bfloat16).clone()
     negative=cached[0][1][0][0].to('cuda',dtype=torch.bfloat16).clone()
     require(0<=opts.tone<=.5,'Chroma loss outside pilot range')
+    require(not (opts.init and opts.profile) and
+            ((opts.head and 0<opts.palette<=.4 and not opts.tone) or (not opts.head and not opts.palette)),
+            'Choose one initial adapter and one colour loss')
     basis=colour_basis(job,banks['train']) if opts.tone else None
+    decoder=None
+    if opts.head:
+        from mip import moss_colour_head as ch
+        folder=local(job,opts.head)
+        head_record=read(folder/'head.json')
+        ch.attach(ROOT,job,read(job/'set.json'),banks)
+        decoder=ch.restore(folder,head_record,digest(job/'cache/cache.json')).to('cuda')
+        require(head_record['validation']<4.5,'Chroma decoder not accurate enough for training')
     dest=local(job/'training',opts.name)
     dest.mkdir(exist_ok=False,parents=True)
     spec=dict(cache=digest(job/'cache/cache.json'),script=digest(Path(__file__)),model=digest(Path(net.__file__)),
               base=net.moss_resident.BASE,colourist=net.moss_resident.ADAPTER,backend=str(torch.__version__),
               device=torch.cuda.get_device_name(0),train=len(banks['train']),val=len(banks['validation']),
-              args={k:v for k,v in vars(opts).items() if k not in ('job','name','init')})
+              args={k:v for k,v in vars(opts).items() if k not in ('job','name','init','profile','head')})
+    if decoder is not None:
+        spec['head']=dict(code=head_record['code'],sha256=head_record['hash'],proof=digest(folder/'head.json'))
     print('loading',spec,flush=True)
     dit=net.trainable_base(ROOT)
     mm.in_training=True
@@ -148,14 +182,16 @@ def train(job,opts):
     def predict(sample):
         x,ref,t,_,_=sample
         return net.forward(dit,x,t,text,ref,opts.first)
-    def loss_for(sample):
+    def loss_for(sample,data):
         x,ref,t,target,w=sample
         pos=predict(sample)
         fit=objective(pos,target,w)
-        if basis is None:
+        if basis is None and decoder is None:
             return fit
         neg=net.forward(dit,x,t,negative,ref,opts.first,skip=22)
         guided=3*pos.float()-2*neg.float()
+        if decoder is not None:
+            return fit+opts.palette*ch.penalty(decoder,guided,x,t,data['chroma'],w)
         return fit+opts.tone*colour_penalty(guided,target,w,t,basis)
     with torch.no_grad():
         sample=batch(banks['train'][0][1],.72,opts.seed)
@@ -164,7 +200,7 @@ def train(job,opts):
         deviation=(predict(sample)-official).float().abs().mean().item()
         print('zero LoRA vs installed reference mean abs',deviation,flush=True)
         require(deviation<.002,'Training path disagrees with MOSS')
-        if basis is not None:
+        if basis is not None or decoder is not None:
             bypass=lambda args,extra:dict(img=args['img'])
             patches={'patches_replace':{'dit':{('single_block',22):bypass}}}
             actual=dit(x,t,negative,ref_latents=[ref],transformer_options=patches)
@@ -175,6 +211,8 @@ def train(job,opts):
         del official,sample,x,ref,t
     if opts.init:
         spec['initial']=initialize(job,opts.init,bank,opts.rank,opts.first)
+    if opts.profile:
+        spec['initial']=initialize_profile(job,opts.profile,bank,opts.rank,opts.first)
     save(dest/'run.json',spec)
     run=fingerprint(spec)
     def validate(step):
@@ -183,7 +221,7 @@ def train(job,opts):
             for i,data in banks['validation'][:1 if opts.smoke else None]:
                 for t in ((.8,) if opts.smoke else (.6,.92)):
                     sample=batch(data,t,opts.seed+5000+i)
-                    vals.append(float(loss_for(sample)))
+                    vals.append(float(loss_for(sample,data)))
         return dict(step=step,error=sum(vals)/len(vals),errors=vals)
     def log(row):
         row.update(peak_mib=torch.cuda.max_memory_allocated()//2**20,elapsed=round(time.monotonic()-start,2))
@@ -208,7 +246,7 @@ def train(job,opts):
         optimizer.zero_grad(set_to_none=True)
         lr=opts.lr*min(1.,step/min(10,max(1,opts.steps//10)))*(.7+.3*math.cos(math.pi*step/opts.steps))
         optimizer.param_groups[0]['lr']=lr
-        loss=loss_for(sample)
+        loss=loss_for(sample,data)
         loss.backward()
         if step==1:
             require(all(p.grad is not None for p in bank.parameters()),'Missing gradients')
@@ -245,6 +283,9 @@ if __name__=='__main__':
     cli.add_argument('--seed',type=int,default=28971)
     cli.add_argument('--tone',type=float,default=0.)
     cli.add_argument('--init',type=Path)
+    cli.add_argument('--profile',type=Path)
+    cli.add_argument('--head',type=Path)
+    cli.add_argument('--palette',type=float,default=0.)
     cli.add_argument('--smoke',action='store_true')
     args=cli.parse_args()
     with local_gpu_job(ROOT):
