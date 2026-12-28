@@ -91,6 +91,45 @@ def refinement(folder,index,scan,raw,run,portrait):
     return changed,digest(home/'ready.json')
 
 
+def last_pass(folder,index,scan,raw,job,role,trial):
+    """Verify every declared edit against its actual preceding RGB and source, not a filename."""
+    spec=folder/'setup.json'
+    config=read(spec)
+    home=folder/str(index)
+    mark=read(home/'ready.json')
+    expected=entry(raw)
+    require(mark['index']==index and mark['setup']==digest(spec) and mark['input']==expected
+            and mark['scan']==entry(scan))
+    if role=='inset':
+        require(config['schema']=='moss-cover-inset-1' and config['trial']==entry(trial/'setup.json'))
+        checked(mark['fields'],job)
+        checked(mark['tests'],home)
+        amount=sum(row['pixels'] for row in mark['notes'])
+    else:
+        require(role=='lettering' and config['version']=='moss-letter-1')
+        plan=read(checked(config['plan'],job))
+        require([v for v in plan['pages'] if v['index']==index]==[
+                  dict(index=index,scan=entry(scan),input=expected)])
+        amount=mark['notes']['pixels']
+        require(not any(r['before'] and not r['after'] for r in mark['notes']['audit']))
+    changed=checked(mark['result'],home if mark['new'] else job)
+    require(changed==(home/'colour.png' if mark['new'] else raw))
+    labels=checked(mark['labels'],home)
+    with Image.open(labels) as file:
+        mask=np.asarray(file)>0
+    before=pixels(raw,'RGB')
+    after=pixels(changed,'RGB')
+    require(before.shape==after.shape and before.shape[:2]==mask.shape and
+            np.array_equal(np.any(before!=after,axis=2),mask) and
+            int(mask.sum())==amount and bool(amount)==mark['new'])
+    if role=='lettering':
+        require(np.all(after[mask]==pixels(scan,'L')[mask,None]))
+    elif amount:
+        levels=[cv2.cvtColor(a[mask][None].astype('f')/255,cv2.COLOR_RGB2LAB)[0,:,0] for a in (before,after)]
+        require(np.max(np.abs(levels[0]-levels[1]))<=.541)
+    return changed,digest(home/'ready.json')
+
+
 def page(job,archive,item,library):
     idx=item['index']
     run=child(job,item['run'])
@@ -122,6 +161,25 @@ def page(job,archive,item,library):
         require(not item.get('balance'))
         versions['model']=final
         versions['final'],proof['hair']=refinement(child(job,item['hair']),idx,gray,final,run,True)
+    if item.get('inset'):
+        require(not item.get('balance') and not item.get('hair'))
+        versions['model']=final
+        versions['final'],proof['inset']=last_pass(
+            child(job,item['inset']),idx,gray,final,job,'inset',run)
+    if item.get('previous'):
+        candidate=child(job,item['previous'])
+        other,note,scanned,old,proof_old=guided(job,candidate,idx)
+        require(note['source']==meta['source'] and old['source']==src and entry(scanned)==entry(gray)
+                and proof_old['receipt']['seed']==native['receipt']['seed']
+                and read(candidate/'setup.json')['proof']['sha256']==proof['adapter'])
+        if item.get('previous_balance'):
+            other=balance(child(job,item['previous_balance']),idx,src,scanned,other)
+        versions['pilot']=other
+        proof['previous']=note['native']
+    if item.get('lettering'):
+        versions['final'],proof['lettering']=last_pass(
+            child(job,item['lettering']),idx,gray,versions['final'],job,'lettering',run)
+    versions['final']=versions.pop('final')
     return path.parent.name,path.stem,versions,proof
 
 
@@ -175,6 +233,8 @@ def publish(out,serial,book,name,files,proof,kind,note):
         require(key=='raw' or comparable)
         stem=NAMES[key]
         caption=DETAILS.get(key,'Родное разрешение')
+        if key=='pilot' and 'previous' in proof:
+            stem='02 · до проверки позы'
         result=None
         if key=='final' and 'model' in files:
             stem='02 · согласовано'
@@ -182,6 +242,10 @@ def publish(out,serial,book,name,files,proof,kind,note):
             stem='02 · с контекстом'
         if key=='final' and 'hair' in proof:
             stem='02 · память волос' if files['model']!=source else '02 · без изменений'
+        if key=='final' and ('inset' in proof or 'lettering' in proof):
+            stem='02 · итог'
+        if key=='model' and 'inset' in proof:
+            stem='02 · до уточнения портрета'
         if not comparable:
             stem+=' · архив'
             caption='Другой размер · только визуально'

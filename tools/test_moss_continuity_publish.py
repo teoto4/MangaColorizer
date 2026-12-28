@@ -72,6 +72,29 @@ class TestComparison02(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Unmatched'):
                 pub.balance(base,3,src,self.paths['scan'],raw)
 
+    def test_witnessed_print_must_equal_source_ink(self):
+        trial=self.root/'words'
+        home=trial/'1'
+        home.mkdir(parents=True)
+        raw=self.paths['final']
+        new=np.array(Image.open(raw))
+        new[77,80,:]=30
+        mask=np.zeros_like(self.original)
+        mask[77,80]=1
+        Image.fromarray(new).save(home/'colour.png')
+        Image.fromarray(mask).save(home/'changes.png')
+        def rec(path):
+            return dict(file=str(path),sha256=pub.digest(path))
+        doc=dict(index=1,scan=rec(self.paths['scan']),input=rec(raw))
+        plan=self.root/'plan.json'
+        write(plan,dict(pages=[doc]))
+        write(trial/'setup.json',dict(version='moss-letter-1',plan=rec(plan)))
+        write(home/'ready.json',dict(doc,setup=pub.digest(trial/'setup.json'),notes=dict(
+            pixels=1,audit=[]),new=True,result=rec(home/'colour.png'),labels=rec(home/'changes.png')))
+        with patch.object(pub,'entry',side_effect=rec),patch.object(pub,'checked',side_effect=lambda e,b:Path(e['file'])):
+            with self.assertRaises(ValueError):
+                pub.last_pass(trial,1,self.paths['scan'],raw,self.root,'lettering',trial)
+
     def test_refined_output_may_not_paint_outside_declared_regions(self):
         trial=self.root/'samples'
         trial.mkdir()
