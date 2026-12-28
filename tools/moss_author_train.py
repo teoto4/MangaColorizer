@@ -165,7 +165,13 @@ def train(job,opts):
         decoder=ch.restore(folder,head_record,digest(job/'cache/cache.json')).to('cuda')
         require(head_record['validation']<4.5,'Chroma decoder not accurate enough for training')
     schedule=None
-    if getattr(opts,'gamut',False):
+    paired=getattr(opts,'paired',False)
+    if paired:
+        from mip import moss_author_paired as pair
+        require(opts.init and decoder is not None and not opts.gamut,
+                'Paired view needs an existing adapter on this study and a calibrated decoder')
+        schedule=pair.rounds(read(job/'set.json'),banks['train'],opts.steps,opts.seed)
+    elif getattr(opts,'gamut',False):
         from mip import moss_author_gamut as gamut
         require(decoder is not None,'Matched palette requires the calibrated decoder')
         dataset=read(job/'set.json')
@@ -179,7 +185,10 @@ def train(job,opts):
               args={k:v for k,v in vars(opts).items() if k not in ('job','name','init','profile','head')})
     if decoder is not None:
         spec['head']=dict(code=head_record['code'],sha256=head_record['hash'],proof=digest(folder/'head.json'))
-    if schedule:
+    if paired:
+        spec['paired']=dict(code=digest(Path(pair.__file__)),schema=pair.VERSION,
+                            weight=pair.STRENGTH,schedule=schedule)
+    elif schedule:
         spec['gamut']=dict(code=digest(Path(gamut.__file__)),schema=gamut.VERSION,schedule=schedule)
     print('loading',spec,flush=True)
     dit=net.trainable_base(ROOT)
@@ -191,7 +200,15 @@ def train(job,opts):
     def predict(sample):
         x,ref,t,_,_=sample
         return net.forward(dit,x,t,text,ref,opts.first)
-    def loss_for(sample,data):
+    @torch.no_grad()
+    def observe(data,choice,step):
+        alt=batch(data,choice['observer'],opts.seed+10000+step)
+        x,ref,t,_,_=alt
+        pos=predict(alt)
+        neg=net.forward(dit,x,t,negative,ref,opts.first,skip=22)
+        z=x.float()-t.view(-1,1,1,1)*(3*pos.float()-2*neg.float())
+        return decoder(z),data['chroma'],choice
+    def loss_for(sample,data,observer=None,stats=None):
         x,ref,t,target,w=sample
         pos=predict(sample)
         fit=objective(pos,target,w)
@@ -199,10 +216,17 @@ def train(job,opts):
             return fit
         neg=net.forward(dit,x,t,negative,ref,opts.first,skip=22)
         guided=3*pos.float()-2*neg.float()
-        if schedule:
+        if schedule and not paired:
             return fit+opts.palette*gamut.penalty(decoder,guided,x,t,data,w)
         if decoder is not None:
-            return fit+opts.palette*ch.penalty(decoder,guided,x,t,data['chroma'],w)
+            loss=fit+opts.palette*ch.penalty(decoder,guided,x,t,data['chroma'],w)
+            if observer is not None:
+                pred=decoder(x.float()-t.view(-1,1,1,1)*guided)
+                peer,reference,choice=observer
+                extra,report=pair.consistency(pred,data['chroma'],peer,reference,w,choice)
+                stats.update(other=choice['other'],**report)
+                loss=loss+pair.STRENGTH*extra
+            return loss
         return fit+opts.tone*colour_penalty(guided,target,w,t,basis)
     with torch.no_grad():
         sample=batch(banks['train'][0][1],.72,opts.seed)
@@ -264,7 +288,9 @@ def train(job,opts):
         optimizer.zero_grad(set_to_none=True)
         lr=opts.lr*min(1.,step/min(10,max(1,opts.steps//10)))*(.7+.3*math.cos(math.pi*step/opts.steps))
         optimizer.param_groups[0]['lr']=lr
-        loss=loss_for(sample,data)
+        stats={}
+        observer=observe(lookup[choice['other']],choice,step) if paired else None
+        loss=loss_for(sample,data,observer,stats)
         loss.backward()
         if step==1:
             require(all(p.grad is not None for p in bank.parameters()),'Missing gradients')
@@ -272,8 +298,8 @@ def train(job,opts):
         norm=float(torch.nn.utils.clip_grad_norm_(bank.parameters(),.5,error_if_nonfinite=True))
         require(norm>0,'No LoRA gradient')
         optimizer.step()
-        log(dict(step=step,index=i,loss=float(loss.detach()),sigma=sigma,lr=lr,grad_norm=norm))
-        del sample,loss
+        log(dict(step=step,index=i,loss=float(loss.detach()),sigma=sigma,lr=lr,grad_norm=norm,**stats))
+        del sample,loss,observer
         if step%opts.every==0 or step==opts.steps:
             metrics=validate(step)
             log(metrics)
@@ -305,6 +331,7 @@ if __name__=='__main__':
     cli.add_argument('--head',type=Path)
     cli.add_argument('--palette',type=float,default=0.)
     cli.add_argument('--gamut',action='store_true',help='Balance original pages and calibrate hue supervision')
+    cli.add_argument('--paired',action='store_true',help='Mine colour mistakes across registered training views')
     cli.add_argument('--smoke',action='store_true')
     args=cli.parse_args()
     with local_gpu_job(ROOT):
