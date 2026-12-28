@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:;">
+<title>MOSS • Проверка авторской палитры</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--ink:#eeedf6;--sub:#aaaabe;--accent:#b5edcd;--border:#303038;background:#101014;color:var(--ink);font:15px/1.45 'Segoe UI',sans-serif}
+body{margin:0}header,nav,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:14px 3vw;background:#18181f;justify-content:space-between;border-bottom:1px solid var(--border)}
+strong{font-size:18px;font-weight:650}small,footer,aside{color:var(--sub)}
+.brand{letter-spacing:.1em;color:var(--accent);font-weight:bold;font-size:13px;border:1px solid #456654;padding:4px 8px;border-radius:6px}
+nav{padding:12px 3vw;justify-content:space-between}.bar{display:flex;gap:5px;flex-wrap:wrap}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+button,select{cursor:pointer;font:inherit;border:1px solid var(--border);border-radius:8px;color:inherit;padding:7px 12px;background:#1a1b22}
+button:hover,select:hover{background:#282933}button[aria-pressed=true]{color:#102a20;background:var(--accent);border-color:var(--accent)}
+:focus-visible{outline:2px solid #aebafa;outline-offset:3px}
+#position{min-width:6ch;display:inline-block;text-align:center;font-variant-numeric:tabular-nums}#book{font-size:14px;color:#c5c6da}
+main{width:100%;padding:0 2vw;display:flex;gap:12px;justify-content:center;align-items:stretch}
+figure{margin:0;min-width:0;flex:1;max-width:95vw}
+figcaption{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:#1d1d25;border:1px solid var(--border);border-radius:10px 10px 0 0;font-weight:600}
+figcaption a{font-size:13px;font-weight:400}.frame{background:#09090d;height:max(430px,calc(100dvh - 263px));position:relative;overflow:hidden;border:1px solid var(--border);border-top:0;cursor:zoom-in}
+img{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.magnify .frame{cursor:zoom-out;touch-action:none}.magnify img{object-fit:fill;max-width:none;transform:none;inset:auto}
+[hidden]{display:none!important}.metrics{padding:9px 14px;border:1px solid var(--border);border-radius:0 0 10px 10px;background:#17171e;color:#aab1c2;font-size:14px;font-variant-numeric:tabular-nums}
+footer{padding:14px 3vw;justify-content:space-between;font-size:14px}aside{font-size:14px;padding:0 3vw 18px;max-width:1100px}summary{cursor:pointer}p{margin:8px 0}#split{accent-color:var(--accent);width:min(230px,48vw)}#rule{position:absolute;height:100%;width:2px;background:#a2ffcb;box-shadow:0 0 5px #000;pointer-events:none}
+@media(max-width:850px){header,nav{gap:7px;padding:10px}main{padding:0 8px;gap:5px}.frame{height:max(260px,57dvh)}.metrics,figcaption{font-size:12px;padding:6px}button,select{font-size:13px;padding:6px 9px}#book{width:100%}}
+</style></head>
+<body>
+<header><div class="row"><span class="brand">MOSS</span><strong>Палитра автора</strong><small id="meta"></small></div>
+<div class="bar" id="sets"></div></header>
+<nav><div class="row"><div class="bar" id="pages"></div><span id="book"></span></div>
+<div class="row"><select id="mode" aria-label="Вид сравнения">
+<option value="two">Рядом</option><option value="all">С оригиналом</option><option value="wipe">Шторка</option>
+<option value="new">Только LoRA</option><option value="base">Только MOSS</option></select>
+<button id="zoom">Масштаб 1:1</button></div></nav>
+<main id="viewer"></main>
+<footer><div class="row"><button id="prev" aria-label="Назад">←</button><span id="position"></span><button id="next" aria-label="Вперёд">→</button><span id="size"></span></div>
+<div id="slider" class="row" hidden>MOSS<input type="range" min="0" max="100" value="50" id="split" aria-label="Положение границы">LoRA</div>
+<span>← → страницы · Пробел меняет версию · Щелчок увеличивает</span></footer>
+<aside><p id="note" style="color:#e2e4ec;margin-top:0" aria-live="polite"></p><details><summary>Как читать сравнение</summary>
+<p>На реальных страницах слева сохранённый RAW MangaColorist, справа новый RAW с добавленной LoRA. Оба варианта получены с одним сканом и одинаковыми параметрами. В режиме «С оригиналом» слева появляется исходный рисунок. При увеличении перемещайте указатель по кадру, чтобы сравнить одинаковые координаты.</p>
+<p>Штрихи — доля сильных направленных перепадов яркости, сохранившихся на тех же пикселях. Цветность — среднее C* для полутонов исходника. Большее значение не гарантирует правильного оттенка.</p>
+<p>В контроле показаны фрагменты цветных страниц, отложенных до обучения. На вход поданы их синтетические монохромные версии. ΔE76 измеряет расхождение с цветным оригиналом в пространстве Lab без белой бумаги и глубокого чёрного. Меньшее значение лучше. Точность на этих фрагментах не гарантирует правильной палитры другой книги.</p>
+</details></aside>
+<script>
+const data=/*DATA*/[], $=id=>document.getElementById(id);
+let group=0,index=0,big=false,point=[.5,.5],panels=[];
+const current=()=>data[group].pages[index];
+function button(text,active,action){const b=document.createElement('button');b.textContent=text;b.setAttribute('aria-pressed',String(active));b.onclick=action;return b}
+function makeLayer(frame,path){const img=document.createElement('img');img.src=path;img.alt=path.split('/').pop();img.draggable=false;frame.append(img);return img}
+function percent(v){return v.toFixed(1).replace('.',',')}
+function build(type,caption,path,m){
+ const fig=document.createElement('figure'),cap=document.createElement('figcaption'),frame=document.createElement('div'),info=document.createElement('div');
+ cap.textContent=caption;frame.className='frame';info.className='metrics';
+ const a=document.createElement('a');a.textContent='PNG ↗';a.href=path;a.target='_blank';a.rel='noopener';cap.append(a);
+ const layers=[makeLayer(frame,path)];
+ if(type==='wipe'){layers.push(makeLayer(frame,current().base));const line=document.createElement('span');line.id='rule';frame.append(line)}
+ info.textContent=m?('Штрихи '+percent(m.stroke_pct)+'%  ·  Цветность '+percent(m.chroma)+(m.de76?'  ·  ΔE76 '+percent(m.de76):'')):type==='wipe'?'Двигайте ползунок под страницей':(group?'Цветной ориентир':'Исходный размер');
+ frame.onpointermove=e=>{if(!big)return;const r=frame.getBoundingClientRect();point=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];layout()};
+ frame.onclick=e=>{if(!big){const r=frame.getBoundingClientRect(),[w,h]=current().size,s=Math.min(r.width/w,r.height/h);
+ point=[.5+(e.clientX-r.left-r.width/2)/(w*s),.5+(e.clientY-r.top-r.height/2)/(h*s)].map(v=>Math.max(0,Math.min(1,v)))}
+ big=!big;layout()};
+ fig.append(cap,frame,info);$('viewer').append(fig);panels.push({frame,layers});
+}
+function layout(){
+ document.body.classList.toggle('magnify',big);$('zoom').textContent=big?'Вписать':'Масштаб 1:1';
+ const [w,h]=current().size,p=Number($('split').value);
+ for(const {frame,layers} of panels){
+  const W=frame.clientWidth,H=frame.clientHeight;
+  const left=w>W?Math.round((W-w)*point[0]):Math.round((W-w)/2),top=h>H?Math.round((H-h)*point[1]):Math.round((H-h)/2);
+  for(const img of layers)img.style.cssText=big?'width:'+w+'px;height:'+h+'px;left:'+left+'px;top:'+top+'px':'';
+  if(layers.length===2){
+   const a=big?(p*W/100-left)*100/w:p;
+   layers[1].style.clipPath='inset(0 '+(100-Math.max(0,Math.min(100,a)))+'% 0 0)';
+   $('rule').style.left=p+'%';
+  }
+ }
+}
+function draw(){
+ const page=current(),mode=$('mode').value;
+ const pages=data[group].pages;
+ $('sets').replaceChildren(...data.map((s,g)=>button(s.name,group===g,()=>{group=g;index=0;big=false;draw()})));
+ $('pages').replaceChildren(...pages.map((p,i)=>button(p.name,i===index,()=>jump(i-index))));
+ $('meta').textContent=data[0].meta;$('book').textContent=page.book;
+ $('note').textContent=page.note||'';$('note').hidden=!page.note;
+ $('position').textContent=(index+1)+' / '+pages.length;$('size').textContent=page.size.join(' × ')+' px';
+ $('viewer').replaceChildren();panels=[];$('slider').hidden=mode!=='wipe';
+ if(mode==='all')build('source',group?'Автор':'Оригинал',page.source);
+ if(['two','all','base'].includes(mode))build('base','MOSS RAW',page.base,page.before);
+ if(['two','all','new'].includes(mode))build('new','MOSS + LoRA',page.trial,page.after);
+ if(mode==='wipe')build('wipe','MOSS RAW  /  MOSS + LoRA',page.trial);
+ layout();
+}
+function jump(n){index=(index+n+data[group].pages.length)%data[group].pages.length;big=false;point=[.5,.5];draw()}
+$('mode').onchange=draw;$('zoom').onclick=()=>{big=!big;layout()};$('split').oninput=layout;
+$('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);
+window.onresize=layout;
+document.addEventListener('keydown',e=>{if(['SELECT','INPUT'].includes(e.target.tagName))return;
+ if(e.key==='ArrowRight')jump(1);if(e.key==='ArrowLeft')jump(-1);
+ if(e.key===' '){e.preventDefault();$('mode').value=$('mode').value==='base'?'new':'base';draw()}
+ if(e.key==='Escape'){big=false;layout()}
+});
+draw()
+</script></body></html>

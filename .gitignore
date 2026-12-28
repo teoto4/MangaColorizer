@@ -12,6 +12,7 @@
 !/tools/*.py
 !/tools/context_compare.html
 !/tools/fusion_reader.html
+!/tools/moss_author_gallery.html
 !/tools/study_panels.html
 !/*.md
 !/*.ps1
