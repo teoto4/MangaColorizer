@@ -72,6 +72,28 @@ class TestComparison02(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Unmatched'):
                 pub.balance(base,3,src,self.paths['scan'],raw)
 
+    def test_refined_output_may_not_paint_outside_declared_regions(self):
+        trial=self.root/'samples'
+        trial.mkdir()
+        write(trial/'setup.json',{'id':'one'})
+        base=self.root/'adjust'
+        home=base/'6'
+        home.mkdir(parents=True)
+        write(base/'setup.json',{'generated':pub.digest(trial/'setup.json')})
+        raw=self.paths['final']
+        new=np.array(Image.open(raw))
+        new[14:24,32:42,0]=31
+        Image.fromarray(new).save(home/'colour.png')
+        Image.fromarray(np.zeros_like(self.original)).save(home/'regions.png')
+        record=lambda p:dict(file=p.name,sha256=pub.digest(p))
+        mark=dict(index=6,setup=pub.digest(base/'setup.json'),input=record(raw),scan=record(self.paths['scan']),
+                  result=record(home/'colour.png'),labels=record(home/'regions.png'),notes={'pixels':100},new=True)
+        write(home/'ready.json',mark)
+        with patch.object(pub,'entry',side_effect=record),patch.object(
+                pub,'checked',side_effect=lambda key,folder:folder/key['file']):
+            with self.assertRaisesRegex(ValueError,'Unmatched'):
+                pub.refinement(base,6,self.paths['scan'],raw,trial,False)
+
 
 if __name__=='__main__':
     unittest.main()

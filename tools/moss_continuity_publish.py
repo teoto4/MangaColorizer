@@ -8,6 +8,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import cv2
+import numpy as np
 from PIL import Image
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -61,6 +62,35 @@ def balance(folder,index,src,scan,raw):
     return result
 
 
+def refinement(folder,index,scan,raw,run,portrait):
+    """Compare two revisions of the same accepted MOSS file. Reject unrelated RGBs."""
+    spec=folder/'setup.json'
+    config=read(spec)
+    home=folder/str(index)
+    mark=read(home/'ready.json')
+    expected=entry(raw)
+    require(mark['index']==index and mark['setup']==digest(spec) and mark['input']==expected
+            and mark['scan']==entry(scan))
+    if portrait:
+        rows=[r for r in config['inputs'] if r['index']==index]
+        require(config['trial']==entry(run/'setup.json') and len(rows)==1 and rows[0]['raw']==expected
+                and rows[0]['scan']==mark['scan'] and rows[0]['receipt']==entry(raw.parent/'accepted.json'))
+    else:
+        require(config['generated']==digest(run/'setup.json'))
+    changed=checked(mark['result'],home if mark['new'] else run)
+    labels=checked(mark['labels'],home)
+    require(changed==(home/'colour.png' if mark['new'] else raw))
+    with Image.open(labels) as file:
+        mask=np.asarray(file)>0
+    before=pixels(raw,'RGB')
+    after=pixels(changed,'RGB')
+    require(before.shape==after.shape and before.shape[:2]==mask.shape)
+    difference=np.any(before!=after,axis=2)
+    require(not (difference&~mask).any() and int(difference.sum())==mark['notes']['pixels']
+            and bool(difference.any())==mark['new'] and (not portrait or np.array_equal(difference,mask)))
+    return changed,digest(home/'ready.json')
+
+
 def page(job,archive,item,library):
     idx=item['index']
     run=child(job,item['run'])
@@ -88,6 +118,10 @@ def page(job,archive,item,library):
                elapsed=meta['elapsed'],peak=meta['peak'])
     if item.get('balance'):
         proof['balance']=digest(child(job,item['balance'])/str(idx)/'balance.json')
+    if item.get('hair'):
+        require(not item.get('balance'))
+        versions['model']=final
+        versions['final'],proof['hair']=refinement(child(job,item['hair']),idx,gray,final,run,True)
     return path.parent.name,path.stem,versions,proof
 
 
@@ -99,6 +133,8 @@ def controls(job,archive,item):
     earlier=compare(job,run,archive,ref)
     for row in earlier['details']:
         i,j=row['index'],row['old_index']
+        if item.get('select') and i not in item['select']:
+            continue
         pair=pairs[i]
         proof=dict(source=pair['source']['sha256'],render=earlier['experiment'],
                    previous=earlier['earlier'],index=i,mode=pair['mode'],crop=pair['crop'],
@@ -106,6 +142,11 @@ def controls(job,archive,item):
         name=checked(pair['source'],ROOT/'input').stem
         versions={'scan':checked(pair['scan'],job),'prior':verified(ref,j,before[j]['scan'])[0],
                   'final':verified(run,i,pair['scan'])[0],'truth':checked(pair['target'],job)}
+        if item.get('objects'):
+            model=versions.pop('final')
+            truth=versions.pop('truth')
+            result,proof['objects']=refinement(child(job,item['objects']),i,versions['scan'],model,run,False)
+            versions.update(model=model,final=result,truth=truth)
         name+=' · '+('растр' if pair['mode']=='screen' else 'серый')
         yield name,versions,proof,item['notes'][str(i)]
 
@@ -137,6 +178,10 @@ def publish(out,serial,book,name,files,proof,kind,note):
         result=None
         if key=='final' and 'model' in files:
             stem='02 · согласовано'
+        if key=='final' and 'objects' in proof:
+            stem='02 · с контекстом'
+        if key=='final' and 'hair' in proof:
+            stem='02 · память волос' if files['model']!=source else '02 · без изменений'
         if not comparable:
             stem+=' · архив'
             caption='Другой размер · только визуально'
@@ -169,14 +214,15 @@ def assemble(job,spec,dest):
             rows.append(publish(tmp,serial,book,name,files,proof,group['kind'],item['note']))
             print(book,name,list(files),flush=True)
         require(rows)
-        data.append(dict(name=group['name'],pages=rows))
+        require(group.get('left','raw') in NAMES)
+        data.append(dict(name=group['name'],pages=rows,left=group.get('left','raw')))
     for group in spec.get('controls',[]):
         rows=[]
         for name,files,proof,note in controls(child(ROOT/'Logs',group['job']),archive,group):
             serial+=1
             rows.append(publish(tmp,serial,group['book'],name,files,proof,group['kind'],note))
         require(rows)
-        data.append(dict(name=group['name'],pages=rows,left='prior'))
+        data.append(dict(name=group['name'],pages=rows,left='model' if group.get('objects') else 'prior'))
     require(data and all(r['proof']['adapter']==spec['adapter'] for g in data for r in g['pages']))
     write(tmp/'evidence.json',dict(schema='moss-comparison-2',data=data,code=digest(Path(__file__)),
                                   template=digest(TEMPLATE)))

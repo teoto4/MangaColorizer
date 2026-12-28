@@ -56,7 +56,7 @@ footer{padding-block:9px 15px}#meta{font-size:13px;color:var(--dim)}.sep{width:1
 const data=/*DATA*/[], $=s=>document.getElementById(s);
 const el=(tag,cls,txt)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(txt)a.textContent=txt;return a};
 const button=(txt,active,handler)=>{const b=el('button','',txt);b.setAttribute('aria-pressed',String(active));b.onclick=handler;return b};
-let group=0,index=0,big=false,point=[.5,.5],panels=[],mode='pair',left='raw',right='final',source=false,peek=false;
+let group=0,index=0,big=false,point=[.5,.5],panels=[],mode='pair',left=data[0].left||'raw',right='final',source=false,peek=false;
 const record=()=>data[group].pages[index];
 function setActive(container,items){$(container).replaceChildren(...items)}
 function selector(id,options,choice,fall){
