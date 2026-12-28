@@ -10,6 +10,7 @@ from PIL import Image
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import atelier_repose as pilot
 import atelier_pilot_review as review
+from mip import atelier_focus as focus
 
 
 class DummyReader:
@@ -128,6 +129,150 @@ class PilotTest(unittest.TestCase):
         (run/'plan.json').unlink()
         with self.assertRaises(ValueError):
             review.publish(self.root,'kept',DummyReader(),lambda im:{})
+
+    def test_distinct_poses_and_prior_drawing(self):
+        for key,color in [('side','purple'),('previous','blue')]:
+            path = self.home/(key+'.png')
+            Image.new('RGB',(140,200),color).save(path)
+            self.decision['candidates'].append(dict(self.decision['candidates'][0],
+                id=key,file=path.name,sha256=pilot.digest(path)))
+        self.decision.update(companion='side',baseline='previous')
+        for key in ('winner','source','previous','missing'):
+            with self.assertRaises(ValueError):
+                review.freeze(self.root,dict(self.decision,companion=key),'invalid')
+        review.freeze(self.root,self.decision,'pair')
+        out = review.publish(self.root,'pair',DummyReader(),lambda im:{})
+        proof = pilot.store.read(out/'Evidence.json')
+        self.assertEqual(proof['outputs'],{'winner':'Art.png','side':'Art-2.png'})
+        self.assertEqual(pilot.digest(out/'Art-2.png'),pilot.digest(self.home/'side.png'))
+        self.assertNotIn('previous',proof['analysis']['winner']['checks'])
+        self.assertEqual(proof['baseline'],'previous')
+        with Image.open(out/'Faces.png') as im:
+            self.assertEqual(im.width,56+4*430)
+        db = review.Knowledge(self.root/'Logs/platform/knowledge.sqlite3')
+        record = db.get('input/album','generation.pilot','pair')
+        self.assertEqual(record.status,'hypothesis')
+        self.assertEqual(len(record.value['selected']),2)
+        self.assertNotIn('previous',[i['id'] for i in record.value['references']])
+
+    def test_eye_alignment_uses_uniform_scale_for_display_only(self):
+        np = review.np
+        image = np.zeros((180,180,3),'uint8')
+        image[56:65,36:45,0] = 255
+        image[116:125,116:125,1] = 255
+        image[126:135,46:55,2] = 255
+        pic = Image.fromarray(image)
+        out = np.asarray(review.eye_alignment(pic,[[40,60],[120,120]]))
+        for color,xy in enumerate([(155,192),(263,192),(209,246)]):
+            y,x = np.where(out[:,:,color]>180)
+            self.assertTrue(np.allclose([x.mean(),y.mean()],xy,atol=1.5))
+        self.assertTrue(np.array_equal(np.asarray(pic),image))
+        with self.assertRaises(ValueError):
+            review.eye_alignment(pic,[[120,120],[40,60]])
+
+    def test_leg_landmarks_require_confident_detection(self):
+        pts = review.np.zeros((17,3))
+        pts[13:17] = [[60,30,.8],[50,30,.2],[5,30,.9],[20,110,.8]]
+        with patch('pose.skeleton',return_value=pts):
+            self.assertEqual(set(review.pose_evidence(Image.new('L',(100,100)))),{'13','15'})
+
+    def test_local_pass_does_not_change_other_pixels(self):
+        np = review.np
+        cfg = dict(ellipses=[[50,50,32,28],[120,90,25,30]],denoise=.93)
+        mask,alpha = focus.fields(cfg,160,160)
+        self.assertTrue(np.all(mask>=alpha))
+        self.assertTrue(np.any((alpha>0)&(alpha<1)))
+        old = np.full((160,160,3),200,'uint8')
+        new = np.full_like(old,50)
+        result,receipt = focus.finish((old,alpha),new)
+        self.assertTrue(np.array_equal(result[alpha==0],old[alpha==0]))
+        self.assertTrue(np.array_equal(result[alpha==1],new[alpha==1]))
+        self.assertEqual(receipt['outside'],0)
+        for bad in (dict(denoise=0),dict(ellipses=[]),dict(ellipses=[[40,40,44,40]]),
+                    dict(ellipses=[[80,80,78,78]]),dict(ellipses=[[10,20,1,1]])):
+            with self.assertRaises(ValueError):
+                focus.fields(dict(cfg,**bad),160,160)
+        with self.assertRaises(ValueError):
+            focus.finish((old,alpha),old)
+        with self.assertRaises(ValueError):
+            pilot.build_job(dict(self.job,focus=cfg),self.home,'snap3',self.recipe['references'])
+
+    def test_local_pass_requires_original_plan_and_split(self):
+        run = self.home/'study-previous'
+        run.mkdir()
+        src = run/'out-initial.png'
+        src.write_bytes((self.home/'test.png').read_bytes())
+        spec = dict(file='study-previous/out-initial.png',sha256=pilot.digest(src))
+        def proof(recipe):
+            plan = dict(recipe=recipe)
+            pilot.store.write(run/'plan.json',plan)
+            pilot.store.write(run/'result.json',dict(plan=pilot.fingerprint(plan),
+                                frames=[dict(file=src.name,sha256=pilot.digest(src))]))
+        proof(self.recipe)
+        blocked = {self.hold['sha256']}
+        self.assertEqual(focus.origin(self.root,'album',blocked,spec),(src,{self.ori['sha256']}))
+        for album,control,recipe in [('other',blocked,self.recipe),('album',{'a'*64},self.recipe),
+                      ('album',blocked,dict(self.recipe,references={'one':self.hold})),
+                      ('album',blocked,dict(self.recipe,jobs=[dict(self.job,focus=spec)]))]:
+            proof(recipe)
+            with self.assertRaises(ValueError):
+                focus.origin(self.root,album,control,spec)
+        proof(self.recipe)
+        src.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            focus.origin(self.root,'album',blocked,spec)
+
+    def test_choose_whole_regions_only_from_same_drawing(self):
+        np = review.np
+        def proof(folder,recipe,path):
+            plan = dict(recipe=recipe)
+            pilot.store.write(folder/'plan.json',plan)
+            pilot.store.write(folder/'result.json',dict(plan=pilot.fingerprint(plan),
+                                frames=[dict(file=path.name,sha256=pilot.digest(path))]))
+        prev = self.home/'study-initial'
+        prev.mkdir()
+        parent = prev/'out-one.png'
+        parent.write_bytes((self.home/'test.png').read_bytes())
+        proof(prev,self.recipe,parent)
+        with Image.open(parent) as im:
+            base = np.array(im)
+        parts = []
+        control = {self.hold['sha256']}
+        for i,coords in enumerate(([50,60,30,30],[60,140,30,30],[51,65,30,30])):
+            folder = self.home/f'study-sibling{i}'
+            folder.mkdir()
+            spec = dict(file='study-initial/out-one.png',sha256=pilot.digest(parent),
+                        denoise=1.,ellipses=[coords])
+            _,a = focus.fields(spec,140,200)
+            variant = base.copy()
+            variant[a>0] = 40+i
+            path = folder/'out-one.png'
+            Image.fromarray(variant).save(path)
+            proof(folder,dict(self.recipe,jobs=[dict(self.job,focus=spec)]),path)
+            parts.append(dict(file=path.relative_to(self.home).as_posix(),sha256=pilot.digest(path),
+                              source_hashes=[self.ori['sha256']],indices=[0]))
+        pic,sources = review.assemble(self.root,parts[:2],control)
+        single,_ = review.assemble(self.root,[parts[1]],control)
+        self.assertEqual(single.getpixel((50,60)),tuple(base[60,50]))
+        self.assertEqual(single.getpixel((60,140)),(41,41,41))
+        self.assertEqual(pic.getpixel((50,60)),(40,40,40))
+        self.assertEqual(pic.getpixel((60,140)),(41,41,41))
+        self.assertEqual(pic.getpixel((0,0)),tuple(base[0,0]))
+        folder = self.home/'selection-demo'
+        folder.mkdir()
+        path = folder/'final.png'
+        pic.save(path)
+        entry = dict(file='selection-demo/final.png',sha256=pilot.digest(path),source_hashes=sources,
+                     parts=parts[:2])
+        self.assertEqual(review.check_case(self.root,entry,control),path)
+        with self.assertRaises(ValueError):
+            review.assemble(self.root,[parts[0],parts[2]],control)
+        with self.assertRaises(ValueError):
+            review.assemble(self.root,[parts[0],dict(parts[1],indices=[2])],control)
+        pic.putpixel((0,0),(0,0,0))
+        pic.save(path)
+        with self.assertRaises(ValueError):
+            review.check_case(self.root,dict(entry,sha256=pilot.digest(path)),control)
 
     def test_exact_local_export_and_hypothesis(self):
         self.decision['sources'][1]['label'] = '</script><img src=x>'

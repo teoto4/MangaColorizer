@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse
 import os
 import re
+import shutil
 import sys
 import time
 
@@ -13,7 +14,7 @@ from mip import atelier,atelier_store as store,studio_cards
 from mip.cloth_book import child,ensure,EXTENSIONS
 from mip.runtime import digest,fingerprint,local,local_gpu_job
 
-VERSION = 'illustration-pilot-1'
+VERSION = 'illustration-pilot-2'
 ENGINES = {'moss4':'moss','snap3':'base','anima':'base'}
 REGION = re.compile(r'[a-z][a-z0-9_-]{0,40}')
 
@@ -104,6 +105,11 @@ def build_job(spec,folder,engine,refs,adapter=None):
             job[field] = value
     if engine=='moss4':
         job['slg'] = 22
+    if 'focus' in spec:
+        from mip import atelier_focus
+        ensure(engine=='moss4','Локальный проход доступен для MOSS.')
+        atelier_focus.fields(spec['focus'],w,h)
+        job['focus'] = spec['focus']
     if 'adapter_strength' in spec:
         strength = float(spec['adapter_strength'])
         ensure(adapter and engine!='moss4' and 0<strength<=1.5,'Несовместимый адаптер.')
@@ -126,15 +132,28 @@ def render(root,recipe,label):
     ensure(not folder.exists(),'Каталог занят. Укажите новое имя.')
     adapter = validate_adapter(root,recipe['adapter'],blocked,book) if uses_adapter else None
     jobs = [build_job(c,folder,engine,refs,adapter) for c in requests]
+    parents = {}
+    for job in jobs:
+        if 'focus' in job:
+            from mip import atelier_focus
+            src,_ = atelier_focus.origin(root,recipe['book'],blocked,job['focus'])
+            with Image.open(src) as im:
+                ensure(im.mode=='RGB' and im.size==(job['width'],job['height']),'Изменилось разрешение.')
+            parents['parent-'+Path(job['output']).stem+'.png'] = (src,job['focus']['sha256'])
     start = time.monotonic()
     weights = store.verify(root,jobs,{})
     folder.mkdir(parents=True,exist_ok=False)
     for k,im in refs.items():
         im.save(folder/('ref-'+k+'.png'))
     sources = {p.name:digest(p) for p in folder.glob('ref-*.png')}
+    for name,(src,sha) in parents.items():
+        shutil.copyfile(src,folder/name)
+        sources[name]=sha
     stamp = dict(version=VERSION,work=studio_cards.work_key(root/'input',book),recipe=recipe,
                  weights=weights,refs=sources,worker=digest(atelier.worker_script(root,jobs)),
                  runner=digest(Path(__file__)))
+    if parents:
+        stamp['focus_worker'] = digest(Path(atelier_focus.__file__))
     store.write(folder/'plan.json',stamp)
     print(folder,flush=True)
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -152,6 +171,16 @@ def render(root,recipe,label):
         if engine=='moss4':
             proof = store.read(out.with_suffix('.moss.json'))
             ensure(proof['sha256']==sha and proof['read_count']>=job['steps']-1,'Нет подтверждения SnapRef.')
+            if 'focus' in job:
+                import numpy as np
+                cfg = job['focus']
+                with Image.open(folder/('parent-'+out.name)) as prev,Image.open(out) as rendered:
+                    old,new = np.array(prev),np.array(rendered)
+                _,alpha = atelier_focus.fields(cfg,job['width'],job['height'])
+                changed = np.any(new!=old,axis=2)
+                ensure(proof['focus']['parent']==cfg['sha256'] and
+                       0<int(changed.sum())==proof['focus']['changed'] and
+                       not np.any(changed & (alpha==0)),'Локальный проход вышел за пределы области.')
         if 'adapters' in job:
             proof = store.read(out.with_suffix('.adapters.json'))
             ensure(proof['sha256']==sha and proof['adapters'][0]['sha256']==adapter['sha256'] and

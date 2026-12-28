@@ -156,10 +156,18 @@ def run(jobs, folder):
             patched.set_model_patch_replace(skip_negative(counts),'dit','single_block',22)
             seed = job['seed']
             torch.manual_seed(seed)
-            latent = torch.zeros((1,128,job['height']//16,job['width']//16))
+            focus = None
+            options = {}
+            if 'focus' in job:
+                from mip import atelier_focus
+                latent,mask,focus = atelier_focus.prepare(folder,job,vae,torch)
+                options['noise_mask'] = mask
+            else:
+                latent = torch.zeros((1,128,job['height']//16,job['width']//16))
             noise = comfy.sample.prepare_noise(latent,seed)
             sampled = comfy.sample.sample(patched,noise,job['steps'],job['cfg'],'euler','simple',
-                                          positive,negative,latent,denoise=1.,seed=seed)
+                                          positive,negative,latent,denoise=job.get('focus',{}).get('denoise',1.),
+                                          seed=seed,**options)
             reads = reader.stats['read']-before if reader else 0
             if min(counts)<job['steps']-1 or (job['refs'] and reads<job['steps']-1):
                 raise ValueError('Reference or guidance not active')
@@ -169,11 +177,15 @@ def run(jobs, folder):
             out = np.uint8(np.clip(rgb[0].cpu().numpy()*255+.5,0,255))
             if np.std(out)<4 or out.shape!=(job['height'],job['width'],3):
                 raise ValueError('Unexpected MOSS image')
+            if focus is not None:
+                out,report = atelier_focus.finish(focus,out)
             with path.open('xb') as f:
                 Image.fromarray(out).save(f,'PNG')
             info = dict(read_count=reads,slg=counts,reserve_gib=args.reserve_vram,
                         peak_torch_mib=torch.cuda.max_memory_allocated()//2**20,
                         seconds=round(time.monotonic()-tick,2),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            if focus is not None:
+                info['focus']=dict(report,parent=job['focus']['sha256'])
             path.with_suffix('.moss.json').write_text(json.dumps(info),encoding='utf-8')
             print('Saved',path.name,info,flush=True)
             del sampled,rgb

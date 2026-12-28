@@ -41,6 +41,13 @@ def freeze(root,recipe,label):
            'Повтор или недопустимое имя.')
     ensure(1<=len(cases)<=32 and recipe['winner'] in [v['id'] for v in cases] and
            inputs and not inputs[0]['control'],'Проверьте выбранный результат и оригинал.')
+    selected = [recipe['winner']]
+    for role in ('companion','baseline'):
+        if role in recipe:
+            ensure(recipe[role] in [v['id'] for v in cases],'Укажите существующий вариант для сравнения.')
+            selected.append(recipe[role])
+    selected_hashes = [v['sha256'] for v in cases if v['id'] in selected]
+    ensure(len(set(selected_hashes))==len(selected),'Нужны разные изображения для каждого ракурса и образца.')
     ensure(all(type(i['control']) is bool for i in inputs) and
            all(isinstance(row[k],str) for row in inputs+cases for k in ('label','detail')),
            'Проверьте подписи и назначение страниц.')
@@ -63,6 +70,54 @@ def freeze(root,recipe,label):
     return home
 
 
+def assemble(root,parts,control):
+    """Choose whole, non-overlapping sampled regions from verified siblings. No resampling."""
+    from mip import atelier_focus
+    ensure(isinstance(parts,list) and 1<=len(parts)<=8,'Нужны локальные варианты одного исходника.')
+    parent = None
+    pages = set()
+    for part in parts:
+        src = local(root/'Logs/atelier',Path(part['file']))
+        ensure(src.parent.name.startswith('study-') and 'parts' not in part,
+               'Разрешены только локальные проходы MOSS.')
+        check_case(root,part,control)
+        pages.update(part['source_hashes'])
+        batch = store.read(src.parent/'plan.json')['recipe']
+        ensure(batch['engine']=='moss4','Разрешены только локальные проходы MOSS.')
+        matches = [j for j in batch['jobs'] if src.name=='out-'+j['id']+'.png']
+        ensure(len(matches)==1 and 'focus' in matches[0],'У этого варианта нет локальных областей.')
+        cfg = matches[0]['focus']
+        original,_ = atelier_focus.origin(root,batch['book'],control,cfg)
+        if parent is None:
+            parent = original
+            with Image.open(parent) as im:
+                w,h = im.size
+                base = np.array(im)
+            final = base.copy()
+            used = np.zeros((h,w),bool)
+        ensure(parent==original,'Нужен один исходный рисунок.')
+        with Image.open(src) as rendered:
+            ensure(rendered.mode=='RGB' and rendered.size==(w,h),'Геометрия рисунка изменилась.')
+            pixels = np.array(rendered)
+        take = part['indices']
+        ensure(take and len(set(take))==len(take) and
+               all(type(i) is int and 0<=i<len(cfg['ellipses']) for i in take),'Проверьте номера областей.')
+        own = np.zeros_like(used)
+        for i,box in enumerate(cfg['ellipses']):
+            _,alpha = atelier_focus.fields(dict(cfg,ellipses=[box]),w,h)
+            region = alpha>0
+            ensure(not np.any(own & region),'Вариант содержит пересекающиеся области.')
+            own |= region
+            if i in take:
+                ensure(not np.any(used & region),'Выбранные области пересекаются.')
+                ensure(np.any(base[region]!=pixels[region]),'Нет изменений в выбранной области.')
+                final[region] = pixels[region]
+                used |= region
+        ensure(np.array_equal(base[~own],pixels[~own]),'Лишние изменения в варианте.')
+    ensure(np.array_equal(base[~used],final[~used]),'Изменился исходный рисунок.')
+    return Image.fromarray(final),sorted(pages)
+
+
 def check_case(root,case,control):
     path = local(root/'Logs/atelier',Path(case['file']))
     ensure(path.suffix.lower()=='.png' and digest(path)==case['sha256'],'Изменился вариант.')
@@ -70,6 +125,14 @@ def check_case(root,case,control):
     proof = case.get('source_hashes')
     ensure(isinstance(proof,list) and proof and all(len(v)==64 for v in proof) and
            not set(proof).intersection(control),'Проверьте источники варианта.')
+    if path.parent.name.startswith('selection-') or 'parts' in case:
+        ensure(path.parent.name.startswith('selection-') and 'parts' in case,
+               'Для сборки нужны источники каждого участка.')
+        rebuilt,pages = assemble(root,case['parts'],control)
+        with Image.open(path) as im:
+            ensure(set(pages)==set(proof) and im.mode=='RGB' and im.size==rebuilt.size and
+                   im.tobytes()==rebuilt.tobytes(),'Результат не соответствует выбранным областям.')
+        return path
     planned = (path.parent/'plan.json').is_file()
     ensure(planned or not path.parent.name.startswith('study-'),'Нет плана эксперимента.')
     if planned:
@@ -81,6 +144,11 @@ def check_case(root,case,control):
             row['file']==path.name and row['sha256']==case['sha256'] for row in result['frames']),
             'Нет связи с протоколом генерации.')
         sources = {i['sha256'] for i in plan['recipe']['references'].values()}
+        for job in plan['recipe']['jobs']:
+            if 'focus' in job:
+                from mip import atelier_focus
+                _,parents = atelier_focus.origin(root,plan['recipe']['book'],control,job['focus'])
+                sources.update(parents)
         adapter = plan['recipe'].get('adapter')
         if adapter:
             data = local(root/'Logs',Path(adapter['dataset']))
@@ -111,7 +179,7 @@ def board(out,title,panels,ordered=False):
     n = len(panels)
     ensure(2<=n<=5,'В строке сравнения нужно от двух до пяти изображений.')
     w = {2:708,3:512,4:420,5:360}[n]
-    h = round(1.40*w)
+    h = round(w*min(1.40,max(im.height/im.width for _,_,im in panels)))
     bg = Image.new('RGB',(64+n*w+(n-1)*18,h+178),'#14171e')
     project_text(bg,(32,24),title,30,bold=True)
     for i,(tag,desc,im) in enumerate(panels):
@@ -139,21 +207,34 @@ def pose_evidence(pic):
     points = pose.skeleton(gray,[0,0,*pic.size])
     return {str(i):[round(x/pic.width,4),round(y/pic.height,4),round(q,4)]
             for i,(x,y,q) in enumerate(points.tolist())
-            if i in (0,5,6,7,8,9,10,11,12) and q>=.36 and 0<=x<pic.width and 0<=y<pic.height}
+            if (i==0 or 5<=i<=16) and q>=.36 and 0<=x<pic.width and 0<=y<pic.height}
 
 
-def faces(out,rows):
+def eye_alignment(pic,points):
+    """Same roll and eye spacing for the comparison sheet, no change to face proportions."""
+    (x,y),(u,v) = points
+    ensure(all(type(t) in (float,int) for t in (x,y,u,v)) and
+           0<=x<u<pic.width and 0<=min(y,v)<=max(y,v)<pic.height and u-x>=12,
+           'Отметьте два видимых зрачка слева направо.')
+    # PIL requires the inverse transformation, from the sheet to the unmodified image.
+    a,b = (u-x)/108.,(v-y)/108.
+    tx,ty = (x+u)/2-209*a+192*b,(y+v)/2-209*b-192*a
+    return pic.transform((418,418),Image.Transform.AFFINE,(a,-b,tx,b,a,ty),
+                         Image.Resampling.BICUBIC,fillcolor='#282b32')
+
+
+def faces(out,rows,title='Лицо  /  сравнение крупным планом'):
     w = 418
     bg = Image.new('RGB',(56+len(rows)*(w+12),w+131),'#14171e')
-    project_text(bg,(32,22),'Лицо  /  оригиналы и новая поза',28,bold=True)
-    for i,(label,pic) in enumerate(rows):
+    project_text(bg,(32,22),title,28,bold=True)
+    for i,(label,pic,selected) in enumerate(rows):
         x = 32+i*(w+12)
-        project_text(bg,(x,72),label,20,ink='#fbb393' if i==len(rows)-1 else '#d3d9e7',bold=True)
+        project_text(bg,(x,72),label,20,ink='#fbb393' if selected else '#d3d9e7',bold=True)
         paste(bg,pic,(x,108,w,w))
     bg.save(out)
 
 
-def gallery(stage,samples,frames,winner):
+def gallery(stage,samples,frames,winner,baseline=None,companion=None):
     items = samples+frames
     nav = []
     for row in items:
@@ -161,9 +242,11 @@ def gallery(stage,samples,frames,winner):
         nav.append('<button data-id="'+key+'" title="'+html.escape(row['detail'],quote=True)+'">'+
                    html.escape(row['label'])+'</button>')
     body = (Path(__file__).with_name('atelier_pilot.html')).read_text('utf-8')
-    data = {'winner':winner,'source':items[0]['id'],
-            'sources':[r['id'] for r in samples],'cases':[r['id'] for r in frames],
-            'faces':(stage/'Faces.png').exists(),
+    # A previous drawing can sit on the left without being used as a canonical reference.
+    data = {'winner':winner,'source':items[0]['id'],'baseline':baseline,'companion':companion,
+            'sources':[r['id'] for r in samples]+([baseline] if baseline else []),
+            'cases':[r['id'] for r in frames if r['id']!=baseline],
+            'faces':(stage/'Faces.png').exists(),'aligned':(stage/'Aligned.png').exists(),
             'items':{r['id']:[r['label'],r['detail']] for r in items}}
     body = body.replace('%ITEMS%',''.join(nav)).replace('%DATA%',json.dumps(data,ensure_ascii=False).replace('<','\\u003c'))
     (stage/'Compare.html').write_text(body,encoding='utf-8')
@@ -195,11 +278,22 @@ def publish(root,label,reader=None,estimate=pose_evidence):
         dest = assets/(row['id']+'.png')
         shutil.copyfile(src,dest)
         ensure(digest(dest)==row['sha256'],'Вариант изменился при копировании.')
-    winner = assets/(keep+'.png')
-    shutil.copyfile(winner,stage/'Art.png')
+    companion = recipe.get('companion')
+    baseline = recipe.get('baseline')
+    selected = [keep]+([companion] if companion else [])
+    output = {}
+    for key,name in zip(selected,('Art.png','Art-2.png')):
+        raw = assets/(key+'.png')
+        shutil.copyfile(raw,stage/name)
+        ensure(digest(stage/name)==digest(raw),'Файл вывода отличается от выбранного оригинала.')
+        output[key] = name
     reader = reader or portrait_score.Reader(root)
     table = {}
-    closeups = []
+    closeups = {}
+    face_order = [s['id'] for s in samples[:3]]
+    if baseline:
+        face_order = [samples[0]['id'],baseline]
+    face_order += selected
     all_items = {r['id']:r for r in samples+frames}
     def picture(key):
         with Image.open(assets/(key+'.png')) as im:
@@ -211,10 +305,10 @@ def publish(root,label,reader=None,estimate=pose_evidence):
             table[key] = dict(head=detection[0]['head'],face=detection[0]['face'])
         else:
             table[key] = dict(unresolved=True)
-        if key in [s['id'] for s in samples[:3]]+[keep]:
+        if key in face_order:
             box = row.get('head',table[key].get('head'))
             if box:
-                closeups.append((row['label'],face_crop(picture(key),box)))
+                closeups[key] = (row['label'],face_crop(picture(key),box),key in selected)
         if key in (samples[0]['id'],keep) or key not in [s['id'] for s in samples]:
             table[key]['visible_joints'] = estimate(picture(key))
             scores = {}
@@ -227,9 +321,14 @@ def publish(root,label,reader=None,estimate=pose_evidence):
         out = stage/('Comparison.png' if i==0 else f'Trial-{i}.png')
         board(out,group['title'],[(all_items[k]['label'],all_items[k]['detail'],picture(k)) for k in keys],i==0)
     if len(closeups)>=2:
-        faces(stage/'Faces.png',closeups)
-    gallery(stage,samples,frames,keep)
+        faces(stage/'Faces.png',[closeups[k] for k in face_order if k in closeups])
+    aligned = [(all_items[k]['label'],eye_alignment(picture(k),all_items[k]['eyes']),k in selected)
+               for k in face_order if 'eyes' in all_items[k]]
+    if len(aligned)>=2:
+        faces(stage/'Aligned.png',aligned,'Лицо  /  одинаковое расстояние между зрачками')
+    gallery(stage,samples,frames,keep,baseline,companion)
     receipt = dict(choice=choice['sha256'],selection=keep,status='hypothesis',analysis=table,
+                   outputs=output,baseline=baseline,
                    sources=samples,candidates=frames,boards=recipe['boards'],book=book.name,
                    measures=portrait_score.VERSION,selected_sha256=digest(stage/'Art.png'),
                    files={p.name:digest(p) for p in assets.iterdir()})
@@ -238,7 +337,10 @@ def publish(root,label,reader=None,estimate=pose_evidence):
     db = Knowledge(root/'Logs/platform/knowledge.sqlite3')
     db.append(studio_cards.work_key(root/'input',book),'generation.pilot',label,
               dict(sha256=receipt['selected_sha256'],choice=choice['sha256'],
-                   result=(final/'Art.png').relative_to(root).as_posix(),references=samples),
+                   result=(final/'Art.png').relative_to(root).as_posix(),references=samples,
+                   selected=[dict(id=k,sha256=receipt['files'][k+'.png'],
+                             file=(final/v).relative_to(root).as_posix()) for k,v in output.items()],
+                   baseline=receipt['files'][baseline+'.png'] if baseline else None),
               dict(source='illustration-pilot',evidence=fingerprint(receipt)),status='hypothesis',expected=0)
     return final
 
