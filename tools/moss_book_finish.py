@@ -22,6 +22,7 @@ import moss_hair_balance as hb
 import moss_chapter_balance as cb
 from moss_book_flow import immutable,Pause
 import moss_book_paper as balloons
+from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
 
@@ -70,7 +71,7 @@ def shades(job,ready,fields,stamp):
     return subjects,goals,faces
 
 
-def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None):
+def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None,repeat=None):
     """No transfer across ambiguous overlaps. All proposals must refer to the same unaltered image."""
     proposals=[]
     stats={}
@@ -94,6 +95,13 @@ def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None):
     if inset is not None:
         ensure(inset.shape==raw.shape,'Различаются размеры двух портретов.')
         proposals.append((3,inset,np.any(inset!=raw,axis=2)))
+    if repeat is not None:
+        image,mask,proof=repeat
+        ensure(image.shape==raw.shape and np.array_equal(mask,np.any(image!=raw,axis=2)),
+               'Изменилась граница повторного ракурса.')
+        stats['repeat']=proof
+        if mask.any():
+            proposals.append((5,image,mask))
     marks=np.zeros(raw.shape[:2],np.uint8)
     counts=np.zeros_like(marks)
     for _,_,m in proposals:
@@ -191,8 +199,9 @@ def context(flow,table,ready,targets):
     subjects,tones,faces=shades(job,ready,fields,stamp)
     parts,goals=fabric(job,table,ready)
     proof=balloons.recipe()
+    panels=Panels(job,table,ready)
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
-                portrait=portraits,records=[ready[i] for i in sorted(ready)],targets=sorted(targets),
+                portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],targets=sorted(targets),
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
                 code=[digest(Path(m.__file__)) for m in (balance,hairs,cb,hb,cloth_colour)])
     root=job/('context-'+fingerprint(config)[:16])
@@ -218,7 +227,7 @@ def context(flow,table,ready,targets):
             continue
         prior=portraits.get(str(i))
         extra=pixels(checked(prior['image'],job),'RGB') if prior else None
-        image,mask,stats=combine(i,raw,subjects,tones,parts,goals,extra)
+        image,mask,stats=combine(i,raw,subjects,tones,parts,goals,extra,panels.apply(i,raw))
         gray=pixels(checked(ready[i]['scan'],job),'L')
         paper,info,receipt=balloons.assess(job,ready[i]['scan'],gray,proof,flow.poll)
         protected,changed,audit=balloons.paper.preserve(gray,raw,paper,info)
@@ -227,7 +236,7 @@ def context(flow,table,ready,targets):
         mask[paper>0]=0
         mask[changed]=4
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in (1,2,3,4)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in (1,2,3,4,5)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
