@@ -23,13 +23,14 @@ import moss_chapter_balance as cb
 from moss_book_flow import immutable,Pause,ADAPTER
 from moss_book_light import Highlights
 from moss_book_eyes import Eyes
+from moss_book_ornaments import Ornaments
 import moss_book_complexion as complexion
 import moss_book_witness as links
 import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
-RELEASE='02.5'
+RELEASE='02.6'
 
 
 def fabric(job,table,ready):
@@ -223,6 +224,8 @@ def context(flow,table,ready,targets):
     lights=Highlights(job,{} if getattr(flow,'preserve_light',False) else portraits,ADAPTER)
     eyes=Eyes(lights,fields,stamp,flow.poll)
     skin=complexion.Complexion(flow,ADAPTER,table,ready,fields,stamp)
+    ornaments=Ornaments(flow,ready)
+    flow.ornament_notes={}
     flow.skin_notes={}
     flow.link_notes={}
     flow.light_notes={}
@@ -230,6 +233,7 @@ def context(flow,table,ready,targets):
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
                 links=links.signatures() if expand else [],
                 light=lights.config,eyes=eyes.config,skin=skin.config,
+                ornaments=ornaments.config,
                 portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],
                 eligible=sorted(ready),
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
@@ -270,6 +274,14 @@ def context(flow,table,ready,targets):
                 flow.skin_notes[i]=known['notes']['complexion']
             else:
                 ensure(not ((change==10)|(change==11)).any(),'Оттенки кожи без профиля.')
+            paper=None
+            if i in ornaments.cases:
+                gray=pixels(checked(ready[i]['scan'],job),'L')
+                paper,_,_=balloons.assess(job,ready[i]['scan'],gray,proof,flow.poll)
+            detail=known['notes'].get('ornaments')
+            ornaments.verify(i,raw,sample,change,detail,paper)
+            if detail:
+                flow.ornament_notes[i]=detail
             output[i]=known['result']
             continue
         prior=portraits.get(str(i))
@@ -300,8 +312,11 @@ def context(flow,table,ready,targets):
         if skin_note:
             stats['complexion']=skin_note
             flow.skin_notes[i]=skin_note
+        image,mask,detail=ornaments.apply(i,image,mask,paper)
+        if detail:
+            stats['ornaments']=flow.ornament_notes[i]=detail
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,13)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,14)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
@@ -365,6 +380,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['complexion']=flow.skin_notes[origin]
         if not paused and origin in getattr(flow,'link_notes',{}):
             evidence[-1]['links']=flow.link_notes[origin]
+        if not paused and origin in getattr(flow,'ornament_notes',{}):
+            evidence[-1]['ornaments']=flow.ornament_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
@@ -437,6 +454,10 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' На штриховке лица добавлен оттенок из авторских образцов. Это гипотеза.'
         if row.get('links'):
             hint+=' Цвет волос сверялся по нескольким ракурсам из этой книги. Идентичность пока предположительная.'
+        if row.get('ornaments'):
+            hint+=' Оттенок повторяющейся детали предложен по двум другим оригиналам и их RAW.'
+            if any(obj['sheen'] for obj in row['ornaments']['items']):
+                hint+=' Блеск рассчитан по форме детали. Это гипотеза.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."

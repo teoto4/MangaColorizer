@@ -107,6 +107,8 @@ def main(args):
     flow.preserve_skin=args.preserve_skin
     flow.preserve_accents=args.preserve_accents
     flow.preserve_groups=args.preserve_groups
+    flow.preserve_ornaments=args.preserve_ornaments
+    flow.flat_ornaments=args.flat_ornaments
     flow.material_review=getattr(args,'material_review',False)
     flow.selection_only=args.selection_only
     if args.pause:
@@ -141,6 +143,9 @@ def options():
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     parser.add_argument('--preserve-accents',action='store_true',help='Пропустить акценты на штриховке лица')
     parser.add_argument('--preserve-groups',action='store_true',help='Только прежние строгие связи между портретами')
+    ornaments=parser.add_mutually_exclusive_group()
+    ornaments.add_argument('--preserve-ornaments',action='store_true',help='Не восстанавливать цвет повторяющихся деталей')
+    ornaments.add_argument('--flat-ornaments',action='store_true',help='Уточнять оттенок детали без дополнительных бликов')
     return parser.parse_args()
 
 
