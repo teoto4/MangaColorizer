@@ -24,13 +24,14 @@ from moss_book_flow import immutable,Pause,ADAPTER
 from moss_book_light import Highlights
 from moss_book_eyes import Eyes
 from moss_book_ornaments import Ornaments
+from moss_book_tones import Tones
 import moss_book_complexion as complexion
 import moss_book_witness as links
 import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
-RELEASE='02.6'
+RELEASE='02.7'
 
 
 def fabric(job,table,ready):
@@ -208,7 +209,7 @@ def portrait_proposals(flow,table,ready,fields):
     return evidence
 
 
-def context(flow,table,ready,targets):
+def context(flow,table,ready,targets,tone_profile=None):
     """A single palette history for this volume. Different sampler branches share confirmed source IDs."""
     ensure(table.keys()==ready.keys() and set(targets)<=set(ready),'Нет опоры для выбранной страницы.')
     job=flow.job
@@ -225,6 +226,8 @@ def context(flow,table,ready,targets):
     eyes=Eyes(lights,fields,stamp,flow.poll)
     skin=complexion.Complexion(flow,ADAPTER,table,ready,fields,stamp)
     ornaments=Ornaments(flow,ready)
+    author=Tones(flow,ADAPTER,table,ready,tone_profile)
+    flow.tone_notes={}
     flow.ornament_notes={}
     flow.skin_notes={}
     flow.link_notes={}
@@ -233,7 +236,7 @@ def context(flow,table,ready,targets):
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
                 links=links.signatures() if expand else [],
                 light=lights.config,eyes=eyes.config,skin=skin.config,
-                ornaments=ornaments.config,
+                ornaments=ornaments.config,author_tones=author.config,
                 portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],
                 eligible=sorted(ready),
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
@@ -274,10 +277,14 @@ def context(flow,table,ready,targets):
                 flow.skin_notes[i]=known['notes']['complexion']
             else:
                 ensure(not ((change==10)|(change==11)).any(),'Оттенки кожи без профиля.')
-            paper=None
-            if i in ornaments.cases:
+            gray=paper=None
+            if i in ornaments.cases or author.config:
                 gray=pixels(checked(ready[i]['scan'],job),'L')
                 paper,_,_=balloons.assess(job,ready[i]['scan'],gray,proof,flow.poll)
+            notes=known['notes'].get('author_tones')
+            sample,change=author.verify(i,gray,raw,sample,change,paper,notes)
+            if notes:
+                flow.tone_notes[i]=notes
             detail=known['notes'].get('ornaments')
             ornaments.verify(i,raw,sample,change,detail,paper)
             if detail:
@@ -315,8 +322,11 @@ def context(flow,table,ready,targets):
         image,mask,detail=ornaments.apply(i,image,mask,paper)
         if detail:
             stats['ornaments']=flow.ornament_notes[i]=detail
+        image,mask,detail=author.apply(i,gray,image,mask,paper)
+        if detail:
+            stats['author_tones']=flow.tone_notes[i]=detail
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,14)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,15)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
@@ -382,6 +392,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['links']=flow.link_notes[origin]
         if not paused and origin in getattr(flow,'ornament_notes',{}):
             evidence[-1]['ornaments']=flow.ornament_notes[origin]
+        if not paused and origin in getattr(flow,'tone_notes',{}):
+            evidence[-1]['author_tones']=flow.tone_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
@@ -458,6 +470,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' Оттенок повторяющейся детали предложен по двум другим оригиналам и их RAW.'
             if any(obj['sheen'] for obj in row['ornaments']['items']):
                 hint+=' Блеск рассчитан по форме детали. Это гипотеза.'
+        if row.get('author_tones',{}).get('pixels'):
+            hint+=' Образцы этого автора уточнили оттенки с сохранением яркости. Это гипотеза.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."

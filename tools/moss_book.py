@@ -9,6 +9,7 @@ from mip import cloth_book as bk
 from mip.cloth_book import ensure
 import moss_book_flow as app
 import moss_book_finish as finish
+from moss_book_tones import enabled as tone_profile
 
 
 def listing(rows):
@@ -114,6 +115,11 @@ def main(args):
     if args.pause:
         flow.pause()
         return
+    force=getattr(args,'author_tones',False)
+    disable=getattr(args,'preserve_tones',False) or (args.preserve_skin and not force)
+    flow.author_tones=bool(count and not args.prepare and tone_profile(app.ADAPTER,force,disable))
+    if flow.author_tones:
+        print('Применю измеренный профиль оттенков. Яркость и прежние решения защищены.')
     output=process(flow,selected,args.prepare,args.resume or args.pick,args.pick,args.cached_only)
     if output:
         print('\nРезультат',output/'Готовые')
@@ -143,6 +149,9 @@ def options():
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     parser.add_argument('--preserve-accents',action='store_true',help='Пропустить акценты на штриховке лица')
     parser.add_argument('--preserve-groups',action='store_true',help='Только прежние строгие связи между портретами')
+    tones=parser.add_mutually_exclusive_group()
+    tones.add_argument('--author-tones',action='store_true',help='Требовать проверенный профиль авторских оттенков')
+    tones.add_argument('--preserve-tones',action='store_true',help='Вернуть расчёт 02.6 без дополнительной поправки оттенков')
     ornaments=parser.add_mutually_exclusive_group()
     ornaments.add_argument('--preserve-ornaments',action='store_true',help='Не восстанавливать цвет повторяющихся деталей')
     ornaments.add_argument('--flat-ornaments',action='store_true',help='Уточнять оттенок детали без дополнительных бликов')
