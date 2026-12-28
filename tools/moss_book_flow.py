@@ -145,6 +145,59 @@ def routes_match(fields,controls):
     return controls==(pair[1] or '')+{'body':'bounded','jacket':'lined'}[pair[2]]
 
 
+def palette_scope(flow,table,ready):
+    """Rebuild the colour evidence from verified RAWs, never from a previous final.
+
+    Called under the volume lock, after the selected pages have succeeded. Candidates
+    are other *unique* native sources from this same immutable book and adapter.
+    No planning, recovery, rendering or export of unselected pages is allowed here.
+    """
+    ensure(table.keys()==ready.keys(),'Не все выбранные страницы готовы.')
+    flow.palette_witnesses=[]
+    flow.palette_skipped=[]
+    routes=dict(table)
+    evidence=dict(ready)
+    if not getattr(flow,'selection_only',False):
+        unique=set(bk.variants(flow.rows,range(len(flow.rows))).values())
+        ensure(set(ready)<=unique,'В палитру попала копия или чужая страница.')
+        for i in sorted(unique-set(ready)):
+            if flow.poll():
+                raise Pause()
+            try:
+                path=child(child(flow.job,'routes'),str(i)+'.json')
+                if not path.is_file():
+                    continue
+                row=read(path)
+                fields,controls=row['fields'],row['controls']
+                ensure(routes_match(fields,controls) and row['index']==i and
+                       row['render']=='paint-'+fields+('-regulated' if row['policy'] else '-plain'),
+                       'Неверный маршрут.')
+                place=child(child(flow.job,row['render']),str(i))
+                if not child(place,'accepted.json').is_file():
+                    continue
+                ensure(partition(flow.job,[(fields,controls,[i])],flow.rows)[i]==row,
+                       'Подсказки не соответствуют записи.')
+                rec=accepted(flow.job,row,flow.adapter)
+                ensure(rec and rec['source']==row['source'],'Неверная связь с RAW.')
+                witness=dict(index=i,source=rec['source']['sha256'],raw=rec['raw']['sha256'],
+                             receipt=rec['record']['sha256'])
+            except (ValueError,OSError,KeyError,TypeError,IndexError,OverflowError,AttributeError) as exc:
+                # Optional evidence must not turn a stale third page into a failed
+                # render. An error on a requested page still propagates normally.
+                flow.palette_skipped.append(i)
+                if len(flow.palette_skipped)<=4:
+                    print('Исключена из палитры',flow.rows[i]['scan']['name'],'·',str(exc)[:150])
+                continue
+            routes[i]=row
+            evidence[i]=rec
+            flow.palette_witnesses.append(witness)
+        if flow.palette_witnesses or flow.palette_skipped:
+            print('Другие страницы книги · проверено RAW',len(flow.palette_witnesses),
+                  '· исключено',len(flow.palette_skipped),flush=True)
+    order=sorted(evidence)
+    return {i:routes[i] for i in order},{i:evidence[i] for i in order}
+
+
 class Flow:
     def __init__(self,book,rows):
         self.rows=rows

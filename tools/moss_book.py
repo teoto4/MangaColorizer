@@ -1,4 +1,4 @@
-"""MOSS Автор 02.1 — личный профиль с палитрой автора. Одна книга, один проход на страницу."""
+"""MOSS Автор — личный профиль с палитрой автора. Одна книга, один проход на страницу."""
 import argparse
 from pathlib import Path
 import os
@@ -19,17 +19,22 @@ def listing(rows):
         print(f"  {i+1:>3}   {Path(info['file']).name}    {w} × {h}{mark[rec['mode']]}")
 
 
-def process(flow,selection,prepare=False,resume=False,interactive=False):
+def process(flow,selection,prepare=False,resume=False,interactive=False,cached_only=False):
     """Stop means publish the finished prefix immediately. A later run can refine the set."""
     refs=bk.variants(flow.rows,selection)
     ids=sorted(set(refs.values()))
     flow.controls=interactive
+    flow.palette_witnesses=[]
+    flow.palette_skipped=[]
     with app.lock(flow.job):
         flow.initialize(resume)
         routes={}
         ready={}
         try:
             if ids:
+                if cached_only:
+                    ensure(all((flow.job/'routes'/f'{i}.json').is_file() for i in ids),
+                           'Для части страниц нет маршрута. Режим готовых RAW, MOSS не запускался.')
                 routes=flow.prepare(ids)
             if prepare:
                 for i,row in routes.items():
@@ -39,9 +44,15 @@ def process(flow,selection,prepare=False,resume=False,interactive=False):
             pages={}
             notes={}
             if ids:
-                ready=flow.paint(routes)
+                if cached_only:
+                    ready=flow.done(routes)
+                    missing=[flow.rows[i]['scan']['name'] for i in ids if i not in ready]
+                    ensure(not missing,'Нет проверенного RAW для '+', '.join(missing)+'. MOSS не запускался.')
+                else:
+                    ready=flow.paint(routes)
                 print('Сверяю цвета одежды и волос.',flush=True)
-                pages=finish.context(flow,routes,ready,ids)
+                palette,scope=app.palette_scope(flow,routes,ready)
+                pages=finish.context(flow,palette,scope,ids)
                 print('Проверяю печать по сканам.',flush=True)
                 pages,notes=finish.letters(flow,ready,pages)
             return finish.export(flow,selection,refs,ready,pages,notes)
@@ -94,10 +105,11 @@ def main(args):
     flow=app.Flow(book,rows)
     flow.preserve_light=args.preserve_light
     flow.preserve_skin=args.preserve_skin
+    flow.selection_only=args.selection_only
     if args.pause:
         flow.pause()
         return
-    output=process(flow,selected,args.prepare,args.resume or args.pick,args.pick)
+    output=process(flow,selected,args.prepare,args.resume or args.pick,args.pick,args.cached_only)
     if output:
         print('\nРезультат',output/'Готовые')
         if (output/'Сравнить.html').is_file():
@@ -118,13 +130,15 @@ def options():
     group.add_argument('--pause',action='store_true',help='Возьмите имя книги и тот же выбор страниц для паузы')
     group.add_argument('--resume',action='store_true',help='Продолжить прерванную книгу')
     parser.add_argument('--prepare',action='store_true',help='Только анализ, без MOSS')
+    parser.add_argument('--cached-only',action='store_true',help='Собрать из проверенных RAW. Генератор запрещён')
+    parser.add_argument('--selection-only',action='store_true',help='Сравнение без цветов из ранее обработанных страниц вне выбора')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     return parser.parse_args()
 
 
 if __name__=='__main__':
-    print('\nMOSS  •  Автор 02.1     /     локальный профиль     /     оригинальный размер\n')
+    print('\nMOSS  •  Автор '+finish.RELEASE+'     /     локальный профиль     /     оригинальный размер\n')
     try:
         main(options())
     except KeyboardInterrupt:

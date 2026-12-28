@@ -28,6 +28,8 @@ import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
+RELEASE='02.3'
+
 
 def fabric(job,table,ready):
     observed=[]
@@ -194,6 +196,7 @@ def portrait_proposals(flow,table,ready,fields):
 
 def context(flow,table,ready,targets):
     """A single palette history for this volume. Different sampler branches share confirmed source IDs."""
+    ensure(table.keys()==ready.keys() and set(targets)<=set(ready),'Нет опоры для выбранной страницы.')
     job=flow.job
     fields=job/'portraits'
     portraits=portrait_proposals(flow,table,ready,fields)
@@ -211,7 +214,8 @@ def context(flow,table,ready,targets):
     flow.eye_notes={}
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
                 light=lights.config,eyes=eyes.config,skin=skin.config,
-                portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],targets=sorted(targets),
+                portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],
+                eligible=sorted(ready),
                 controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
                 code=[digest(Path(m.__file__)) for m in (balance,hairs,cb,hb,cloth_colour)])
     root=job/('context-'+fingerprint(config)[:16])
@@ -337,9 +341,12 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
     if not evidence:
         return None
     status='пауза' if paused else 'проверка' if skipped else 'готово'
-    doc=dict(version=bk.VERSION,adapter=flow.adapter,book=flow.book,pages=evidence,
+    doc=dict(version=bk.VERSION,release=RELEASE,adapter=flow.adapter,book=flow.book,pages=evidence,
              selected=selected,skipped=skipped,paused=paused)
-    stem='MOSS 02.1 — '+flow.book[:54]+' — '+status+' '+fingerprint(doc)[:10]
+    if not paused and prepared:
+        doc['palette']=dict(scope='selection' if getattr(flow,'selection_only',False) else 'book',
+                            extra=getattr(flow,'palette_witnesses',[]),skipped=getattr(flow,'palette_skipped',[]))
+    stem='MOSS '+RELEASE+' — '+flow.book[:54]+' — '+status+' '+fingerprint(doc)[:10]
     dest=child(ROOT/'Result',stem)
     if dest.exists():
         verify_album(dest,doc)
@@ -384,6 +391,10 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             variants[k]=dict(name=title,path=path,size=size,sha256=digest(image),
                              caption=f'{size[0]} × {size[1]}   ·   {title}',quality=None)
         hint='Цвет получен одним проходом MOSS с авторским профилем. Сравнение использует локальные файлы в Logs.'
+        if paused:
+            hint+=' Сохранено по паузе, без итогового согласования.'
+        elif doc.get('palette',{}).get('extra'):
+            hint+=f" Для сверки палитры доступны дополнительные RAW этой книги ({len(doc['palette']['extra'])})."
         if row.get('replay'):
             hint+=' Повторно использован проверенный RAW. Время и память указаны для исходного запуска.'
         if row.get('lighting'):
@@ -395,7 +406,7 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
-        data.append(dict(name=name,book=flow.book,kind='Авторский профиль 02.1',note=hint,variants=variants))
+        data.append(dict(name=name,book=flow.book,kind='Авторский профиль '+RELEASE,note=hint,variants=variants))
     where=tmp/'Сравнить.html'
     if data:
         with where.open('x',encoding='utf-8') as stream:
