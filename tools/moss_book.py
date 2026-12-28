@@ -60,6 +60,9 @@ def process(flow,selection,prepare=False,resume=False,interactive=False,cached_o
                 if getattr(flow,'scan_light',False) or getattr(flow,'garment_memory',False):
                     from moss_book_polish import refine as polish
                     pages=polish(flow,palette,scope,pages)
+                if getattr(flow,'print_palette',None):
+                    from moss_book_pigment import refine as pigment
+                    pages=pigment(flow,scope,pages)
                 print('Проверяю печать по сканам.',flush=True)
                 pages,notes=finish.letters(flow,ready,pages)
             return finish.export(flow,selection,refs,ready,pages,notes)
@@ -130,6 +133,10 @@ def main(args):
     force=getattr(args,'author_tones',False)
     disable=getattr(args,'preserve_tones',False) or (args.preserve_skin and not force)
     flow.author_tones=bool(count and not args.prepare and tone_profile(app.ADAPTER,force,disable))
+    if count and not args.prepare and getattr(args,'print_palette',False):
+        from moss_book_pigment import Palette
+        flow.print_palette=Palette(app.ADAPTER,flow.poll)
+        print('Сверю насыщенность и оттенки с печатными образцами автора.')
     if flow.author_tones:
         print('Применю измеренный профиль оттенков. Этот слой сохраняет яркость.')
     if flow.scan_light:
@@ -163,6 +170,7 @@ def options():
     parser.add_argument('--selection-only',action='store_true',help='Сравнение без цветов из ранее обработанных страниц вне выбора')
     parser.add_argument('--suppress-moire',action='store_true',help='Проверить цветной муар по частоте растра до чтения текста')
     parser.add_argument('--scan-light',action='store_true',help='Бережно вернуть свет полутонов по исходному скану')
+    parser.add_argument('--print-palette',action='store_true',help='Применить профиль печатных цветов перед проверкой текста')
     parser.add_argument('--garment-memory',action='store_true',help='Сверять одежду по двум другим оригиналам и их RAW в томе')
     parser.add_argument('--wardrobe-archive',type=Path,help='Дополнительный отчёт с проверенными RAW, путь от Logs')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
@@ -179,9 +187,10 @@ def options():
 
 
 if __name__=='__main__':
-    print('\nMOSS  •  Автор '+finish.RELEASE+'     /     локальный профиль     /     оригинальный размер\n')
+    args=options()
+    print('\nMOSS  •  Автор '+(finish.PALETTE_RELEASE if args.print_palette else finish.RELEASE)+'     /     локальный профиль     /     оригинальный размер\n')
     try:
-        main(options())
+        main(args)
     except KeyboardInterrupt:
         print('Остановлено.')
         raise SystemExit(130)

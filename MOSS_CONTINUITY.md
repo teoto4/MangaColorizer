@@ -1,5 +1,61 @@
 # MOSS · материал, персонаж и палитра
 
+## Автор 02.8 · запуск с палитрой
+
+Откройте [MOSS-Author-Color.cmd](MOSS-Author-Color.cmd), выберите книгу и номера страниц. Эта команда включает свет по скану, память одежды и локальную палитру печати. Для уже готового цветного оригинала сохраняются его пиксели. Посмотреть размер и имена можно через `--list`. Сборка целиком локальная. Без `--cached-only` незнакомая монохромная страница запускает MOSS один раз. Для паузы в интерактивном режиме нажмите Q или Esc. Сохраняется готовая часть, при досрочной остановке итоговые проверки могут отсутствовать.
+
+```powershell
+$py = '.\engine\python\python.exe'
+$studio = '.\engine\studio_runtime\py\python.exe'
+& $py -B -X utf8 tools/moss_book.py --pick --scan-light --garment-memory --print-palette --cached-only
+```
+
+Библиотека личная. Для восстановления нужны замороженный каталог адаптера, его учебные изображения и исходная папка карт, совпадающая с контрольной суммой в профиле. Держите их вместе с личной резервной копией. Один файл LoRA не заменяет эти данные. После проверки моделей соберите профиль один раз, подставив путь к индексу относительно Logs. Для загрузки отсутствующих ONNX предусмотрен явный флаг `--fetch` к первой команде.
+
+```powershell
+& $py -B -X utf8 tools/moss_region_models.py
+& $py -B -X utf8 tools/moss_author_pigment.py author02-ready "каталог/индекс" --install
+```
+
+Программа проверяет существующую библиотеку, конфликтующие файлы не перезаписывает. Вторая книга получает стиль печати, но личность персонажа и предпочтительный цвет конкретной вещи из другой истории не выводятся автоматически. Отдельная команда `MOSS-Author-Light.cmd` запускает предыдущий вариант.
+
+### Независимая проба для другого автора
+
+Подготовьте отдельную папку в Logs. Используйте одно имя для всего эксперимента. Для первой инвентаризации можно запустить `moss_print_source.py` без `--review` в отдельную папку. В новом каталоге эксперимента сохраните локальный `selection.json`. Укажите `approved` со значением true и словарь `volumes`. Ключи берите из инвентаризации, например `volume00`. Для каждого укажите `sha256` архива, общую для связанных книг группу `group`, раздел `split` из train, validation и test и список `pages` с номерами от единицы. Проверьте происхождение материалов, допустимость и состав фрагментов до обучения. Для этого опыта применяется печать одного автора. Не помещайте исходники, профиль или сборку результатов в Git.
+
+Воспроизведение протокола с тремя отдельными контрольными наборами признаков приведено ниже. Ветку проверки запускайте только после успешного пробного шага и сверки памяти. Новые эксперименты используют новые папки. Не запускайте другие процессы на этой видеокарте одновременно.
+
+```powershell
+$j = 'new-print-study'
+& $py -B -X utf8 tools/moss_print_source.py "Study/книги" $j --review selection.json
+& $py -B -X utf8 tools/moss_print_pairs.py $j
+& $studio -B -X utf8 tools/moss_author_cache.py $j
+& $studio -B -X utf8 tools/moss_author_train.py $j smoke --steps 2 --smoke
+& $studio -B -X utf8 tools/moss_author_train.py $j pilot --steps 64 --every 32 --seed 28971
+& $studio -B -X utf8 tools/moss_author_train.py $j chroma --init pilot --tone 0.22 --steps 64 --every 32 --lr 0.00005 --seed 28973
+& $studio -B -X utf8 tools/moss_author_render.py $j base-val validation
+foreach ($run in 'pilot','chroma') {
+    & $studio -B -X utf8 tools/moss_author_render.py $j "$run-val" validation --run $run
+    & $py -B -X utf8 tools/moss_author_scores.py $j "$run-val" --control base-val
+}
+& $studio -B -X utf8 tools/moss_print_features.py $j moss-author/author02-ready/material train validation
+foreach ($mode in 'print','match','balanced') {
+    & $py -B -X utf8 tools/moss_print_transfer.py $j chroma-val $mode
+}
+& $py -B -X utf8 tools/moss_print_report.py $j --freeze
+```
+
+После визуальной сверки и успешной фиксации `locked-pilot.json` проверьте отложенную книгу. В ходе сравнения параметры не меняются. Локальная копия весов предназначена для отдельной проверки. Простая подмена одного файла в `author02-ready` нарушит целостность профиля.
+
+```powershell
+& $studio -B -X utf8 tools/moss_print_features.py $j moss-author/author02-ready/material test
+& $studio -B -X utf8 tools/moss_author_render.py $j base-test test
+& $studio -B -X utf8 tools/moss_author_render.py $j chroma-test test --run chroma
+& $py -B -X utf8 tools/moss_author_scores.py $j chroma-test --control base-test
+& $py -B -X utf8 tools/moss_print_transfer.py $j chroma-test balanced
+& $py -B -X utf8 tools/moss_print_report.py $j "Сравнение нового адаптера"
+```
+
 ## Как пользоваться светом и памятью одежды
 
 Запуск из корня проекта через `MOSS-Author-Light.cmd` включает две дополнительные проверки в 02.7. Выберите книгу, затем номера из левого столбца. Дождитесь сообщения о готовом альбоме. Обычный `MOSS-Author.cmd` остаётся доступен для сравнения. Ни один запуск не дообучает веса. Новая ранее не обработанная страница может запустить MOSS. Чтобы строго запретить генерацию, используйте `--cached-only`.

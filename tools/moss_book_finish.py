@@ -32,6 +32,7 @@ from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
 RELEASE='02.7'
+PALETTE_RELEASE='02.8'
 
 
 def fabric(job,table,ready):
@@ -399,18 +400,21 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['raster']=flow.raster_notes[origin]
         if not paused and origin in getattr(flow,'polish_notes',{}):
             evidence[-1]['polish']=flow.polish_notes[origin]
+        if not paused and origin in getattr(flow,'pigment_notes',{}):
+            evidence[-1]['pigment']=flow.pigment_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
     if not evidence:
         return None
     status='пауза' if paused else 'проверка' if skipped else 'готово'
-    doc=dict(version=bk.VERSION,release=RELEASE,adapter=flow.adapter,book=flow.book,pages=evidence,
+    release=PALETTE_RELEASE if any('pigment' in row for row in evidence) else RELEASE
+    doc=dict(version=bk.VERSION,release=release,adapter=flow.adapter,book=flow.book,pages=evidence,
              selected=selected,skipped=skipped,paused=paused)
     if not paused and prepared:
         doc['palette']=dict(scope='selection' if getattr(flow,'selection_only',False) else 'book',
                             extra=getattr(flow,'palette_witnesses',[]),skipped=getattr(flow,'palette_skipped',[]))
-    stem='MOSS '+RELEASE+' — '+flow.book[:54]+' — '+status+' '+fingerprint(doc)[:10]
+    stem='MOSS '+release+' — '+flow.book[:54]+' — '+status+' '+fingerprint(doc)[:10]
     dest=child(ROOT/'Result',stem)
     if dest.exists():
         verify_album(dest,doc)
@@ -483,10 +487,15 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' Цвет одежды подсказали другие страницы этой книги. Это гипотеза.'
         if row.get('polish',{}).get('light'):
             hint+=' Яркость полутонов уточнена по исходному скану.'
+        if row.get('pigment'):
+            hint+=' Оттенки сверены с печатной палитрой. Цвет отдельных предметов остаётся предположением.'
+            prior=checked(row['pigment']['source'],job)
+            variants['prior']=dict(name='До палитры',path=quote(Path(os.path.relpath(prior,tmp)).as_posix()),
+                                   size=size,sha256=digest(prior),caption='До палитры и финальной проверки текста',quality=None)
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
-        data.append(dict(name=name,book=flow.book,kind='Авторский профиль '+RELEASE,note=hint,variants=variants))
+        data.append(dict(name=name,book=flow.book,kind='Авторский профиль '+release,note=hint,variants=variants))
     where=tmp/'Сравнить.html'
     if data:
         with where.open('x',encoding='utf-8') as stream:
