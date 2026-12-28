@@ -106,6 +106,7 @@ def main(args):
     flow.preserve_light=args.preserve_light
     flow.preserve_skin=args.preserve_skin
     flow.preserve_accents=args.preserve_accents
+    flow.preserve_groups=args.preserve_groups
     flow.selection_only=args.selection_only
     if args.pause:
         flow.pause()
@@ -136,6 +137,7 @@ def options():
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     parser.add_argument('--preserve-accents',action='store_true',help='Пропустить акценты на штриховке лица')
+    parser.add_argument('--preserve-groups',action='store_true',help='Только прежние строгие связи между портретами')
     return parser.parse_args()
 
 

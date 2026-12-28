@@ -24,11 +24,12 @@ from moss_book_flow import immutable,Pause,ADAPTER
 from moss_book_light import Highlights
 from moss_book_eyes import Eyes
 import moss_book_complexion as complexion
+import moss_book_witness as links
 import moss_book_paper as balloons
 from moss_book_scene import Panels
 from moss_wardrobe_index import Owners,Scans
 
-RELEASE='02.4'
+RELEASE='02.5'
 
 
 def fabric(job,table,ready):
@@ -54,7 +55,7 @@ def fabric(job,table,ready):
     return parts,goals
 
 
-def shades(job,ready,fields,stamp):
+def shades(job,ready,fields,stamp,expand=True):
     if len(ready)<2:
         return {},{},[]
     source=Scans(job/'fields')
@@ -68,11 +69,13 @@ def shades(job,ready,fields,stamp):
         loc=[k for k,r in enumerate(rows) if ids[r['page']]==i]
         hb.observe(source,i,pixels(checked(record['raw'],job),'RGB'),heads,loc,
                    fields,stamp,rows,subjects)
-    groups,_=hairs.groups(rows,dists,subjects)
+    groups,edges=hairs.groups(rows,dists,subjects)
     followers=hairs.followers(groups,rows,dists,subjects)
     colours=[hairs.palette(g,subjects) for g in groups]
     goals={j:c for g,c in zip(groups,colours) if c for j in g}
     goals.update({j:colours[v] for j,v in followers.items() if colours[v]})
+    if expand:
+        links.improve(source,ready,fields,stamp,ids,seq,rows,dists,subjects,goals,groups,edges)
     return subjects,goals,faces
 
 
@@ -80,8 +83,11 @@ def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None,repeat=None):
     """No transfer across ambiguous overlaps. All proposals must refer to the same unaltered image."""
     proposals=[]
     stats={}
+    extra=None
     if subjects:
         changed,mask,stats['hair']=hb.paint(raw,i,subjects,goals)
+        if any('links' in g for g in goals.values()):
+            extra=links.witness.contract(raw,changed,mask,stats['hair'],subjects,goals)
         if mask.any():
             proposals.append((1,changed,mask>0))
     if i in parts:
@@ -108,6 +114,11 @@ def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None,repeat=None):
         if mask.any():
             proposals.append((5,image,mask))
     marks=np.zeros(raw.shape[:2],np.uint8)
+    if extra is not None and extra.any():
+        # A newly recovered view must never displace a garment or a cover reference.
+        original=proposals[0][2]
+        for _,_,m in proposals[1:]:
+            original[extra&m]=False
     counts=np.zeros_like(marks)
     for _,_,m in proposals:
         counts+=m
@@ -116,6 +127,8 @@ def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None,repeat=None):
         active=m&(counts==1)
         out[active]=version[active]
         marks[active]=ident
+    if extra is not None:
+        marks[extra&(marks==1)]=12
     changed=marks>0
     ensure(np.array_equal(changed,np.any(out!=raw,axis=2)),'Неверная граница изменения цвета.')
     delta=0.
@@ -202,7 +215,8 @@ def context(flow,table,ready,targets):
     portraits=portrait_proposals(flow,table,ready,fields)
     multiple=len(ready)>1 or portraits or complexion.available(flow,ADAPTER)
     stamp=digest(fields/'setup.json') if multiple else None
-    subjects,tones,faces=shades(job,ready,fields,stamp)
+    expand=not getattr(flow,'preserve_groups',False)
+    subjects,tones,faces=shades(job,ready,fields,stamp,expand)
     parts,goals=fabric(job,table,ready)
     proof=balloons.recipe()
     panels=Panels(job,table,ready)
@@ -210,9 +224,11 @@ def context(flow,table,ready,targets):
     eyes=Eyes(lights,fields,stamp,flow.poll)
     skin=complexion.Complexion(flow,ADAPTER,table,ready,fields,stamp)
     flow.skin_notes={}
+    flow.link_notes={}
     flow.light_notes={}
     flow.eye_notes={}
     config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
+                links=links.signatures() if expand else [],
                 light=lights.config,eyes=eyes.config,skin=skin.config,
                 portrait=portraits,panels=panels.config,records=[ready[i] for i in sorted(ready)],
                 eligible=sorted(ready),
@@ -243,11 +259,17 @@ def context(flow,table,ready,targets):
             if known['notes'].get('eyes'):
                 eyes.verify(known['notes']['eyes'])
                 flow.eye_notes[i]=known['notes']['eyes']
+            if known['notes'].get('links'):
+                ensure(expand and 0<known['notes']['links']['pixels']==int((change==12).sum()),
+                       'Неверная запись о повторных ракурсах.')
+                flow.link_notes[i]=known['notes']['links']
+            else:
+                ensure(not (change==12).any(),'Перенос между ракурсами без подтверждения.')
             if skin.config:
                 skin.verify(known['notes']['complexion'],change)
                 flow.skin_notes[i]=known['notes']['complexion']
             else:
-                ensure(not (change>=10).any(),'Оттенки кожи без профиля.')
+                ensure(not ((change==10)|(change==11)).any(),'Оттенки кожи без профиля.')
             output[i]=known['result']
             continue
         prior=portraits.get(str(i))
@@ -260,6 +282,12 @@ def context(flow,table,ready,targets):
         image[paper>0]=protected[paper>0]
         mask[paper>0]=0
         mask[changed]=4
+        count=int((mask==12).sum())
+        if count:
+            selected=[n for n in stats['hair']['heads'] if n.get('proposed',{}).get('links') and n['pixels']]
+            ensure(selected,'Нет обоснования для переноса цвета.')
+            flow.link_notes[i]=stats['links']=dict(pixels=count,
+                cases=[dict(face=n['portrait'],proof=n['proposed']['links']) for n in selected])
         image,mask,art=lights.apply(i,gray,raw,image,mask,paper)
         if art:
             stats['lighting']=art
@@ -273,7 +301,7 @@ def context(flow,table,ready,targets):
             stats['complexion']=skin_note
             flow.skin_notes[i]=skin_note
         ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
-        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,12)])
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in range(1,13)])
         output[i]=save_result(place,ready[i],image,mask,stats)
     return output
 
@@ -335,6 +363,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['eyes']=flow.eye_notes[origin]
         if not paused and origin in getattr(flow,'skin_notes',{}):
             evidence[-1]['complexion']=flow.skin_notes[origin]
+        if not paused and origin in getattr(flow,'link_notes',{}):
+            evidence[-1]['links']=flow.link_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
@@ -405,6 +435,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' Оттенки кожи уточнены по кривой автора с сохранением светотени. Привязка фигуры оценочная.'
         if row.get('complexion',{}).get('hatching',{}).get('pixels'):
             hint+=' На штриховке лица добавлен оттенок из авторских образцов. Это гипотеза.'
+        if row.get('links'):
+            hint+=' Цвет волос сверялся по нескольким ракурсам из этой книги. Идентичность пока предположительная.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
