@@ -115,16 +115,20 @@ def render(job,opts):
     torch.set_num_threads(4)
     proof,tables=adapter(job,opts.run,opts.step)
     data=read(job/'set.json')
-    full=opts.group=='pages'
+    full=opts.group in ('pages','archive')
     require(not full or tables,'No base regeneration of actual pages')
     if not tables:
         require(opts.strength==1. and not opts.step,'Base comparison needs no options')
     if full:
-        items=list(enumerate(data['selection']))
+        catalogue=data['candidates' if opts.group=='archive' else 'selection']
+        items=list(enumerate(catalogue))
+        if opts.group=='archive':
+            require(bool(opts.indices),'Choose archive scans explicitly')
         if opts.indices:
             require(set(opts.indices).issubset({i for i,_ in items}),'No such selection index')
-        for _,item in items:
-            check_native(read(checked(item['proof'],ROOT/'Logs')))
+        for i,item in items:
+            if not opts.indices or i in opts.indices:
+                check_native(read(checked(item['proof'],ROOT/'Logs')))
         files=None
     else:
         items=[(i,r) for i,r in enumerate(data['pairs']) if r['group']==opts.group]
@@ -191,7 +195,7 @@ if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('job',type=Path)
     cli.add_argument('output',type=Path)
-    cli.add_argument('group',choices=('validation','test','pages'))
+    cli.add_argument('group',choices=('validation','test','pages','archive'))
     cli.add_argument('--indices',nargs='+',type=int)
     cli.add_argument('--run',type=Path)
     cli.add_argument('--step',type=int)

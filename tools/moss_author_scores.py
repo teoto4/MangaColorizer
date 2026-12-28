@@ -77,8 +77,10 @@ def examples(job,after,control=None,partial=False):
     setup=read(new/'setup.json')
     dataset=read(job/'set.json')
     require(setup['data']==digest(job/'set.json') and setup['proof'])
-    if setup['group']=='pages':
-        require(control is None and setup['indices']==list(range(len(dataset['selection']))))
+    full=setup['group'] in ('pages','archive')
+    if full:
+        selected=dataset['candidates' if setup['group']=='archive' else 'selection']
+        require(control is None and setup['indices']==list(range(len(selected))))
     else:
         old=local(job/'render',control)
         old_setup=read(old/'setup.json')
@@ -87,8 +89,8 @@ def examples(job,after,control=None,partial=False):
     for i in setup['indices']:
         if partial and not (new/str(i)/'accepted.json').is_file():
             continue
-        if setup['group']=='pages':
-            row=dataset['selection'][i]
+        if full:
+            row=selected[i]
             ref=checked(row['raw'],ROOT/'Logs')
             mark=read(checked(row['proof'],ROOT/'Logs'))
             require(mark['sha256']==row['raw']['sha256'] and mark['source']==row['scan']['sha256'])
