@@ -1,4 +1,4 @@
-"""Verify a bright inset against a same-page portrait and the book's own cover. CPU by default."""
+"""Verify a bright inset against a page or its neighbours and the book's own cover."""
 import argparse
 from contextlib import nullcontext
 import os
@@ -54,7 +54,8 @@ def refine(net,gray,rgb,box,head,stop):
     return fields
 
 
-def paint(sc,i,owners,rgb,records,links,rows,dists,bank,reference,exclusions,curve,parses,net,stop):
+def paint(sc,i,owners,rgb,records,links,rows,dists,bank,reference,exclusions,curve,parses,net,stop,
+          cover,portrait):
     here={k:r for k,r in records.items() if r['index']==i}
     occupancy=np.zeros(rgb.shape[:2],np.uint16)
     for r in here.values():
@@ -69,6 +70,8 @@ def paint(sc,i,owners,rgb,records,links,rows,dists,bank,reference,exclusions,cur
     for j,r in here.items():
         anchor=light.witness(j,here,links,track)
         if not anchor:
+            anchor=light.neighbours(j,r,rows,links,track,dists,cover)
+        if not anchor:
             continue
         note=dict(portrait=j,witness=anchor,pixels=0,reason='missing tone')
         notes.append(note)
@@ -82,7 +85,8 @@ def paint(sc,i,owners,rgb,records,links,rows,dists,bank,reference,exclusions,cur
             continue
         dist=describe(gray,r,parses[j],bank)
         fields[f'dist_{j}']=dist
-        identity=light.decide(j,anchor['anchor'],track,rows,links,dists[:,j,:],dist,exclusions)
+        identity=light.decide(j,anchor.get('anchor'),track,rows,links,dists[:,j,:],dist,exclusions,
+                              adjacent=anchor.get('adjacent'),portrait=portrait)
         note.update(identity=identity,reason='identity')
         if not identity:
             continue
@@ -94,6 +98,8 @@ def paint(sc,i,owners,rgb,records,links,rows,dists,bank,reference,exclusions,cur
         mask=light.strands(r,owner,grid,parses[j],screen,colour)
         mask=light.edge_strands(gray[area],rgb[area],mask,owner,grid,parses[j],screen,colour,
                                 r['head']['figure'],r['rect'],gray.shape)
+        mask=light.fringe(gray[area],rgb[area],mask,owner,parses[j],screen,colour,
+                          r['head']['figure'],r['rect'],r['head']['head'])
         mask&=(occupancy[area]==r['mask'])
         for k,rival in enumerate(rows):
             if k!=j and rival['page']==rows[j]['page']:
@@ -128,7 +134,8 @@ def run(job,sc,people,fields,plans,trial,out,indices,gpu=False):
           and read(trial/'setup.json')['guide']==digest(plans/'setup.json'))
     book=sc.rows[indices[0]]['book']
     ref,_=covers.reference(sc,people,book,covers.excluded_pages(scan_plan))
-    check(ref and ref==scan_plan['reference'] and 'hair' in ref['tones'])
+    check(ref and 'hair' in ref['tones'] and (ref==scan_plan.get('reference') or
+          (scan_plan.get('standalone') and 'reference' not in scan_plan)))
     select=[]
     for key in ('cover','twin'):
         path=checked(ref[key],ROOT/'input')
@@ -162,6 +169,7 @@ def run(job,sc,people,fields,plans,trial,out,indices,gpu=False):
         print('No unambiguous colour portrait')
         return
     sheet=next(iter(seen.values()))
+    portrait=next(iter(seen))
     x,y,r,b=sheet['rect']
     curve=light.cover_curve(reference[y:b,x:r],sheet['core'],ref['tones']['hair']['ab'])
     if not curve:
@@ -200,7 +208,7 @@ def run(job,sc,people,fields,plans,trial,out,indices,gpu=False):
         check(not target.exists())
         parsed={positions[k['local']]:p for k,p in hb.evidence(fields,i,stamp,heads)}
         colour,labels,notes,tests=paint(sc,i,people,image,records,links,rows,dists,features,ref,
-                                      exclude,curve,parsed,load,stop)
+                                      exclude,curve,parsed,load,stop,sheet,portrait)
         write_result(target,i,spec,path,gray,source,colour,labels,notes,tests)
 
 

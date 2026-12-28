@@ -60,6 +60,46 @@ class InsetTests(unittest.TestCase):
         self.base[2,1]=.19
         self.assertIsNone(self.choice())
 
+    def adjoining(self):
+        rows=[dict(page=p,score=.89,figure=1,head=[2,2,214,224])
+              for p in (6,0,1,2,3,4,5,7,8,9,10,11,12,13,14,15)]
+        links={(r['page'],1):dict(track=10 if i<14 else 19) for i,r in enumerate(rows) if i}
+        base=np.full((4,len(rows),len(rows)),.107,'f')
+        normal=np.full((3,len(rows)),.049,'f')
+        normal[:,14:]=.109
+        item=dict(index=6,source=dict(light=196,dark=.04,support=4550),vector=np.float32([1,0]))
+        cover=dict(index=0,vector=np.float32([1,0]))
+        return rows,links,base,normal,item,cover
+
+    def test_require_both_neighbours_without_propagating_a_new_link(self):
+        rows,links,base,normal,subject,cover=self.adjoining()
+        def find():
+            return light.neighbours(0,subject,rows,links,10,base,cover)
+        self.assertEqual(find()['adjacent'],[6,7])
+        self.assertNotIn((6,1),links)
+        base[1,0,6]=.19
+        self.assertIsNone(find())
+        base[1,0,6]=.107
+        links[7,1]=dict(track=20)
+        self.assertIsNone(find())
+        links[7,1]=dict(track=10)
+        links[6,1]=dict(track=12)
+        self.assertIsNone(find())
+
+    def test_large_inset_veto_for_tie_cover_and_duplicate_pages(self):
+        rows,links,base,normal,subject,cover=self.adjoining()
+        def vote():
+            return light.decide(0,None,10,rows,links,base[:,0],normal,{0,1},adjacent=[6,7],portrait=1)
+        self.assertEqual(len(vote()['pages']),11)
+        normal[:,14:]=.065
+        self.assertIsNone(vote())
+        normal[:,14:]=.109
+        normal[0,1]=.13
+        self.assertIsNone(vote())
+        normal[0,1]=.049
+        rows[12]['page']=rows[13]['page']=10
+        self.assertIsNone(vote())
+
     def test_tone_change_for_identity_does_not_change_scan(self):
         scan=np.full((230,220),213,'u1')
         votes=np.zeros((4,230,220),'u1')
@@ -111,6 +151,35 @@ class InsetTests(unittest.TestCase):
         self.assertFalse(active[:11,:2].any())
         self.assertFalse(allow[:,:2].any())
 
+    def test_fine_votes_recover_broken_highlight_but_veto_foreign_face(self):
+        r={'rect':[0,0,90,90],'head':{'head':[0,0,90,90],'figure':1},'core':np.ones((90,90),bool)}
+        owner=np.ones((90,90),'u1')
+        grid=np.zeros((90,90,4),'f')
+        grid[:,:,0]=.60
+        raw=np.full((4,90,90),3,'u1')
+        extra=raw[:2].copy()
+        region=np.s_[30:50,25:45]
+        self.assertTrue(light.strands(r,owner,grid,raw,extra,extra)[region].all())
+        raw[:,region[0],region[1]]=0
+        self.assertFalse(light.strands(r,owner,grid,raw,extra,extra)[region].any())
+
+    def test_fringe_respects_ink_skin_and_foreign_ownership(self):
+        gray=np.full((110,110),164,'u1')
+        rgb=np.full((110,110,3),[181,107,48],'u1')
+        votes=np.full((4,110,110),3,'u1')
+        owner=np.ones(gray.shape,'u1')
+        mask=np.zeros(gray.shape,bool)
+        mask[:,:58]=True
+        owner[:22,58:]=2
+        votes[:,22:54,58:]=1
+        rgb[54:80,58:]=[47,94,164]
+        gray[:,60]=0
+        out=light.fringe(gray,rgb,mask,owner,votes,votes[:2],votes[:2],1,[0,0,110,110],[0,0,110,110])
+        self.assertTrue(out[80:,58:60].all())
+        self.assertFalse(out[:80,58:].any())
+        self.assertFalse(out[:,60:].any())
+        self.assertFalse(mask[:,58:].any())
+
     def test_curve_uses_tone_and_preserves_ink_and_paper(self):
         shape=(100,150)
         lab=np.zeros((*shape,3),'f')
@@ -137,6 +206,12 @@ class InsetTests(unittest.TestCase):
         self.assertFalse(moved[~mask].any())
         self.assertFalse(moved[:,[0,-1]].any())
         self.assertGreater(out[35,80,2],out[35,80,0])
+        self.assertGreater(info['compressed'],0)
+        rgb[70:80,20:110]=[255,245,190]
+        out,info=light.colour(rgb,mask,curve)
+        self.assertGreater(int(out[75,65,2]),int(out[75,65,0]))
+        self.assertLessEqual(info['max_light'],.54)
+        self.assertTrue(np.all(out[:,-1]==255))
 
 
 if __name__=='__main__':

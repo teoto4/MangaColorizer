@@ -89,13 +89,19 @@ def pinned_gallery(source,study):
     return profile
 
 
-def prepare(home,source,owners,study,indices,screen=False,layered=False,library=None,portable=False):
+def prepare(home,source,owners,study,indices,screen=False,layered=False,library=None,portable=False,
+            standalone=False):
     start=time.monotonic()
     cv2.setNumThreads(3)
     w.check(indices and set(indices)<=set(owners.inputs) and len(indices)==len(set(indices)))
     home.mkdir(exist_ok=True,parents=True)
     metadata=(pinned_gallery if portable else freeze_gallery)(source,study)
     archive=read(checked(metadata['study'],ROOT/'models/moss-author'))
+    if standalone:
+        w.check(portable and library is None)
+        # Study provenance is still verified. Paths in its historical comparison
+        # catalogue are not a prerequisite for a fresh book after recovery.
+        archive={'candidates':[]}
     if library:
         extra=freeze_candidates(library,{source.rows[i]['book'] for i in indices})
         archive['candidates'].extend(extra)
@@ -104,6 +110,8 @@ def prepare(home,source,owners,study,indices,screen=False,layered=False,library=
               pose=limbs.pose.DIGEST,tool=digest(Path(__file__)))
     if library:
         lock['extra']=entry(library/'assembly.json')
+    if standalone:
+        lock['standalone']=True
     setup=home/'setup.json'
     if setup.exists():
         w.check(read(setup)==lock)
@@ -112,6 +120,8 @@ def prepare(home,source,owners,study,indices,screen=False,layered=False,library=
     seal=digest(setup)
     books={}
     for i in indices:
+        if (home.parent/'STOP').exists() or (home/'STOP').exists():
+            return
         row=source.rows[i]
         w.check(row['sha256'] not in metadata['train'])
         book=row['book']
@@ -157,9 +167,10 @@ if __name__=='__main__':
     cli.add_argument('--layered',action='store_true',help='Do not colour dark jackets and light shirts as one item')
     cli.add_argument('--library',type=Path,help='Additional verified native MOSS comparisons')
     cli.add_argument('--portable',action='store_true',help='Use verified swatches without the training images')
+    cli.add_argument('--standalone',action='store_true',help='Do not open comparison runs from the training machine')
     opts=cli.parse_args()
     base=local(ROOT/'Logs',opts.job)
     scans=Scans(local(base,opts.maps))
     people=Owners(scans,local(base,opts.owners))
     prepare(local(base,opts.output),scans,people,local(ROOT/'models/moss-author',opts.author),opts.indices,
-            opts.screen,opts.layered,local(ROOT/'Logs',opts.library) if opts.library else None,opts.portable)
+            opts.screen,opts.layered,local(ROOT/'Logs',opts.library) if opts.library else None,opts.portable,opts.standalone)

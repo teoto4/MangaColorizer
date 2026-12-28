@@ -1,0 +1,367 @@
+"""Resolve colour from accepted MOSS outputs only. Archive no edits to originals or user feedback."""
+from pathlib import Path
+from collections import defaultdict
+import os
+import shutil
+import sys
+from urllib.parse import quote
+from uuid import uuid4
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'engine'),str(ROOT/'tools')]
+import numpy as np
+from PIL import Image
+import cv2
+from mip import cloth_balance as balance,cloth_hair as hairs,cloth_book as bk,cloth_colour
+from mip.cloth_book import ensure,child
+from mip.runtime import digest,fingerprint
+from moss_author_set import entry,checked,read,write
+from moss_author_scores import pixels
+from moss_continuity_publish import pack,last_pass
+import moss_hair_balance as hb
+import moss_chapter_balance as cb
+from moss_book_flow import immutable,Pause
+import moss_book_paper as balloons
+from moss_wardrobe_index import Owners,Scans
+
+
+def fabric(job,table,ready):
+    observed=[]
+    parts={}
+    owner=set()
+    for i,rec in ready.items():
+        row=table[i]
+        if not row['policy']:
+            continue
+        signature,clips=cb.load(job,job/row['render'],job/row['controls'],i)
+        ensure(signature['raw']==rec['raw'] and signature['scan']==rec['scan'] and
+               signature['source']==rec['source'],'Ошибочная связь с одеждой.')
+        owner.add(signature['owners'])
+        parts[i]=(signature,clips)
+        observed.extend((key,rec['source']['sha256'],o) for _,key,o in clips)
+    ensure(len(owner)<=1,'Смешаны разные индексы персонажей.')
+    goals=balance.consensus(observed)
+    for k in list(goals):
+        witnesses=[{tuple(pair) for pair in obs['witnesses']} for label,_,obs in observed if label==k and obs]
+        if any(not x&y for j,x in enumerate(witnesses) for y in witnesses[j+1:]):
+            del goals[k]
+    return parts,goals
+
+
+def shades(job,ready,fields,stamp):
+    if len(ready)<2:
+        return {},{},[]
+    source=Scans(job/'fields')
+    people=Owners(source,job/'people')
+    ids,seq,rows,dists,faces=hb.chapter(source,people,list(ready))
+    subjects={}
+    for i,record in ready.items():
+        gray=checked(record['scan'],job)
+        ensure(np.array_equal(source.image(i),pixels(gray,'L')),'Изменился исходник при согласовании.')
+        heads=seq[ids.index(i)][0]['heads']
+        loc=[k for k,r in enumerate(rows) if ids[r['page']]==i]
+        hb.observe(source,i,pixels(checked(record['raw'],job),'RGB'),heads,loc,
+                   fields,stamp,rows,subjects)
+    groups,_=hairs.groups(rows,dists,subjects)
+    followers=hairs.followers(groups,rows,dists,subjects)
+    colours=[hairs.palette(g,subjects) for g in groups]
+    goals={j:c for g,c in zip(groups,colours) if c for j in g}
+    goals.update({j:colours[v] for j,v in followers.items() if colours[v]})
+    return subjects,goals,faces
+
+
+def combine(i,raw,subjects,goals,parts,fabric_goals,inset=None):
+    """No transfer across ambiguous overlaps. All proposals must refer to the same unaltered image."""
+    proposals=[]
+    stats={}
+    if subjects:
+        changed,mask,stats['hair']=hb.paint(raw,i,subjects,goals)
+        if mask.any():
+            proposals.append((1,changed,mask>0))
+    if i in parts:
+        signature,clips=parts[i]
+        labels=pixels(checked(signature['label']),'L')
+        selected=raw.copy()
+        stats['cloth']=[]
+        for key,k,obs in clips:
+            if k not in fabric_goals or not obs:
+                continue
+            selected,amount=balance.correct(selected,labels==key,obs,fabric_goals[k])
+            stats['cloth'].append(dict(key=key,track=k[1],goal=fabric_goals[k],**amount))
+        mask=np.any(selected!=raw,axis=2)
+        if mask.any():
+            proposals.append((2,selected,mask))
+    if inset is not None:
+        ensure(inset.shape==raw.shape,'Различаются размеры двух портретов.')
+        proposals.append((3,inset,np.any(inset!=raw,axis=2)))
+    marks=np.zeros(raw.shape[:2],np.uint8)
+    counts=np.zeros_like(marks)
+    for _,_,m in proposals:
+        counts+=m
+    out=raw.copy()
+    for ident,version,m in proposals:
+        active=m&(counts==1)
+        out[active]=version[active]
+        marks[active]=ident
+    changed=marks>0
+    ensure(np.array_equal(changed,np.any(out!=raw,axis=2)),'Неверная граница изменения цвета.')
+    delta=0.
+    if changed.any():
+        labs=[cloth_colour.linear_lab(pic[changed][None])[0,:,0] for pic in (out,raw)]
+        delta=float(np.max(np.abs(labs[0]-labs[1])))
+        ensure(delta<=.581,'Согласование изменило светлоту.')
+    stats.update(changes=[int((marks==k).sum()) for k in (1,2,3)],conflicts=int((counts>1).sum()),
+                 max_light=round(delta,5))
+    return out,marks,stats
+
+
+def save_result(dest,record,out,marks,stats):
+    stage=dest.parent/('.partial-'+uuid4().hex)
+    stage.mkdir(exist_ok=False)
+    def save(name,image):
+        with (stage/name).open('xb') as f:
+            Image.fromarray(image).save(f,format='PNG')
+        return dict(file=(dest/name).relative_to(ROOT).as_posix(),sha256=digest(stage/name))
+    result=save('colour.png',out) if marks.any() else record['raw']
+    write(stage/'ready.json',dict(record=record,notes=stats,
+         result=result,changes=save('changes.png',marks)))
+    ensure(not dest.exists(),'Файлы уже существуют.')
+    stage.rename(dest)
+    return result
+
+
+def portrait_proposals(flow,table,ready,fields):
+    job=flow.job
+    evidence={}
+    extra=set()
+    by_run=defaultdict(list)
+    # A panel can contain a verifiable portrait even without a verifiable
+    # garment. The cover must still belong to this particular volume.
+    fallback=None
+    checked_cover=False
+    for i in ready:
+        row=table[i]
+        guides=read(job/row['fields']/'setup.json')
+        ref=guides.get('reference')
+        if not ref and guides.get('standalone'):
+            if not checked_cover:
+                from moss_cover_plan import reference,excluded_pages
+                blocked=excluded_pages(guides)
+                hashes={r['scan']['sha256'] for r in flow.rows}
+                if len(hashes)>=3 and not hashes.intersection(blocked):
+                    source=Scans(job/'fields')
+                    fallback,_=reference(source,Owners(source,job/'people'),flow.book,blocked)
+                checked_cover=True
+            ref=fallback
+        if ref and 'hair' in ref['tones']:
+            if ready[i]['source']['sha256'] in {ref[k]['sha256'] for k in ('cover','twin')}:
+                continue
+            for key in ('cover','twin'):
+                matches=[k for k,r in enumerate(flow.rows) if r['scan']['sha256']==ref[key]['sha256']]
+                ensure(matches,'Обложка не из этой книги.')
+                extra.add(matches[0])
+            by_run[row['render']].append(i)
+    if len(ready)>1 or extra:
+        flow.run('hair_fields',job.name,'fields','people',fields.name,*sorted(set(ready)|extra),'--gpu')
+    for run,numbers in by_run.items():
+        guide=table[numbers[0]]['fields']
+        signature=fingerprint([digest(ROOT/v) for v in ('tools/moss_cover_inset.py',
+             'engine/mip/cloth_relight.py','engine/mip/cloth_hair.py','tools/moss_hair_balance.py',
+             'engine/mip/cloth_cast.py','tools/moss_cover_plan.py','engine/mip/cloth_colour.py')])
+        target='inset-'+run+'-'+signature[:12]
+        flow.run('cover_inset',job.name,'fields','people',fields.name,guide,run,target,*numbers,'--gpu')
+        for i in numbers:
+            receipt=job/target/str(i)/'ready.json'
+            if not receipt.exists():
+                continue
+            rec=ready[i]
+            path,signature=last_pass(job/target,i,checked(rec['scan'],job),checked(rec['raw'],job),
+                                     job,'inset',job/run)
+            evidence[str(i)]=dict(image=entry(path),receipt=signature)
+    return evidence
+
+
+def context(flow,table,ready,targets):
+    """A single palette history for this volume. Different sampler branches share confirmed source IDs."""
+    job=flow.job
+    fields=job/'portraits'
+    portraits=portrait_proposals(flow,table,ready,fields)
+    multiple=len(ready)>1 or portraits
+    stamp=digest(fields/'setup.json') if multiple else None
+    subjects,tones,faces=shades(job,ready,fields,stamp)
+    parts,goals=fabric(job,table,ready)
+    proof=balloons.recipe()
+    config=dict(version=bk.VERSION,recipe=digest(Path(__file__)),index=faces,fields=stamp,paper=proof,
+                portrait=portraits,records=[ready[i] for i in sorted(ready)],targets=sorted(targets),
+                controls=[entry(fields/f'{i:04d}.json') for i in sorted(ready)] if multiple else [],
+                code=[digest(Path(m.__file__)) for m in (balance,hairs,cb,hb,cloth_colour)])
+    root=job/('context-'+fingerprint(config)[:16])
+    root.mkdir(exist_ok=True)
+    immutable(root/'setup.json',config)
+    output={}
+    for i in targets:
+        if flow.poll():
+            raise Pause()
+        place=root/str(i)
+        raw=pixels(checked(ready[i]['raw'],job),'RGB')
+        if (place/'ready.json').is_file():
+            known=read(place/'ready.json')
+            ensure(known['record']==ready[i],'Изменился контекст страницы.')
+            sample=pixels(checked(known['result'],job),'RGB')
+            change=pixels(checked(known['changes'],place),'L')
+            ensure(np.array_equal(change>0,np.any(raw!=sample,2)),'Не совпадает запись границ.')
+            if known['notes'].get('paper'):
+                checked(known['notes']['paper'],job)
+            ensure(not (change==4).any() or np.all(sample[change==4]==
+                   pixels(checked(ready[i]['scan'],job),'L')[change==4,None]),'Изменилась бумага.')
+            output[i]=known['result']
+            continue
+        prior=portraits.get(str(i))
+        extra=pixels(checked(prior['image'],job),'RGB') if prior else None
+        image,mask,stats=combine(i,raw,subjects,tones,parts,goals,extra)
+        gray=pixels(checked(ready[i]['scan'],job),'L')
+        paper,info,receipt=balloons.assess(job,ready[i]['scan'],gray,proof,flow.poll)
+        protected,changed,audit=balloons.paper.preserve(gray,raw,paper,info)
+        # A confirmed region of paper has priority over colour hints.
+        image[paper>0]=protected[paper>0]
+        mask[paper>0]=0
+        mask[changed]=4
+        ensure(np.array_equal(mask>0,np.any(image!=raw,2)),'Неверная граница защиты бумаги.')
+        stats.update(paper=receipt,restored=audit,changes=[int((mask==k).sum()) for k in (1,2,3,4)])
+        output[i]=save_result(place,ready[i],image,mask,stats)
+    return output
+
+
+def letters(flow,ready,pages):
+    job=flow.job
+    doc=dict(pages=[dict(index=i,scan=ready[i]['scan'],input=pages[i]) for i in sorted(pages)])
+    name='paper-'+fingerprint(dict(doc=doc,ink=digest(ROOT/'engine/mip/cloth_lettering.py'),
+                                   worker=digest(ROOT/'tools/moss_letter_proof.py')))[:18]
+    plan=job/(name+'.json')
+    immutable(plan,doc)
+    if not flow.run('letter_proof',job.name,plan.name,name,optional=True):
+        return pages,{}
+    output={}
+    notes={}
+    for i,src in pages.items():
+        result,signature=last_pass(job/name,i,checked(ready[i]['scan'],job),checked(src,job),job,'lettering',job)
+        output[i]=entry(result)
+        rec=read(job/name/str(i)/'ready.json')['notes']
+        notes[i]=dict(proof=signature,**{k:rec[k] for k in ('verified','before','after','pixels','rollback')})
+    return output,notes
+
+
+def preserved(path):
+    with Image.open(path) as im:
+        return np.asarray(im.convert('RGB'))
+
+
+def export(flow,selected,refs,ready,prepared,ocr,paused=False):
+    """Publish only complete pages. Keep user-owned PNGs outside caches and never replace them."""
+    job=flow.job
+    evidence=[]
+    skipped=[]
+    for i in selected:
+        row=flow.rows[i]
+        scan=row['scan']
+        src=child(child(ROOT/'input',flow.book),Path(scan['file']).name)
+        source=entry(src)
+        ensure(source['sha256']==scan['sha256'],'Во время работы изменился оригинал '+src.name)
+        if row['mode']=='preserve':
+            evidence.append(dict(index=i,source=source,preserve=True,name=scan['name'],size=scan['size']))
+            continue
+        if row['mode']!='native':
+            skipped.append(dict(index=i,name=src.name,reason='oversize'))
+            continue
+        origin=refs[i]
+        if origin not in prepared:
+            ensure(paused,'Пропущен результат '+src.name)
+            skipped.append(dict(index=i,name=src.name,reason='paused'))
+            continue
+        proof=ready[origin]
+        ensure(proof['source']['sha256']==source['sha256'],'Подмена оригинала.')
+        evidence.append(dict(index=i,origin=origin,source=source,name=scan['name'],size=scan['size'],preserve=False,
+                    scan=proof['scan'],raw=proof['raw'],result=prepared[origin],receipt=proof['record'],
+                    seconds=proof['seconds'],peak=proof['peak'],type=ocr.get(origin)))
+    if not evidence:
+        return None
+    status='пауза' if paused else 'проверка' if skipped else 'готово'
+    doc=dict(version=bk.VERSION,adapter=flow.adapter,book=flow.book,pages=evidence,
+             selected=selected,skipped=skipped,paused=paused)
+    stem='MOSS 02.1 — '+flow.book[:54]+' — '+status+' '+fingerprint(doc)[:10]
+    dest=child(ROOT/'Result',stem)
+    if dest.exists():
+        verify_album(dest,doc)
+        return dest
+    tmp=child(ROOT/'Result','.moss-'+uuid4().hex)
+    tmp.mkdir()
+    target=tmp/'Готовые'
+    target.mkdir()
+    data=[]
+    outputs=[]
+    for row in evidence:
+        src=checked(row['source'],ROOT/'input')
+        final=child(target,row['name']+'.png')
+        if row['preserve']:
+            with Image.open(src) as im:
+                if im.format=='PNG':
+                    with src.open('rb') as raw,final.open('xb') as f:
+                        shutil.copyfileobj(raw,f)
+                else:
+                    with final.open('xb') as f:
+                        im.convert('RGB').save(f,format='PNG')
+            ensure(np.array_equal(preserved(final),preserved(src)),'Не совпадает цветной оригинал.')
+        else:
+            original=checked(row['result'],job)
+            with original.open('rb') as raw,final.open('xb') as f:
+                shutil.copyfileobj(raw,f)
+            ensure(digest(final)==row['result']['sha256'],'Ошибка при копировании PNG.')
+        size=row['size']
+        outputs.append(dict(file=final.name,sha256=digest(final),size=size))
+        if row['preserve']:
+            continue
+        variants={}
+        name=row['name']
+        for k,title,image in [('scan','Монохромный скан',checked(row['scan'],job)),
+                              ('raw','MOSS · до согласования',checked(row['raw'],job)),
+                              ('final','Готовая страница',final)]:
+            if k=='raw' and row['raw']['sha256']==row['result']['sha256']:
+                continue
+            with Image.open(image) as pic:
+                ensure(list(pic.size)==size and pic.format=='PNG','Не подтверждён размер готовой страницы.')
+            path=quote(Path(os.path.relpath(image,tmp)).as_posix())
+            variants[k]=dict(name=title,path=path,size=size,sha256=digest(image),
+                             caption=f'{size[0]} × {size[1]}   ·   {title}',quality=None)
+        hint='Цвет получен одним проходом MOSS с авторским профилем. Сравнение использует локальные файлы в Logs.'
+        if row['type'] and row['type']['verified']:
+            info=row['type']
+            hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."
+        data.append(dict(name=name,book=flow.book,kind='Авторский профиль 02.1',note=hint,variants=variants))
+    where=tmp/'Сравнить.html'
+    if data:
+        with where.open('x',encoding='utf-8') as stream:
+            stream.write(pack([dict(name='Страницы',pages=data,left='scan')]))
+    write(tmp/'receipt.json',dict(meta=doc,files=outputs,gallery=digest(where) if data else None))
+    verify_album(tmp,doc)
+    ensure(not dest.exists() and dest.parent==tmp.parent==(ROOT/'Result').resolve(),'Результат уже существует.')
+    tmp.rename(dest)
+    verify_album(dest,doc)
+    return dest
+
+
+def verify_album(dest,meta):
+    record=read(dest/'receipt.json')
+    ensure(record['meta']==meta and len(record['files'])==len(meta['pages']),'Проверьте имя результата.')
+    if record['gallery']:
+        ensure(digest(dest/'Сравнить.html')==record['gallery'],'Галерея была изменена.')
+    for item,row in zip(record['files'],meta['pages']):
+        path=child(dest/'Готовые',item['file'])
+        ensure(item['file']==row['name']+'.png' and digest(path)==item['sha256'],'Готовая страница отредактирована.')
+        with Image.open(path) as result:
+            ensure(list(result.size)==item['size']==row['size'] and result.format=='PNG',
+                   'Сохранён неверный размер страницы.')
+        if row['preserve']:
+            ensure(np.array_equal(preserved(path),preserved(checked(row['source'],ROOT/'input'))),
+                   'Изменена цветная обложка.')
+        else:
+            ensure(item['sha256']==row['result']['sha256'],'Изменена раскраска.')

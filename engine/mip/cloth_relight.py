@@ -64,24 +64,63 @@ def witness(j,subjects,links,track):
         return options[0]
 
 
-def decide(j,anchor,track,rows,links,unmodified,normal,exclude):
+def neighbours(j,record,rows,links,track,distances,cover):
+    """A second independent route for a large inset between two confirmed appearances.
+
+    Never transfer when a different person was identified in the candidate.
+    No transitive merge between profiles. The candidate must still match the
+    unmodified faces and the cover directly in decide().
+    """
+    row=rows[j]
+    light=record['source']
+    if (row['score']<.78 or not row['figure'] or _track(row,links) is not None
+            or light['light']<168 or light['dark']>.18 or light['support']<2000 or
+            _size(row['head'])<38500 or cover['index']==record['index']):
+        return
+    similarity=float(cover['vector']@record['vector'])
+    if similarity<.70:
+        return
+    context=[]
+    for p in (row['page']-1,row['page']+1):
+        hits=sorted((float(distances[1,j,k]),k) for k,r in enumerate(rows)
+                    if r['page']==p and _track(r,links)==track and r['score']>=.65)
+        if not hits or hits[0][0]>.138:
+            return
+        context.append(hits[0][1])
+    return dict(adjacent=context,texture=round(similarity,5))
+
+
+def decide(j,anchor,track,rows,links,unmodified,normal,exclude,*,adjacent=None,portrait=None):
     """Require independent page support and reject a near-tie between different cores.
 
     All unmodified raw views, including the face-only descriptor, retain a veto.
     No vote from the target, its own page, the colour cover or its twin.
     """
-    check(0<=j<len(rows) and 0<=anchor<len(rows) and j!=anchor and track>0 and
+    check(0<=j<len(rows) and track>0 and
           unmodified.shape==(4,len(rows)) and normal.shape==(3,len(rows)) and
           np.isfinite(unmodified).all() and np.isfinite(normal).all())
     q=rows[j]
-    other=rows[anchor]
-    check(q['page']==other['page'] and _track(other,links)==track and _track(q,links) is None)
+    check(_track(q,links) is None)
     if q['page'] in exclude:
         return
     votes=np.median(normal,axis=0)
-    if (unmodified[1,anchor]>.134 or unmodified[:,anchor].max()>.17 or
-            votes[anchor]>.067 or normal[:,anchor].max()>.095):
-        return
+    if adjacent is not None:
+        check(anchor is None and len(adjacent)==2 and portrait is not None and
+              0<=portrait<len(rows) and rows[portrait]['page'] in exclude)
+        if (votes[portrait]>.089 or normal[:,portrait].max()>.122 or unmodified[1,portrait]>.16 or
+                any(rows[k]['page']!=q['page']+d or _track(rows[k],links)!=track or
+                    rows[k]['page'] in exclude or unmodified[1,k]>.138 or votes[k]>.097
+                    for d,k in zip((-1,1),adjacent))):
+            return
+        source=portrait
+    else:
+        check(anchor is not None and 0<=anchor<len(rows) and j!=anchor)
+        other=rows[anchor]
+        check(q['page']==other['page'] and _track(other,links)==track)
+        if (unmodified[1,anchor]>.134 or unmodified[:,anchor].max()>.17 or
+                votes[anchor]>.067 or normal[:,anchor].max()>.095):
+            return
+        source=anchor
     pool={}
     for k,r in enumerate(rows):
         if r['page'] in exclude or r['page']==q['page'] or r['score']<.55:
@@ -98,11 +137,13 @@ def decide(j,anchor,track,rows,links,unmodified,normal,exclude):
         return float(np.median([d for d,_ in by_page[:3]]))
     winners=pool.get(track,{})
     good=[(int(p),k) for p,(d,k) in winners.items() if d<.073 and normal[:,k].max()<.109]
-    if len(good)<5:
+    if len(good)<(10 if adjacent is not None else 5):
         return
     best=score(winners)
     rivals=[score(group) for key,group in pool.items() if key!=track and len(group)>=2]
     if best>.063 or (rivals and min(rivals)<best+.013):
+        return
+    if adjacent is not None and (best>.053 or (rivals and min(rivals)<best+.023)):
         return
     # A missing track is not permission to pick whichever cover looks appealing.
     # Require the face-only view to match several of these same pages independently.
@@ -111,7 +152,7 @@ def decide(j,anchor,track,rows,links,unmodified,normal,exclude):
         return
     return dict(pages=[p for p,k in good],heads=[k for p,k in good],face_pages=[p for p,k in same],
                 score=round(best,5),alternative=round(min(rivals),5) if rivals else None,
-                face=round(float(unmodified[1,anchor]),5),median=round(float(votes[anchor]),5))
+                face=round(float(unmodified[1,source]),5),median=round(float(votes[source]),5))
 
 
 def structure(gray,rgb,where):
@@ -152,7 +193,10 @@ def strands(subject,owner,grid,raw,screen,coloured):
     main=visible&belong&(v>0)&(p>0)&(d>-.12)&(v+p+n>=3)
     inside=visible&belong&(d>.16)&(skin<2)&(((p>=1)&(v+p+n>=3))|((d>.31)&(p>=2)))
     permitted=visible&belong&(d>.39)&(skin==0)&(p>=1)
-    candidate=(main|inside|permitted)&(skin<3)
+    # A coarse patch may straddle a fringe and a face. Require original
+    # support plus three out of four scaled views before lifting its veto.
+    fine=visible&belong&(v+p>=3)&(n>=1)&(skin==0)
+    candidate=(main|inside|permitted|fine)&(skin<3)
     cnt,parts,stats,_=cv2.connectedComponentsWithStats(candidate.astype('uint8'),connectivity=8)
     hits=np.bincount(parts[subject['core']&candidate],minlength=cnt)
     keep=hits>max(75,.0015*subject['core'].sum())
@@ -222,12 +266,31 @@ def colour(rgb,mask,curve):
     new=a.copy()
     l=a[:,0]
     fall=cv2.distanceTransform(mask.astype('uint8'),cv2.DIST_L2,3)[mask]
-    alpha=np.clip((l-6.)/11,0,1)*np.clip((98.-l)/9,0,1)*np.clip(.19+fall/3,0,1)
+    alpha=np.clip((l-6.)/11,0,1)*np.clip(.26+fall/2.5,0,1)
+    alpha*=np.clip((100.-l)*.25+np.linalg.norm(a[:,1:],axis=1)*.34,0,1)
     new[:,1:]=a[:,1:]+(wanted-a[:,1:])*alpha[:,None]
-    color=np.uint8(np.clip(np.rint(cv2.cvtColor(new[None],cv2.COLOR_LAB2RGB)[0]*255),0,255))
+    # Saturated blue highlights in particular go out of gamut long before
+    # yellow at the same L*. Reduce chroma along the intended hue instead
+    # of leaving isolated islands of the previous material colour.
+    color=rgb[mask].copy()
+    pending=alpha>.02
+    compressed=0
+    for scale in (1.,.85,.68,.5,.36,.25,.16,.09,.04,0.):
+        idx=np.flatnonzero(pending)
+        if not len(idx):
+            break
+        sample=new[idx].copy()
+        sample[:,1:]*=scale
+        values=np.uint8(np.clip(np.rint(cv2.cvtColor(sample[None],cv2.COLOR_LAB2RGB)[0]*255),0,255))
+        observed=linear_lab(values[None])[0]
+        fits=(np.abs(observed[:,0]-sample[:,0])<.54)&(np.linalg.norm(observed[:,1:]-sample[:,1:],axis=1)<2.2)
+        color[idx[fits]]=values[fits]
+        pending[idx[fits]]=False
+        if scale<1.:
+            compressed+=int(fits.sum())
     after=linear_lab(color[None])[0]
     delta=np.abs(after[:,0]-l)
-    safe=(delta<.54)&(alpha>.02)
+    safe=(delta<.54)&(alpha>.02)&~pending
     if int(safe.sum())<500:
         return rgb.copy(),dict(pixels=0,reason='out of gamut')
     output=rgb.copy()
@@ -236,7 +299,7 @@ def colour(rgb,mask,curve):
     output[mask]=values
     changed=np.any(output!=rgb,axis=2)
     check(not (changed&~mask).any())
-    return output,dict(pixels=int(changed.sum()),max_light=round(float(delta[safe].max()),5),
+    return output,dict(pixels=int(changed.sum()),max_light=round(float(delta[safe].max()),5),compressed=compressed,
         before=before.tolist(),after=np.median(after[safe,1:],axis=0).tolist(),levels=light.round(4).tolist())
 
 
@@ -280,3 +343,50 @@ def edge_strands(gray,rgb,where,owner,grid,raw,screen,coloured,person,rect,size)
         add=area&anchor[:,None]&ok.all(1)[:,None]
         strip(out)[add]=True
     return out
+
+
+def fringe(gray,rgb,where,owner,raw,screen,coloured,person,rect,head):
+    """Reconnect short gaps at the boundary of an already matched hair mass.
+
+    A hue match by itself is insufficient. Work inside the head and require
+    affirmative parser votes, an unbroken path, and no competing owner.
+    """
+    check(gray.shape==where.shape==owner.shape==raw.shape[1:]==screen.shape[1:]==coloured.shape[1:]
+          and where.dtype==bool and rgb.shape==(*gray.shape,3))
+    x,y,r,b=rect
+    l,t,u,a=head
+    h,w=a-t,u-l
+    check((b-y,r-x)==where.shape and h>0 and w>0)
+    if where.sum()<650:
+        return where.copy()
+    lab=linear_lab(rgb)
+    anchors=where&(lab[:,:,0]>30)&(lab[:,:,0]<89)&((raw==3).sum(0)>=2)
+    if anchors.sum()<640:
+        return where.copy()
+    ab=np.median(lab[anchors,1:],axis=0)
+    chroma=float(np.linalg.norm(ab))
+    if chroma<13.:
+        return where.copy()
+    unit=ab/chroma
+    power=np.linalg.norm(lab[:,:,1:],axis=2)
+    angle=(lab[:,:,1:]@unit)/np.maximum(power,1.)
+    # An unstable hue cannot safely bridge an interruption in the mask.
+    if np.median(angle[anchors])<.87:
+        return where.copy()
+    yy,xx=np.ogrid[y:b,x:r]
+    full=np.concatenate([raw,screen,coloured])
+    evidence=(full==3).sum(0)
+    blocker=(np.isin(full,[1,2,4,5,6,8,9,10]).sum(0)>=3)
+    gap=(xx>=l-.09*w)&(xx<=u+.085*w)&(yy>t-.09*h)&(yy<a+.05*h)
+    gap&=((owner==0)|(owner==person))&(evidence>=2)&~blocker
+    gap&=(power>max(14.,.45*chroma))&(angle>.86)&(lab[:,:,0]>23)&(gray>35)
+    radius=min(28,max(4,round(.038*min(h,w))))
+    new=where.copy()
+    for _ in range(radius):
+        before=new.sum()
+        new|=gap&(cv2.dilate(new.astype('u1'),np.ones((3,3),'u1'))>0)
+        if new.sum()==before:
+            break
+    if new.sum()>1.12*where.sum():
+        return where.copy()
+    return new
