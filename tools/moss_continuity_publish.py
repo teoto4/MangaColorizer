@@ -1,0 +1,198 @@
+"""Assemble a portable, offline comparison of verified MOSS renders. No generation or rescaling."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import sys
+from urllib.parse import quote
+from uuid import uuid4
+
+import cv2
+from PIL import Image
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'engine'),str(ROOT/'tools')]
+from mip.runtime import digest,local
+from moss_author_set import entry,checked,read,write
+from moss_author_scores import require,pixels,metrics,verified
+from moss_continuity_report import guided,stored
+from moss_context_compare import compare
+
+
+TEMPLATE=Path(__file__).with_name('moss_continuity_gallery.html')
+NAMES={'scan':'Скан','raw':'MOSS RAW','prior':'LoRA 01','model':'02 · до согласования',
+       'final':'LoRA 02','truth':'Оригинал в цвете','pilot':'Эксперимент'}
+DETAILS={'scan':'Монохромный вход','truth':'Авторский цвет · только для проверки',
+         'model':'До уточнения палитры','prior':'Сохранённая версия 01'}
+
+
+def pack(data):
+    template=TEMPLATE.read_text('utf-8')
+    require(template.count('/*DATA*/[]')==1)
+    payload=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+    return template.replace('/*DATA*/[]',payload.replace('<',r'\u003c').replace('>',r'\u003e'))
+
+
+def child(base,key):
+    require(isinstance(key,str) and key and key.strip()==key and
+            not any(c in key for c in r'\/:*?"<>|') and not key.endswith('.'))
+    target=local(base,Path(key))
+    require(target.parent==base.resolve() and target.name==key)
+    return target
+
+
+def legacy(library,src):
+    table=read(checked(read(library/'assembly.json')['pages'],library))
+    matched=[r for r in table if r['source']==src and not r['colour']]
+    require(len(matched)==1)
+    return checked(matched[0]['layers']['raw'],ROOT/'Logs')
+
+
+def balance(folder,index,src,scan,raw):
+    mark=read(folder/str(index)/'balance.json')
+    setup=folder/'setup.json'
+    require(mark['index']==index and mark['setup']==digest(setup)
+            and mark['raw']==entry(raw) and mark['scan']==entry(scan))
+    rows=[row for row in read(setup)['inputs'] if row['index']==index]
+    require(len(rows)==1 and rows[0]['source']==src and rows[0]['raw']==entry(raw)
+            and rows[0]['scan']==entry(scan))
+    result=checked(mark['output'],folder/str(index) if mark['changes'] else folder.parent)
+    require(mark['changes'] or result==raw)
+    return result
+
+
+def page(job,archive,item,library):
+    idx=item['index']
+    run=child(job,item['run'])
+    final,meta,gray,guide,native=guided(job,run,idx)
+    src=guide['source']
+    path=checked(src,ROOT/'input')
+    previous=stored(archive,guide,native)
+    versions={'scan':gray}
+    if 'raw' in previous:
+        versions['raw']=previous['raw']
+    elif library and item.get('legacy'):
+        versions['raw']=legacy(library,src)
+        with Image.open(versions['raw']) as im:
+            require(im.size!=tuple(native['size']))
+    if 'adapter' in previous:
+        versions['prior']=previous['adapter']
+    if item.get('balance'):
+        raw=final
+        final=balance(child(job,item['balance']),idx,src,gray,raw)
+        if final!=raw:
+            versions['model']=raw
+    versions['final']=final
+    proof=dict(source=src['sha256'],render=meta['setup'],receipt=meta['native'],
+               adapter=read(run/'setup.json')['proof']['sha256'],index=idx,
+               elapsed=meta['elapsed'],peak=meta['peak'])
+    if item.get('balance'):
+        proof['balance']=digest(child(job,item['balance'])/str(idx)/'balance.json')
+    return path.parent.name,path.stem,versions,proof
+
+
+def controls(job,archive,item):
+    run=child(job/'render',item['run'])
+    ref=child(archive/'render',item['reference'])
+    pairs=read(job/'set.json')['pairs']
+    before=read(archive/'set.json')['pairs']
+    earlier=compare(job,run,archive,ref)
+    for row in earlier['details']:
+        i,j=row['index'],row['old_index']
+        pair=pairs[i]
+        proof=dict(source=pair['source']['sha256'],render=earlier['experiment'],
+                   previous=earlier['earlier'],index=i,mode=pair['mode'],crop=pair['crop'],
+                   adapter=read(run/'setup.json')['proof']['sha256'])
+        name=checked(pair['source'],ROOT/'input').stem
+        versions={'scan':checked(pair['scan'],job),'prior':verified(ref,j,before[j]['scan'])[0],
+                  'final':verified(run,i,pair['scan'])[0],'truth':checked(pair['target'],job)}
+        name+=' · '+('растр' if pair['mode']=='screen' else 'серый')
+        yield name,versions,proof,item['notes'][str(i)]
+
+
+def copy(path,out,relative):
+    dest=local(out,relative)
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    fingerprint=digest(path)
+    with path.open('rb') as r,dest.open('xb') as w:
+        shutil.copyfileobj(r,w)
+    require(digest(dest)==fingerprint)
+    return dict(path=quote(relative.as_posix()),sha256=fingerprint)
+
+
+def publish(out,serial,book,name,files,proof,kind,note):
+    require(set(files)>={'scan','final'} and isinstance(note,str) and len(note.strip())>0)
+    gray=pixels(files['scan'],'L')
+    truth=pixels(files['truth'],'RGB') if 'truth' in files else None
+    h,w=gray.shape
+    listing={}
+    for key,source in files.items():
+        with Image.open(source) as im:
+            require(im.format=='PNG')
+            width,height=im.size
+        comparable=(width,height)==(w,h)
+        require(key=='raw' or comparable)
+        stem=NAMES[key]
+        caption=DETAILS.get(key,'Родное разрешение')
+        result=None
+        if key=='final' and 'model' in files:
+            stem='02 · согласовано'
+        if not comparable:
+            stem+=' · архив'
+            caption='Другой размер · только визуально'
+        elif key not in ('scan','truth'):
+            result=metrics(gray,pixels(source,'RGB'),truth)
+            if truth is not None:
+                caption='Ошибка цвета a*b* '+format(result['ab_error'],'.2f')
+            else:
+                caption='Контраст штрихов '+format(result['stroke_pct'],'.1f')+'%'
+        relative=(Path('Готовые')/book/(name+'.png') if key=='final' and truth is None else
+                  Path('Сравнение')/f'{serial:03d}'/(key+'.png'))
+        listing[key]=dict(name=stem,size=[width,height],caption=f'{width} × {height}   ·   '+caption,
+                          quality=result,**copy(source,out,relative))
+    return dict(name=name,book=book,kind=kind,note=note,proof=proof,variants=listing)
+
+
+def assemble(job,spec,dest):
+    archive=child(ROOT/'Logs',spec['archive'])
+    library=local(ROOT/'Logs',Path(spec['library'])) if spec.get('library') else None
+    require(not dest.exists())
+    tmp=child(dest.parent,'.working-'+uuid4().hex)
+    tmp.mkdir()
+    data=[]
+    serial=0
+    for group in spec['groups']:
+        rows=[]
+        for item in group['pages']:
+            book,name,files,proof=page(job,archive,item,library)
+            serial+=1
+            rows.append(publish(tmp,serial,book,name,files,proof,group['kind'],item['note']))
+            print(book,name,list(files),flush=True)
+        require(rows)
+        data.append(dict(name=group['name'],pages=rows))
+    for group in spec.get('controls',[]):
+        rows=[]
+        for name,files,proof,note in controls(child(ROOT/'Logs',group['job']),archive,group):
+            serial+=1
+            rows.append(publish(tmp,serial,group['book'],name,files,proof,group['kind'],note))
+        require(rows)
+        data.append(dict(name=group['name'],pages=rows,left='prior'))
+    require(data and all(r['proof']['adapter']==spec['adapter'] for g in data for r in g['pages']))
+    write(tmp/'evidence.json',dict(schema='moss-comparison-2',data=data,code=digest(Path(__file__)),
+                                  template=digest(TEMPLATE)))
+    with (tmp/'Сравнить.html').open('x',encoding='utf-8') as f:
+        f.write(pack(data))
+    require(not dest.exists())
+    tmp.rename(dest)
+    print('Verified',serial,'cases in',dest.name)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('job')
+    parser.add_argument('spec')
+    parser.add_argument('result')
+    args=parser.parse_args()
+    cv2.setNumThreads(3)
+    job=child(ROOT/'Logs',args.job)
+    assemble(job,read(child(job,args.spec)),child(ROOT/'Result',args.result))

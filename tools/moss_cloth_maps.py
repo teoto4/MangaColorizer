@@ -115,7 +115,15 @@ if __name__=='__main__':
     cli.add_argument('profile',type=Path)
     cli.add_argument('output',type=Path)
     cli.add_argument('books',nargs='+',type=Path)
+    cli.add_argument('--portable',action='store_true',help='Load the classifier from the named author profile')
     opts=cli.parse_args()
     base=local(ROOT/'Logs',opts.job)
+    if opts.portable:
+        from mip import cloth_contracts
+        bundle=local(ROOT/'models/moss-author',opts.profile)
+        cloth_contracts.portable(bundle)
+        head=bundle/'material'
+    else:
+        head=local(base,opts.profile)
     with local_gpu_job(ROOT):
-        maps(base,local(base,opts.profile),local(base,opts.output),opts.books)
+        maps(base,head,local(base,opts.output),opts.books)

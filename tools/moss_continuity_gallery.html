@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:;">
+<title>MangaColorizer · Авторская палитра</title>
+<style>
+*{box-sizing:border-box}html{font:15px/1.43 "Segoe UI",sans-serif;background:#101115;color:#efeff7;color-scheme:dark;--dim:#b1b5c3;--line:#333641;--accent:#a9ecce}
+body{margin:0}button,a,select,input{font:inherit;cursor:pointer}button,select{background:#1b1d25;border:1px solid var(--line);border-radius:8px;color:inherit;padding:7px 12px;min-height:36px}
+button:disabled,select:disabled{opacity:.42;cursor:default}button:enabled:hover,select:hover{border-color:#767d93}
+button[aria-pressed=true]{color:#102a20;background:var(--accent);border-color:var(--accent);font-weight:600}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #ffc598;outline-offset:3px}
+header,section,nav,footer,.row,aside,.cap,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,section,nav,footer{padding:10px clamp(12px,2.4vw,36px);justify-content:space-between}
+header{background:#191a20;min-height:64px;border-bottom:1px solid var(--line)}
+mark{display:grid;place-items:center;background:var(--accent);color:#182d2d;border-radius:10px;width:33px;height:33px}
+strong{font-size:18px;font-weight:650}small,footer,aside,.stats{color:var(--dim);font-size:13px}
+h1{font-size:19px;margin:0;font-weight:600;line-height:1.2}.tabs{gap:5px}.tabs button{background:transparent;color:var(--dim);border-color:transparent}
+.tabs button[aria-pressed=true]{background:#263b36;color:var(--accent);border-color:#37514b}
+#details{color:var(--dim);font-size:13px}#pages{flex-wrap:nowrap;overflow:auto;gap:5px;padding:2px}
+#pages button{font-variant-numeric:tabular-nums;min-width:40px;padding:6px 11px}
+nav{padding-block:3px 10px}#stage{display:grid;gap:10px;padding:0 clamp(12px,2.4vw,36px);grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+figure{margin:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#191b22}
+.frame{height:clamp(365px,calc(100dvh - 360px),1200px);background:#0b0c0f;position:relative;display:grid;place-items:center;overflow:hidden;cursor:zoom-in}
+.frame img{display:block;position:absolute;inset:0;object-fit:contain;user-select:none;max-width:none;width:100%;height:100%}
+.focus .frame{cursor:zoom-out;touch-action:pan-y}.cap{padding:10px 13px;font-size:14px;justify-content:space-between;min-height:45px}
+.cap span:first-child{font-weight:600}.cap .label{color:var(--accent)}.stats{font-variant-numeric:tabular-nums;text-align:center;padding:8px 11px;min-height:33px}
+.switch{display:flex;align-items:center;gap:9px;white-space:nowrap}select{max-width:min(36vw,258px);overflow:hidden;text-overflow:ellipsis}
+aside{margin:9px clamp(12px,2.4vw,36px) 0;border-left:3px solid #53ae90;padding:9px 13px;background:#1a2223;border-radius:0 6px 6px 0;color:#ceded9}
+footer{padding-block:9px 15px}#meta{font-size:13px;color:var(--dim)}.sep{width:1px;height:20px;background:#444956}#slider{font-size:13px;padding-block:6px;justify-content:center}#slider input{accent-color:var(--accent);max-width:60%;width:440px}
+#rule{position:absolute;background:var(--accent);top:0;bottom:0;width:2px;box-shadow:0 0 0 1px #0005;pointer-events:none}.keyboard{color:#d4d7e3} [hidden]{display:none!important}
+@media(min-width:1500px){.frame{height:max(560px,calc(100dvh - 330px))}}
+@media(max-width:1020px){.frame{height:max(380px,calc(100dvh - 425px))}header,section,nav{gap:8px}#sets{overflow:auto;flex-wrap:nowrap;width:100%}#sets button{white-space:nowrap}nav .row{gap:5px}button,select{font-size:14px}}
+@media(max-width:680px){#stage{grid-template-columns:1fr}.frame{height:min(75vh,125vw)}#meta,.keyboard{display:none}.switch{width:100%;justify-content:space-between}.switch select{max-width:46%}#pages{width:100%}aside{font-size:14px}}
+</style></head>
+<body>
+<header>
+<div class="row"><mark><svg width="25" height="25" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 20V6L13 14 22 6V20M4 12 13 20 22 12"/></svg></mark>
+<strong>MangaColorizer</strong><small>Палитра 02</small></div>
+<div class="tabs" id="sets" aria-label="Серии"></div></header>
+<section>
+<div><h1 id="title"></h1><div id="details"></div></div>
+<div id="pages" class="row" aria-label="Страницы"></div>
+<div class="row"><button id="prev" title="Предыдущая страница" aria-label="Предыдущая страница">←</button><span id="count"></span><button id="next" title="Следующая страница" aria-label="Следующая страница">→</button></div>
+</section>
+<nav>
+<div class="switch"><select id="left" aria-label="Левая версия"></select><span aria-hidden="true">→</span><select id="right" aria-label="Правая версия"></select></div>
+<div class="tabs" id="modes"></div>
+<div class="row"><button id="zoom">Масштаб 1:1</button><button id="original">Показать скан</button></div>
+</nav>
+<main id="stage"></main>
+<section id="slider" hidden>Слева <input id="split" type="range" min="0" max="100" value="50" aria-label="Граница сравнения"> Справа</section>
+<aside id="note"></aside>
+<footer><span class="keyboard">← → страницы · удерживайте пробел для левой версии · щелчок увеличивает · Esc возвращает обзор</span><span id="meta">Локальная галерея · исходные PNG доступны по ссылкам</span></footer>
+<script>
+const data=/*DATA*/[], $=s=>document.getElementById(s);
+const el=(tag,cls,txt)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(txt)a.textContent=txt;return a};
+const button=(txt,active,handler)=>{const b=el('button','',txt);b.setAttribute('aria-pressed',String(active));b.onclick=handler;return b};
+let group=0,index=0,big=false,point=[.5,.5],panels=[],mode='pair',left='raw',right='final',source=false,peek=false;
+const record=()=>data[group].pages[index];
+function setActive(container,items){$(container).replaceChildren(...items)}
+function selector(id,options,choice,fall){
+ const list=Object.keys(options);
+ $(id).replaceChildren(...list.map(key=>{const opt=el('option','',options[key].name);opt.value=key;return opt}));
+ const key=list.includes(choice)?choice:fall;$(id).value=key;return key;
+}
+function change(side){
+ const versions=record().variants;
+ let a=$('left').value,b=$('right').value;
+ if(a===b){if(side==='left')b=left;else a=right;}
+ if(a===b){a=Object.keys(versions).find(k=>k!==b)}
+ left=a;right=b;source=peek=false;draw();
+}
+function reset(){big=false;point=[.5,.5];source=peek=false}
+function jump(n){index=(index+n+data[group].pages.length)%data[group].pages.length;reset();draw()}
+function link(v,title){const a=el('a','',title);a.href=v.path;a.rel='noopener';a.target='_blank';return a}
+function show(k,other){
+ const versions=record().variants,v=versions[k],w=other&&versions[other];
+ const box=el('figure'),cap=el('figcaption','cap'),frame=el('div','frame'),footer=el('div','stats');
+ cap.append(el('span',k==='final'?'label':'',w?w.name+'  /  '+v.name:v.name));
+ const urls=el('div','row');if(w)urls.append(link(w,'Левый PNG ↗'));urls.append(link(v,w?'Правый PNG ↗':'PNG ↗'));cap.append(urls);
+ const images=[];
+ for(const item of w?[v,w]:[v]){
+  const pic=el('img');pic.alt=item.name;pic.draggable=false;
+  pic.onerror=()=>{footer.textContent='Не удалось прочитать файл. Переносите галерею вместе с папками.'};pic.src=item.path;images.push(pic);frame.append(pic)
+ }
+ if(w){const line=el('div');line.id='rule';frame.append(line)}
+ footer.textContent=w?'Перемещайте границу ползунком':v.caption;
+ const fit=()=>frame.getBoundingClientRect();
+ frame.onpointermove=e=>{if(!big)return;const r=fit();point=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];layout()};
+ frame.onclick=e=>{
+  if(!big){const r=fit(),[width,height]=v.size,scale=Math.min(r.width/width,r.height/height);
+   point=[.5+(e.clientX-r.left-r.width/2)/(width*scale),.5+(e.clientY-r.top-r.height/2)/(height*scale)].map(x=>Math.max(0,Math.min(1,x)))}
+  big=!big;layout()
+ };
+ box.append(cap,frame,footer);$('stage').append(box);panels.push({frame,images,size:v.size});
+}
+function layout(){
+ document.body.classList.toggle('focus',big);
+ $('zoom').textContent=big?'Вписать':'Масштаб 1:1';
+ const p=Number($('split').value);
+ for(const {frame,images,size:[w,h]} of panels){
+  const W=frame.clientWidth,H=frame.clientHeight;
+  const x=Math.round((W-w)*(w>W?point[0]:.5)),y=Math.round((H-h)*(h>H?point[1]:.5));
+  for(const img of images){img.style.cssText=big?'width:'+w+'px;height:'+h+'px;left:'+x+'px;top:'+y+'px':''}
+  if(images.length===2){
+   const t=big?(p*W/100-x)*100/w:p;
+   images[1].style.clipPath='inset(0 '+(100-Math.max(0,Math.min(100,t)))+'% 0 0)';
+   $('rule').style.left=p+'%';
+  }
+ }
+}
+function draw(){
+ const page=record(),v=page.variants,keys=Object.keys(v);
+ setActive('sets',data.map((set,n)=>button(set.name,n===group,()=>{
+  group=n;index=0;left=set.left||'raw';right='final';reset();draw()
+ })));
+ setActive('pages',data[group].pages.map((p,n)=>button(p.name,n===index,()=>jump(n-index))));
+ $('count').textContent=(index+1)+' / '+data[group].pages.length;
+ $('title').textContent=page.book+' · '+page.name;
+ $('details').textContent=v.scan.size.join(' × ')+' px  ·  '+page.kind;
+ $('note').textContent=page.note;
+ right=selector('right',v,right,'final');
+ left=selector('left',v,left===right?'':left,['raw','prior','scan','final'].find(k=>k!==right&&keys.includes(k)));
+ const same=v[left].size.join()===v[right].size.join();
+ if(mode==='wipe'&&!same)mode='pair';
+ setActive('modes',[['pair','Рядом'],['wipe','Шторка'],['single','Один'],['all','Все версии']].map(([key,title])=>{
+  const b=button(title,mode===key,()=>{mode=key;source=peek=false;draw()});
+  if(key==='wipe'&&!same){b.disabled=true;b.title='У версий разное разрешение. Выберите два изображения одного размера.'}
+  return b
+ }));
+ $('original').textContent=source?'К сравнению':'Показать скан';
+ $('original').setAttribute('aria-pressed',String(source));
+ $('slider').hidden=source||peek||mode!=='wipe';
+ panels=[];$('stage').replaceChildren();
+ if(source)show('scan');
+ else if(peek)show(left);
+ else if(mode==='wipe')show(right,left);
+ else if(mode==='all')keys.forEach(k=>show(k));
+ else {if(mode==='pair')show(left);show(right)}
+ $('stage').style.setProperty('--n',String(panels.length));
+ layout()
+}
+$('zoom').onclick=()=>{big=!big;layout()};
+$('original').onclick=()=>{source=!source;peek=false;draw()};
+$('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);
+$('left').onchange=()=>change('left');$('right').onchange=()=>change('right');
+$('split').oninput=layout;
+window.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey)return;
+ if(e.key==='Escape'){reset();draw();return}
+ if(['SELECT','INPUT','TEXTAREA'].includes(e.target.tagName))return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();jump(e.key==='ArrowLeft'?-1:1)}
+ if(e.code==='Space'&&e.target.tagName!=='BUTTON'){
+  e.preventDefault();if(!peek&&!source){peek=true;draw()}
+ }
+});
+function unpeek(){if(peek){peek=false;draw()}}
+window.addEventListener('keyup',e=>{if(e.code==='Space')unpeek()});
+window.addEventListener('blur',unpeek);
+window.addEventListener('resize',layout);
+draw();
+</script></body></html>

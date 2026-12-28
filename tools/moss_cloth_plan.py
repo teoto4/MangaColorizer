@@ -79,12 +79,22 @@ def original_candidate(row,study):
             return {k:record[k] for k in ('scan','source','proof','raw')}
 
 
-def prepare(home,source,owners,study,indices,screen=False,layered=False,library=None):
+def pinned_gallery(source,study):
+    from mip import cloth_contracts as rules
+    spec=rules.portable(study)
+    w.check(spec['head']==read(source.home/'plan.json')['model'])
+    profile=dict(colours=spec['colours'],train=spec['train'],palette=digest(study/'palette.json'),
+                 study=entry(study/'base-study.json'))
+    rules.study_match(profile,study,study/'base-study.json')
+    return profile
+
+
+def prepare(home,source,owners,study,indices,screen=False,layered=False,library=None,portable=False):
     start=time.monotonic()
     cv2.setNumThreads(3)
     w.check(indices and set(indices)<=set(owners.inputs) and len(indices)==len(set(indices)))
     home.mkdir(exist_ok=True,parents=True)
-    metadata=freeze_gallery(source,study)
+    metadata=(pinned_gallery if portable else freeze_gallery)(source,study)
     archive=read(checked(metadata['study'],ROOT/'models/moss-author'))
     if library:
         extra=freeze_candidates(library,{source.rows[i]['book'] for i in indices})
@@ -146,9 +156,10 @@ if __name__=='__main__':
     cli.add_argument('--screen',action='store_true',help='Dotted screen tones can enclose a continuous material')
     cli.add_argument('--layered',action='store_true',help='Do not colour dark jackets and light shirts as one item')
     cli.add_argument('--library',type=Path,help='Additional verified native MOSS comparisons')
+    cli.add_argument('--portable',action='store_true',help='Use verified swatches without the training images')
     opts=cli.parse_args()
     base=local(ROOT/'Logs',opts.job)
     scans=Scans(local(base,opts.maps))
     people=Owners(scans,local(base,opts.owners))
     prepare(local(base,opts.output),scans,people,local(ROOT/'models/moss-author',opts.author),opts.indices,
-            opts.screen,opts.layered,local(ROOT/'Logs',opts.library) if opts.library else None)
+            opts.screen,opts.layered,local(ROOT/'Logs',opts.library) if opts.library else None,opts.portable)

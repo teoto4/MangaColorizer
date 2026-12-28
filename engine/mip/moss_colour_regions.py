@@ -39,13 +39,22 @@ def constraints(gray,labels,records):
         primary=check_pair(rec['ab'])
         shadow=check_pair(rec['shade'])
         near=len(set(rec['supporting']))
-        if near<2 or rec['score']<.58 or tiled(where)<7:
+        if tiled(where)<7:
+            continue
+        if rec.get('loose'):
+            # This is source retrieval on two scales rather than a portrait similarity score.
+            if (k not in ('skin','cloth') or near<(3 if k=='skin' else 2) or
+                    not .43<=rec['similarity']<=1.001 or rec['reference'] not in rec['supporting'] or
+                    not .82<=rec['sam_iou']<=1 or (k=='cloth')!=bool(rec['track'])):
+                continue
+        elif near<2 or rec['score']<.58:
             continue
         if k=='hair':
             # Avoid the common case of a black hair mask populated mostly with face highlights.
             if near<3 or rec['light']>=73 or rec['score']<.72:
                 continue
-        if k=='skin' and (not 0<=primary[0]<=20 or not -1<=primary[1]<=24 or rec['score']<.695):
+        if k=='skin' and (not 0<=primary[0]<=20 or not -1<=primary[1]<=24
+                          or (not rec.get('loose') and rec['score']<.695)):
             continue
         def add(m,tone,role):
             result.append((m,dict(key=key,material=k,part=role,ab=[round(float(t),4) for t in tone],

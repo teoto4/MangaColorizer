@@ -22,6 +22,26 @@ VERSION='moss-guided-native-1'
 
 
 @contextmanager
+def prompt_source(author,portable):
+    """Keep the bundled fixed prompt read-only. Never substitute a prompt from a different setup."""
+    if not portable:
+        yield
+        return
+    expected=read(author/'cache/cache.json')['text']
+    key=moss_prompts.key_for(ROOT,torch)
+    require(expected['key']==key,'Incompatible embedded MOSS text environment')
+    original=moss_prompts.read_cache
+    def lookup(folder,target,framework):
+        if folder.resolve()!=(ROOT/'Logs/moss-prompts').resolve() or target!=key:
+            return original(folder,target,framework)
+        hit=original(author/'text',target,framework)
+        require(hit and hit[1]['sha256']==expected['sha256'],'Changed frozen MOSS prompt')
+        return hit
+    with patch.object(moss_prompts,'read_cache',lookup):
+        yield
+
+
+@contextmanager
 def capture_latent(home,enabled):
     """Keep the original final latent locally for controller tests without resampling MOSS."""
     data={}
@@ -123,6 +143,17 @@ def preflight(root,src,i,guide_key,blocked,prompt,old=False):
 
 
 def render(job,opts):
+    author=local(ROOT/'models/moss-author',opts.adapter) if not opts.train else None
+    portable=author and read(author/'author.json').get('portable')
+    if portable:
+        contract.portable(author)
+        require('palette' in read(local(job,opts.guide)/'setup.json')['profile'],
+                'Expected a portable author palette')
+    with prompt_source(author,portable):
+        _render(job,opts)
+
+
+def _render(job,opts):
     torch.set_num_threads(4)
     guide=local(job,opts.guide)
     base=local(job,opts.output)

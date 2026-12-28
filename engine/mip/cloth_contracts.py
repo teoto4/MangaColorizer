@@ -31,6 +31,26 @@ def study_match(profile,adapter,study):
     return trained
 
 
+def portable(adapter):
+    """Validate training provenance before exposing the frozen author swatches to a fresh book."""
+    meta=read(adapter/'author.json')
+    validate(meta.get('portable')=='moss-author-colours-1','Not a portable author profile')
+    files=meta['evidence']
+    for name in ('base-study.json','initial.json','palette.json','set.json','run.json',
+                 'material/head.npz','material/profile.json'):
+        validate(digest(local(adapter,Path(name)))==files[name],'Changed portable evidence')
+    spec=read(adapter/'palette.json')
+    base=read(adapter/'initial.json')
+    parent=read(adapter/'set.json')['pinned']
+    validate(parent['sha256']==files['initial.json'] and
+             base['proof']==read(adapter/'run.json')['initial'] and
+             base['evidence']['set.json']==files['base-study.json'] and
+             spec['head']==files['material/profile.json'] and
+             spec['study']==files['base-study.json'] and spec['adapter']==meta['proof']['sha256']
+             and spec['source']==files['set.json'],'Wrong portable profile')
+    return spec
+
+
 def colour_match(home,adapter,head,axes,spec):
     """Keep the decoder, its calibration, the study and the exact training loss tied together."""
     study=read(home/'set.json')
@@ -57,7 +77,14 @@ def application(root,guide,adapter,training):
     current=read(adapter/'set.json')
     if 'parent' in current:
         pinned=current['pinned']
-        card=local(root/'models/moss-author',root/pinned['file'])
+        if 'palette' in guide['profile']:
+            spec=portable(adapter)
+            validate(digest(adapter/'palette.json')==guide['profile']['palette']
+                     and spec['colours']==guide['profile']['colours']
+                     and study==adapter/'base-study.json','Mismatched palette')
+            card=adapter/'initial.json'
+        else:
+            card=local(root/'models/moss-author',root/pinned['file'])
         validate(digest(card)==pinned['sha256'] and read(card)['proof']==training['initial']
                  and read(card)['evidence']['set.json']==study_spec['sha256'],
                  'Different author initialisation')
