@@ -107,6 +107,7 @@ def main(args):
     flow.preserve_skin=args.preserve_skin
     flow.preserve_accents=args.preserve_accents
     flow.preserve_groups=args.preserve_groups
+    flow.material_review=getattr(args,'material_review',False)
     flow.selection_only=args.selection_only
     if args.pause:
         flow.pause()
@@ -133,6 +134,8 @@ def options():
     group.add_argument('--resume',action='store_true',help='Продолжить прерванную книгу')
     parser.add_argument('--prepare',action='store_true',help='Только анализ, без MOSS')
     parser.add_argument('--cached-only',action='store_true',help='Собрать из проверенных RAW. Генератор запрещён')
+    parser.add_argument('--material-review',action='store_true',
+                        help='Для новых маршрутов сверить кожу и ткань с крупным фрагментом оригинала')
     parser.add_argument('--selection-only',action='store_true',help='Сравнение без цветов из ранее обработанных страниц вне выбора')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')

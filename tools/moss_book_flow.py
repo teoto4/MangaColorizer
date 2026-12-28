@@ -139,7 +139,7 @@ def partition(job,groups,rows):
 
 def routes_match(fields,controls):
     import re
-    pair=re.fullmatch(r'(clean-[0-9a-f]{10}-)?(body|jacket)',fields)
+    pair=re.fullmatch(r'((?:inspect-[0-9a-f]{10}-)?(?:clean-[0-9a-f]{10}-)?)(body|jacket)',fields)
     if not pair:
         return False
     return controls==(pair[1] or '')+{'body':'bounded','jacket':'lined'}[pair[2]]
@@ -352,7 +352,11 @@ class Flow:
                 self.run('torso_plan',job.name,'fields','people',hints,masks,extent,control,*pages)
                 groups.append((extent,control,pages))
             from moss_book_paper import points
-            tables=partition(job,points(self,groups),self.rows)
+            checked_groups=points(self,groups)
+            if getattr(self,'material_review',False):
+                from moss_book_second import guard
+                checked_groups=guard(self,checked_groups)
+            tables=partition(job,checked_groups,self.rows)
             ensure(set(pending)==set(tables),'Не определён режим части страниц.')
             for i,row in tables.items():
                 immutable(routes/f'{i}.json',row)
