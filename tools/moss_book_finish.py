@@ -317,6 +317,9 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['lighting']=flow.light_notes[origin]
         if not paused and origin in getattr(flow,'eye_notes',{}):
             evidence[-1]['eyes']=flow.eye_notes[origin]
+        if 'replay' in proof:
+            checked(proof['replay'],job)
+            evidence[-1]['replay']=proof['replay']
     if not evidence:
         return None
     status='пауза' if paused else 'проверка' if skipped else 'готово'
@@ -367,6 +370,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             variants[k]=dict(name=title,path=path,size=size,sha256=digest(image),
                              caption=f'{size[0]} × {size[1]}   ·   {title}',quality=None)
         hint='Цвет получен одним проходом MOSS с авторским профилем. Сравнение использует локальные файлы в Logs.'
+        if row.get('replay'):
+            hint+=' Повторно использован проверенный RAW. Время и память указаны для исходного запуска.'
         if row.get('lighting'):
             hint+=' Светлые волосы сверены с обложкой и соседними кадрами. Яркость двух причёсок подобрана по образцу автора. Это гипотеза.'
         if row.get('eyes'):

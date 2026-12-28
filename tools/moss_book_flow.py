@@ -73,6 +73,13 @@ def accepted(job,row,adapter,verify_inputs=True):
         return None
     raw,meta,gray,guide,native=guided(job,run,i)
     plan=read(run/'setup.json')
+    if 'replay' in meta or (mark.parent/'replay.json').exists():
+        from mip import cloth_reuse as reuse
+        log=read(mark.parent/'replay.json')
+        ensure(log['target']==plan and log['request']['mask']==guide['mask']['sha256']
+               and log['request']['adapter']==plan['proof'],
+               'Изменились параметры перенесённого результата.')
+        reuse.verify_copy(meta,log,mark.parent)
     ensure(guide['source']==row['source'] and meta['guide']==row['guide_sha'] and
            guide['setup']==row['setup'] and plan['proof']['sha256']==adapter and
            plan['strength']==1. and native['size']==row['size'] and
@@ -91,8 +98,11 @@ def accepted(job,row,adapter,verify_inputs=True):
                    digest(record.parent.parent/'setup.json') and rec['input']==meta['guide'] and
                    plan['palette']['rate']==.74,'Изменилась карта управления цветом.')
             checked(rec['regions'],record.parent)
-    return dict(index=i,source=row['source'],scan=entry(gray),raw=entry(raw),
+    result=dict(index=i,source=row['source'],scan=entry(gray),raw=entry(raw),
                 record=entry(mark),seconds=meta['elapsed'],peak=meta['peak'])
+    if 'replay' in meta:
+        result['replay']=entry(mark.parent/'replay.json')
+    return result
 
 
 def partition(job,groups,rows):
@@ -329,6 +339,9 @@ class Flow:
                (not stamp.get('capture') or rec['latent']['sha256']==digest(p/'final.safetensors')),
                'Не подтверждён прерванный результат. Он сохранён отдельно.')
         ensure(not final.exists() and p.parent==run and final.parent==run,'Неверный путь результата.')
+        if 'replay' in rec or (p/'replay.json').exists():
+            from mip import cloth_reuse as reuse
+            reuse.verify_copy(rec,read(p/'replay.json'),p)
         p.rename(final)
         accepted(self.job,row,self.adapter)
 
