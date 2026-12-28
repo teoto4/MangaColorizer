@@ -135,6 +135,16 @@ class Session:
             im.convert('RGB').save(buf,'JPEG',quality=84 if kind=='thumb' else 95)
             return buf.getvalue(),'image/jpeg'
 
+    def original_proof(self,key,i):
+        from moss_original_proof import verify
+        with self.lock:
+            path = self.path(key,i,'original')
+            book,rows = self.book,self.rows
+        facts = verify(book,rows,i,path)
+        with self.lock:
+            ensure(path==self.path(key,i,'original'),'Выбрана другая версия. Повторите проверку.')
+        return facts
+
     def reveal(self,key,i,view):
         with self.lock:
             path = self.path(key,i,view)
@@ -227,6 +237,9 @@ def server(session):
                     return self.send(TEMPLATE.read_bytes(),kind='text/html; charset=utf-8')
                 if route=='state':
                     return self.send(session.snapshot())
+                if route.startswith('proof/'):
+                    _,key,index = route.split('/')
+                    return self.send(session.original_proof(key,int(index)))
                 if route.startswith('image/'):
                     _,key,index,view,kind = route.split('/')
                     data,mime = session.image(key,int(index),view,kind)

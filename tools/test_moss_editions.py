@@ -14,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import moss_editions as e
 import moss_author_set as files
 import moss_shelf as shelf
+import moss_original_proof as original_proof
 import moss_pure as pure
 from PIL import Image
 
@@ -184,8 +185,70 @@ class BookCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             session.choose('..')
 
+    def test_proof_of_preserved_cover(self):
+        session=shelf.Session()
+        key=session.choose('Volume')['key']
+        session.start(key,'original',[0])
+        session.worker.join(5)
+        path=session.paths[0]['original']
+        proof=session.original_proof(key,0)
+        self.assertTrue(proof['cover'])
+        self.assertEqual(proof['sha'],files.digest(path))
+        Image.new('RGB',(333,395),(180,70,200)).save(path)
+        self.assertRaises(ValueError,session.original_proof,key,0)
+        self.assertRaises(ValueError,session.original_proof,key,1)
+        session.choose('Volume')
+        self.assertRaises(ValueError,session.original_proof,key,0)
+
+    def test_original_padding_no_resizing(self):
+        from PIL import ImageOps
+        run=self.logs/'test'
+        folder=run/'padded'
+        folder.mkdir(parents=True)
+        raw=run/'raw.png'
+        raw.write_bytes(self.file.read_bytes())
+        scan=run/'scan.png'
+        scan.write_bytes(self.gray.read_bytes())
+        record=dict(scan=files.entry(scan),raw=files.entry(raw))
+        with Image.open(raw) as image:
+            ImageOps.expand(image,(0,0,3,5)).save(folder/'raw.png')
+        Image.new('L',(336,400),230).save(folder/'scan.png')
+        header=dict(sha256=files.digest(folder/'raw.png'),source=files.digest(folder/'scan.png'))
+        native=dict(receipt=header,size=[333,395],padded=[336,400])
+        self.assertTrue(original_proof.check_padding(run,record,native))
+        Image.new('L',(336,400),191).save(folder/'scan.png')
+        header['source']=files.digest(folder/'scan.png')
+        self.assertRaises(ValueError,original_proof.check_padding,run,record,native)
+
+    def test_recipe_rejects_different_checkpoint_and_disabled_lora(self):
+        config=self.root/'Config'
+        config.mkdir()
+        manifest=config/'moss-probe.json'
+        manifest.write_text('{}')
+        weight=self.profile/'fan.safetensors'
+        weight.write_bytes(b'placeholder')
+        proof=dict(file=weight.name,sha256=files.digest(weight),step=43)
+        setup=dict(proof=proof,strength=1.)
+        (self.profile/'author.json').write_text(json.dumps(dict(**setup,layers=68)))
+        memory=dict(author_layers=68,author_scale=1.)
+        h=dict(memory=memory,manifest=files.digest(manifest),steps=30,cfg=3,
+               sampler='er_sde',seed=7,text=dict(sha256='abc'))
+        native=dict(padding='edge-right-bottom',receipt=h,padded=[336,400],weights=dict(model=h['manifest']))
+        def verify():
+            return original_proof.recipe(self.root,self.profile,setup,native,proof['sha256'])
+        self.assertEqual(verify()['step'],43)
+        memory['author_scale']=0.
+        self.assertRaises(ValueError,verify)
+        memory['author_scale']=1.
+        manifest.write_text('[]')
+        self.assertRaises(ValueError,verify)
+        manifest.write_text('{}')
+        weight.write_bytes(b'changed')
+        self.assertRaises(ValueError,verify)
+
     def test_local_server(self):
-        http,url = shelf.server(shelf.Session())
+        session=shelf.Session()
+        http,url = shelf.server(session)
         self.addCleanup(http.server_close)
         threading.Thread(target=http.serve_forever,daemon=True).start()
         self.addCleanup(http.shutdown)
@@ -202,7 +265,18 @@ class BookCase(unittest.TestCase):
             self.assertEqual(err.exception.code,code)
             err.exception.close()
         with opener.open(request(url+'refresh',origin),timeout=5) as res:
-            self.assertEqual(json.load(res)['book'],'Volume')
+            state=json.load(res)
+            self.assertEqual(state['book'],'Volume')
+        session.start(state['key'],'original',[0])
+        session.worker.join(5)
+        with opener.open(url+'proof/'+state['key']+'/0',timeout=5) as res:
+            self.assertTrue(json.load(res)['cover'])
+            self.assertEqual(res.headers['Cache-Control'],'no-store')
+        for path in ('stale/0',state['key']+'/-1',state['key']+'/1'):
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                opener.open(url+'proof/'+path,timeout=5)
+            self.assertEqual(err.exception.code,400)
+            err.exception.close()
 
 
 class RecipeTest(unittest.TestCase):

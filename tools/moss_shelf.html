@@ -67,6 +67,11 @@ button.primary:hover:enabled{background:#ffc0a3;border-color:transparent}
 .option .pair{margin-bottom:3px}
 .option small{font-size:11px;color:var(--green)}.option:last-of-type small{color:#ecc09f}
 #actionHint{margin-top:13px;font-size:13px!important}
+#receipt{margin-top:9px}
+#receipt button{background:transparent;color:var(--ink);font-size:13px;min-height:32px}
+#receiptText{white-space:pre-line;font-size:13px!important;overflow-wrap:anywhere;margin:7px 0 0!important}
+#receiptText[data-kind=ok]{color:var(--green)}
+#receiptText[data-kind=error]{color:#ffb096}
 #progress{margin-top:16px;padding:14px;border:1px solid #414350;border-radius:12px;background:#14151b}
 #progress p{font-size:13px;margin:6px 0;overflow-wrap:anywhere}
 progress{width:100%;height:7px;display:block;border:0;border-radius:10px;overflow:hidden;margin:12px 0;accent-color:var(--strong)}
@@ -107,7 +112,9 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <div id="progress" role="status" hidden><div class="pair"><strong id="phase"></strong><small id="score"></small></div><progress id="bar"></progress><p id="message"></p><button id="pause">Остановить после страницы</button><button id="results" hidden>Показать результат</button></div>
 <section class="card"><span class="smallcap">Основной режим</span><h2>Original</h2>
 <p>MOSS + Fan RAW. Цвет и свет сразу после генерации. Готовые RAW берутся из кэша.</p>
-<button class="primary" id="original">Раскрасить</button></section>
+<button class="primary" id="original">Раскрасить</button>
+<div id="receipt" hidden><button id="verify" type="button">Проверить Original</button>
+<p id="receiptText" role="status"></p></div></section>
 <section class="option"><div class="pair"><h3>Consistent</h3><small>Без генерации</small></div>
 <p>Обработка 02.8. Согласует оттенки между кадрами и сверяет текст по скану.</p>
 <button id="consistent">Согласовать цвета</button></section>
@@ -165,8 +172,38 @@ function updateButtons(){
   tag.hidden=!tag.textContent
  }
 }
+let receiptEpoch=0,receiptUrl=''
+function resetReceipt(url){
+ if(receiptUrl===url)return
+ receiptUrl=url
+ receiptEpoch++
+ $('receipt').hidden=!url
+ $('verify').disabled=false
+ $('receiptText').textContent=''
+}
+$('verify').onclick=async()=>{
+ if(!receiptUrl||view!=='original')return
+ const epoch=++receiptEpoch,out=$('receiptText')
+ $('verify').disabled=true
+ out.dataset.kind=''
+ out.textContent='Сверяю PNG, RAW и параметры…'
+ try{
+  const f=await api(receiptUrl)
+  if(epoch!==receiptEpoch)return
+  const grid=f.padding_checked&&f.padded.join()!==f.size.join()?'\nПоля сняты без изменения масштаба.':''
+  out.dataset.kind='ok'
+  out.textContent=f.cover?'Цветной исходник сохранён. Пиксели совпадают.':
+   f.name+' · PNG совпал с RAW\nMOSS + Fan · шаг LoRA '+f.step+' · сила '+f.scale+'\n'+
+   f.steps+' шагов · seed '+f.seed+' · CFG '+f.cfg+'\nSHA-256 · '+f.sha.slice(0,12)+'…'+grid
+ }catch(e){
+  if(epoch!==receiptEpoch)return
+  out.dataset.kind='error'
+  out.textContent='Не удалось подтвердить Original. '+e.message
+ }finally{if(epoch===receiptEpoch)$('verify').disabled=false}
+}
 function draw(){
  const p=data.pages[at]
+ resetReceipt(!loading&&!running()&&view==='original'&&p?.views.includes('original')?['proof',data.key,at].join('/'):'')
  $('views').replaceChildren()
  $('prev').disabled=!at
  $('next').disabled=!p||at>=data.pages.length-1
@@ -302,7 +339,8 @@ async function poll(){
   notice()
   if(!running()&&data.task.last!==undefined){
    view=data.task.mode
-   move(data.pages[at].views.includes(view)?at:data.task.last,false)
+   $('art').removeAttribute('src')
+   move(data.task.ids.includes(at)&&data.pages[at].views.includes(view)?at:data.task.last,false)
   }else{draw();updateButtons()}
   statusBar()
  }catch(err){failed(err)}
@@ -331,10 +369,11 @@ async function choose(book){
 async function run(mode){
  if(busy()||$(mode).disabled)return
  notice()
+ resetReceipt('')
  loading=true
  updateButtons()
  try{data=await api('start',{mode,ids:Array.from(picked)})}catch(err){failed(err)}
- finally{loading=false;statusBar();updateButtons();schedule()}
+ finally{loading=false;draw();statusBar();updateButtons();schedule()}
 }
 $('choose').onsubmit=e=>{
  e.preventDefault()
@@ -376,7 +415,10 @@ async function init(){
   if(!data.book&&data.groups.length)await choose(data.groups[0])
   else{
    at=data.task.ids?.[0]??0
-   if(data.task.phase==='done'&&data.pages[at]?.views.includes(data.task.mode))view=data.task.mode
+   if(['done','paused'].includes(data.task.phase)&&data.task.last!==undefined){
+    if(!data.pages[at]?.views.includes(data.task.mode))at=data.task.last
+    view=data.task.mode
+   }
    picked=new Set(data.task.ids||[at].filter(i=>data.pages[i]&&usable(data.pages[i])))
    renderBook();schedule()
   }
