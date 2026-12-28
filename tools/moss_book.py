@@ -92,6 +92,7 @@ def main(args):
     ensure(count or kept,'Для этого размера пока нужен режим разворотов.')
     print('Выбрано',len(selected),'· монохромных оригиналов',count,'· уже в цвете',kept,flush=True)
     flow=app.Flow(book,rows)
+    flow.preserve_light=args.preserve_light
     if args.pause:
         flow.pause()
         return
@@ -116,6 +117,7 @@ def options():
     group.add_argument('--pause',action='store_true',help='Возьмите имя книги и тот же выбор страниц для паузы')
     group.add_argument('--resume',action='store_true',help='Продолжить прерванную книгу')
     parser.add_argument('--prepare',action='store_true',help='Только анализ, без MOSS')
+    parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     return parser.parse_args()
 
 
