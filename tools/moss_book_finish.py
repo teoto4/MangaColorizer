@@ -397,6 +397,8 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             evidence[-1]['author_tones']=flow.tone_notes[origin]
         if not paused and origin in getattr(flow,'raster_notes',{}):
             evidence[-1]['raster']=flow.raster_notes[origin]
+        if not paused and origin in getattr(flow,'polish_notes',{}):
+            evidence[-1]['polish']=flow.polish_notes[origin]
         if 'replay' in proof:
             checked(proof['replay'],job)
             evidence[-1]['replay']=proof['replay']
@@ -477,6 +479,10 @@ def export(flow,selected,refs,ready,prepared,ocr,paused=False):
             hint+=' Образцы этого автора уточнили оттенки с сохранением яркости. Это гипотеза.'
         if row.get('raster'):
             hint+=' Ослаблен цветной муар. Период определён по растровым точкам исходника.'
+        if row.get('polish',{}).get('garment'):
+            hint+=' Цвет одежды подсказали другие страницы этой книги. Это гипотеза.'
+        if row.get('polish',{}).get('light'):
+            hint+=' Яркость полутонов уточнена по исходному скану.'
         if row['type'] and row['type']['verified']:
             info=row['type']
             hint+=f" Повторно прочитано {info['after']} из {info['verified']} проверяемых слов."

@@ -57,6 +57,9 @@ def process(flow,selection,prepare=False,resume=False,interactive=False,cached_o
                 if getattr(flow,'suppress_moire',False):
                     from moss_book_raster import refine
                     pages=refine(flow,palette,scope,pages,flow.context_root)
+                if getattr(flow,'scan_light',False) or getattr(flow,'garment_memory',False):
+                    from moss_book_polish import refine as polish
+                    pages=polish(flow,palette,scope,pages)
                 print('Проверяю печать по сканам.',flush=True)
                 pages,notes=finish.letters(flow,ready,pages)
             return finish.export(flow,selection,refs,ready,pages,notes)
@@ -114,6 +117,11 @@ def main(args):
     flow.preserve_ornaments=args.preserve_ornaments
     flow.flat_ornaments=args.flat_ornaments
     flow.suppress_moire=getattr(args,'suppress_moire',False)
+    flow.scan_light=getattr(args,'scan_light',False)
+    flow.garment_memory=getattr(args,'garment_memory',False)
+    flow.wardrobe_archive=getattr(args,'wardrobe_archive',None)
+    ensure(not flow.wardrobe_archive or (flow.garment_memory and not args.selection_only),
+           'Архив нужен только при сверке одежды со всей книгой.')
     flow.material_review=getattr(args,'material_review',False)
     flow.selection_only=args.selection_only
     if args.pause:
@@ -123,7 +131,11 @@ def main(args):
     disable=getattr(args,'preserve_tones',False) or (args.preserve_skin and not force)
     flow.author_tones=bool(count and not args.prepare and tone_profile(app.ADAPTER,force,disable))
     if flow.author_tones:
-        print('Применю измеренный профиль оттенков. Яркость и прежние решения защищены.')
+        print('Применю измеренный профиль оттенков. Этот слой сохраняет яркость.')
+    if flow.scan_light:
+        print('Дополнительно сверю свет полутонов с исходным сканом.')
+    if flow.garment_memory:
+        print('Проверю цвет одежды по другим страницам книги.')
     output=process(flow,selected,args.prepare,args.resume or args.pick,args.pick,args.cached_only)
     if output:
         print('\nРезультат',output/'Готовые')
@@ -150,6 +162,9 @@ def options():
                         help='Для новых маршрутов сверить кожу и ткань с крупным фрагментом оригинала')
     parser.add_argument('--selection-only',action='store_true',help='Сравнение без цветов из ранее обработанных страниц вне выбора')
     parser.add_argument('--suppress-moire',action='store_true',help='Проверить цветной муар по частоте растра до чтения текста')
+    parser.add_argument('--scan-light',action='store_true',help='Бережно вернуть свет полутонов по исходному скану')
+    parser.add_argument('--garment-memory',action='store_true',help='Сверять одежду по двум другим оригиналам и их RAW в томе')
+    parser.add_argument('--wardrobe-archive',type=Path,help='Дополнительный отчёт с проверенными RAW, путь от Logs')
     parser.add_argument('--preserve-light',action='store_true',help='Без художественной коррекции ярких портретов')
     parser.add_argument('--preserve-skin',action='store_true',help='Пропустить авторскую поправку оттенков кожи')
     parser.add_argument('--preserve-accents',action='store_true',help='Пропустить акценты на штриховке лица')

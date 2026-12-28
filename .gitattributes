@@ -2,6 +2,7 @@
 engine/moss_worker.py text eol=lf
 engine/mip/moss*.py text eol=lf
 engine/mip/cloth*.py text eol=lf
+engine/mip/ink*.py text eol=lf
 engine/mip/wardrobe.py text eol=lf
 engine/mip/material_scales.py text eol=lf
 engine/mip/material_review.py text eol=lf
