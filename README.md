@@ -1,5 +1,7 @@
 # MangaColorizer для Windows x64
 
+Для просмотра готовых работ и записи замечаний откройте [Review.cmd](Review.cmd). [Как проверить подборку и сохранить решения](REVIEW_DESK.md). Нужны локальные материалы выпуска.
+
 ## Основной запуск · Original
 
 1. Положите страницы в `Input/<книга>`, откройте [Start.cmd](Start.cmd) или [MOSS-Author-Color.cmd](MOSS-Author-Color.cmd).
