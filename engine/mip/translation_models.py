@@ -54,17 +54,27 @@ def request(port, secret, route, payload=None):
 
 
 @contextmanager
-def worker(root, mode="qwen", *, log=None):
+def worker(root, mode="qwen", *, log=None, vision_profile=None):
     if mode not in {"qwen","vision","editor","hy"}:
         raise ValueError("Неизвестный переводчик")
+    if vision_profile is not None and mode != "vision":
+        raise ValueError("Модель зрения доступна только для анализа изображения")
     with local_gpu_job(root):
         server = local(root,portrait_judge.ENGINE)
         seed = int(settings(root)['seed'])
+        gpu_layers = 99
         if mode == "hy":
             if digest(server) != portrait_judge.SERVER:
                 raise ValueError("Проверьте версию llama.cpp")
             model = assets(root,True)[HY]
             proof = dict(hashes={HY:next(a['sha256'] for a in settings(root)['assets'] if a['path']==HY)})
+        elif vision_profile is not None:
+            from . import scene_models
+            server,paths,proof = scene_models.files(root,vision_profile)
+            gpu_layers = int(scene_models.profile(root,vision_profile)[0].get("gpu_layers",99))
+            if not 0 <= gpu_layers <= 99:
+                raise ValueError("Недопустимое число слоёв на GPU")
+            model = paths['model']
         else:
             server,paths,proof = portrait_judge.files(root)
             model = paths['model']
@@ -77,7 +87,7 @@ def worker(root, mode="qwen", *, log=None):
         env.update(LLAMA_API_KEY=secret,HF_HUB_OFFLINE='1',NO_PROXY='127.0.0.1,localhost')
         context = 8192 if mode=="hy" else 16384
         args = [str(server),'--offline','--host','127.0.0.1','--port',str(port),'--no-webui',
-                '--no-ui-mcp-proxy','--model',str(model),'--parallel','1','-c',str(context),'-ngl','99',
+                '--no-ui-mcp-proxy','--model',str(model),'--parallel','1','-c',str(context),'-ngl',str(gpu_layers),
                 '--threads','5','--no-warmup','--cache-ram','0','--alias',alias,'--jinja','--seed',str(seed)]
         if mode == 'vision':
             args.extend(['--mmproj',str(paths['vision']),'--image-max-tokens','2240'])
@@ -88,6 +98,8 @@ def worker(root, mode="qwen", *, log=None):
             args.extend(['--chat-template-kwargs','{"enable_thinking":false}','--reasoning-budget','0'])
         proof = dict(model=model.name,hashes=proof["hashes"],seed=seed,context=context,
                      llama=portrait_judge.SERVER,mode=mode)
+        if vision_profile is not None:
+            proof.update(profile=vision_profile,gpu_layers=gpu_layers)
         with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log or subprocess.DEVNULL,
                               stderr=subprocess.STDOUT,cwd=server.parent,env=env,
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:

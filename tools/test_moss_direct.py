@@ -220,6 +220,19 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(expected.size,after.size)
             self.assertEqual(expected.tobytes(),after.tobytes())
 
+    def test_same_clock_reserves_distinct_logs(self):
+        source = self.cover()
+        with patch.object(paint, 'time', wraps=paint.time) as clock:
+            clock.strftime.return_value = '20261229-002117'
+            clock.time_ns.return_value = 81800
+            self.direct([source])
+            first = next((self.root/'Logs').glob('*/*/run.json'))
+            before = first.read_bytes()
+            self.direct([source])
+        self.assertEqual(first.read_bytes(), before)
+        self.assertEqual(len(list((self.root/'Logs').glob('*/*/run.json'))), 2)
+        self.assertEqual(digest(source), digest(self.out/'001 (2).png'))
+
     def test_cover_passes_through_both_clean_modes(self):
         source = self.cover()
         self.assertEqual(self.direct([source]),0)

@@ -136,11 +136,26 @@ def backend(name):
         return image
     return unet
 
+def _new_log():
+    # Windows can return the same sub-millisecond digits for consecutive jobs.
+    prefix = time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'-'
+    suffix = time.time_ns() % 1000000
+    for offset in range(1024):
+        log = ROOT/'Logs'/(prefix+str((suffix+offset) % 1000000))
+        try:
+            log.mkdir(parents=True)
+        except FileExistsError:
+            if not (ROOT/'Logs').is_dir():
+                raise
+            continue
+        return log
+    raise FileExistsError('Не удалось создать отдельный журнал запуска')
+
+
 def run(folder,result,fast=False,jpg=False,*,pages=None,guide=None,recursive=False,progress=None,independent=False,
         color_engine=None,color_generator=None,moss_checks=False,skin_consensus=False,
         print_finish=False,color_proof=False,spatial_proof=False,material_proof=False,light_proof=False):
-    log=ROOT/'Logs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'-'+str(time.time_ns()%1000000))
-    log.mkdir(parents=True)
+    log = _new_log()
     if pages is None:
         pages=batch.inputs(folder,recursive)
         if not recursive and pages and pages[0].parent==folder and any(i.is_dir() for i in folder.iterdir()):

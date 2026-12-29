@@ -107,10 +107,29 @@ def join_text(rows,lang):
     return text
 
 
+def dialogue_language(lines):
+    """Distinguish dialogue from untranslated kana sound effects in a localized comic."""
+    strong = [item["text"] for item in lines if item['confidence'] > .78]
+    vote = script(''.join(strong))
+    if vote != 'ja':
+        return vote
+    # Retain grammatical kana within prose, even where the page has large Chinese titles.
+    prose = [v for v in strong if len(normalized(v)) >= 4 and HAN.search(v)]
+    text = ''.join(prose)
+    if script(text) != "zh":
+        return vote
+    if any(re.search("[ぁ-ゖ]{2,}", v) for v in strong if len(normalized(v)) >= 5):
+        return vote
+    # Require additional language evidence if only one short line survives.
+    if len(HAN.findall(text)) < 12 and not re.search("[吗这们说谢点没请给让开岁会为来呢呀啊的]", text):
+        return vote
+    return 'zh'
+
+
 def grouped(scan,rgb):
     labels = paper(rgb)
     lines = choose_lines(scan,labels)
-    lang = script(''.join(i["text"] for i in lines if i['confidence']>.78))
+    lang = dialogue_language(lines)
     if lang in ('zh','ja') and sum(int(i["vertical"]) for i in lines) < .23*len(lines):
         lines = [i for i in lines if not i["vertical"] or len(i["text"])>4]
     items = []

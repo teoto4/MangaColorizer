@@ -63,9 +63,15 @@ def translate(root,books,target,cache,*,dual=True,report=print):
                 try:
                     notes = cache.get("story",key,lambda:story.brief(run,part,target))
                 except (ValueError,TypeError):
-                    notes = dict(summary="",terms=[],turns=[],pages=[p["number"] for p in part],
-                                 status="hypothesis",doubts="План требует проверки")
-                guides.append(notes)
+                    report("Повтор по ключевым репликам",part[0]["number"],"–",part[-1]["number"])
+                    try:
+                        notes = cache.get("story-short",["dialogue-anchors/1",key,
+                                          [[b.get("hold") for b in p["blocks"]] for p in part]],
+                                          lambda:story.recovery_brief(run,part,target))
+                    except (ValueError,TypeError):
+                        notes = dict(summary="",terms=[],turns=[],pages=[p["number"] for p in part],
+                                     status="hypothesis",doubts="План требует проверки")
+                guides.append(story.grounded_context(notes, part, target))
             glossary={}
             for note in guides:
                 for term in note.get("terms",[]):

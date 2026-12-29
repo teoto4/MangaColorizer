@@ -93,9 +93,40 @@ def panel_id(box,panels):
     return scores.index(max(scores))+1
 
 
+def grounded_readings(options, groups):
+    """Quarantine unsupported VLM repeats and merged copies of complete OCR balloons.
+
+    Real repeats with their own printed boxes remain in the OCR list. Short cries are
+    ambiguous and never discarded by text alone. Preserve the raw transcript for review.
+    """
+    from collections import Counter
+    printed = Counter(normalized(g["text"]) for g in groups if g["confidence"] >= .80)
+    limit = Counter()
+    accepted, review = [], []
+    # Prefer strong spatial support for a repeated visual reading.
+    ranked = sorted(options, key=lambda x: -max(
+        (attach(g, x) for g in groups if normalized(g["text"]) == normalized(x["text"])),
+        default=0))
+    for item in ranked:
+        value = normalized(item["text"])
+        merged = False
+        if len(value) >= 8:
+            for i in range(3, len(value)-2):
+                left, right = value[:i], value[i:]
+                if printed[left] and printed[right] and (left != right or printed[left] > 1):
+                    merged = True
+                    break
+        if merged or (len(value) >= 6 and limit[value] >= max(1, printed[value])):
+            review.append(dict(item, reason="joined-ocr" if merged else "repeat-vision"))
+        else:
+            accepted.append(item)
+            limit[value] += 1
+    return accepted, review
+
+
 def combine(scan,rgb,vision,number,*,direction="auto"):
     groups,lang = grouped(scan,rgb)
-    options = candidates(vision,scan['size'])
+    options, extra = grounded_readings(candidates(vision,scan['size']), groups)
     if direction=='auto':
         direction = 'rtl' if lang in ('zh','ja','en') else 'ltr'
     used = set()
@@ -179,4 +210,4 @@ def combine(scan,rgb,vision,number,*,direction="auto"):
     for n,b in enumerate(ordered,1):
         b["id"] = f"{number:03}.{n:02}"
     return dict(number=number,sha256=scan['sha'],size=scan['size'],language=lang,
-                direction=direction,panels=scan['panel_map'],blocks=ordered,unplaced=missed)
+                direction=direction,panels=scan['panel_map'],blocks=ordered,unplaced=missed,review_transcripts=extra)

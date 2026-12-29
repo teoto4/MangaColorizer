@@ -1,5 +1,13 @@
 # Manga Intelligence Platform
 
+## 28 декабря 2026 · чтение сцен и палитра
+
+Сопоставлены четыре локальных варианта. Существующий [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) работает в Q5_K_M. Малый [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) использует [GGUF Q5_K_M](https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF). Для [Gemma 4 12B](https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf) взяты официальные QAT Q4_0 и проекция. Для [Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) взяты [Q4_K_M и F16 mmproj](https://huggingface.co/unsloth/Qwen3.6-27B-GGUF). Первичные карточки и поставщики весов перечислены отдельно. Условия и ревизии сверять по карточкам, лицензия моделей не распространяется автоматически на страницы.
+
+GGUF загружается тем же закреплённым llama.cpp. Проверяются размеры и SHA-256. Установка больших профилей добровольная, вместе они добавили около 24,9 ГБ файлов. На данной выборке 27B стоила примерно в десять раз больше времени на запрос, чем 9B, и ошибалась с ролями. Для разбора сомнительных фрагментов разумно начинать с 9B и Gemma. Подтверждённой общей победы одной модели нет.
+
+[MOSS Image Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base) и [MangaColorist v1](https://huggingface.co/moonrailgun/MOSS-MangaColorist-v1) имеют разное назначение. У адаптера в карточке указана постоянная подпись `comic`. Возможности базовой модели по работе с текстом нельзя переносить на задачу колоризации без проверки. [Протокол и ограничения](SCENE_STUDY.md).
+
 ## 28 декабря 2026 · перевод манги
 
 Изучены [Koharu](https://github.com/koharu-rs/koharu), [Comic Translate](https://github.com/ogkalu2/comic-translate), [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) и [Manga Image Translator](https://github.com/zyddnys/manga-image-translator). Сравнение по документации касается организации OCR, контекста и вёрстки. Полные приложения в локальном соревновании не участвовали.
