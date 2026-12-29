@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Ателье</title>
+<style>
+*{box-sizing:border-box}html{background:#121215;color:#f5f0e9;color-scheme:dark;scroll-padding-top:80px}
+body{margin:0 auto;width:min(1440px,93%);font:16px/1.53 "Segoe UI",sans-serif}a{color:inherit;text-underline-offset:4px}
+header{display:flex;align-items:center;gap:14px;min-height:72px;border-bottom:1px solid #37343c;padding:12px 0}
+#other{margin-left:auto;text-decoration:none;padding:7px 15px;border:1px solid #63535b;border-radius:30px}
+#other:hover,button:hover{background:#4b3744}strong{font-weight:600}.logo{color:#ffb1b9;font-size:26px}
+h1,h2,p{margin:0}h1{font:normal clamp(40px,6vw,78px)/1.07 Georgia,serif;letter-spacing:-.04em;margin:28px 0 16px}
+h2{font:normal clamp(26px,3vw,40px)/1.15 Georgia,serif;letter-spacing:-.02em;margin:6px 0 12px}
+p{color:#c3bec6;max-width:84ch;white-space:pre-line}#lead{font-size:clamp(16px,1.3vw,19px)}
+nav{display:flex;align-items:center;gap:9px;overflow-x:auto;background:#121215f7;padding:15px 0;margin-top:12px;position:sticky;top:0;z-index:1;border-bottom:1px solid #37343c;scrollbar-width:thin}
+nav a,.label,header strong{white-space:nowrap;letter-spacing:.04em}
+nav{scrollbar-color:#55505b transparent}
+nav a{font-size:14px;text-decoration:none;padding:8px 14px;border:1px solid #37343c;border-radius:999px}
+nav a:hover,nav a.active{background:#f8ccce;color:#291c20}
+.label{font-size:13px;color:#ffb5bd;font-weight:600;font-variant-numeric:tabular-nums}
+section{padding:42px 0;border-bottom:1px solid #37343c}
+.grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:18px;margin-top:22px}
+figure{margin:0;min-width:0}figcaption{padding:11px 1px 5px}
+figcaption small{font-size:14px;color:#b5aebb;display:block;margin-top:4px}
+figure a{display:block;position:relative;cursor:zoom-in}
+figure img{width:100%;height:min(68vh,calc(114vw / var(--cols)));min-height:210px;object-fit:contain;background:#1f1f25;display:block;border-radius:8px}
+.grid.detail img{height:min(44vh,calc(88vw / var(--cols)))}
+.grid.wide img{height:auto;min-height:0;max-height:80vh}
+a:focus-visible,button:focus-visible{outline:2px solid #ffbdbe;outline-offset:3px}
+footer{padding:28px 0 46px;display:flex;gap:14px;flex-wrap:wrap;color:#c3bec6;font-size:14px}
+dialog{background:#101014fa;color:inherit;width:100%;height:100%;max-width:none;max-height:none;inset:0;padding:0;border:0}
+dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#0d0e10}
+html:has(dialog[open]){overflow:hidden}dialog .bar{display:flex;gap:9px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 12px}
+.bar strong{padding-right:8px}
+button,.bar a{color:inherit;background:#26252b;border:1px solid #535158;font:inherit;border-radius:6px;cursor:pointer;padding:7px 14px;text-decoration:none}
+#frame{overflow:auto;flex:1;min-height:0;display:grid;place-items:start}
+#full{width:100%;height:100%;max-height:calc(100dvh - 73px);object-fit:contain;cursor:zoom-in;margin:auto}
+#full.native{height:auto;width:auto;max-height:none;cursor:zoom-out;flex:none}
+#frame:has(#full.native){display:flex;align-items:flex-start}
+@media(max-width:850px){.grid{gap:12px}.grid.many{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid.many img{height:55vw}.grid.many.detail img{height:44vw}
+section{padding:30px 0}.bar strong{width:100%;text-align:center}#full{max-height:calc(100dvh - 122px)}
+.bar a,button{padding:6px 10px}.grid.wide img{height:auto}}
+@media(max-width:520px){header strong{font-size:13px}#other{font-size:13px;padding:7px 10px}
+.grid,.grid.many{grid-template-columns:1fr;gap:18px}.grid img,.grid.many img{height:auto;min-height:0;max-height:80vh}
+.grid.detail img,.grid.many.detail img{height:auto;max-height:65vh}nav a{font-size:13px}figcaption{padding-top:6px}
+dialog .bar{font-size:14px}.label{white-space:normal}}
+</style></head>
+<body>
+<header><span class="logo" aria-hidden="true">✿</span><strong id="mark"></strong><a id="other"></a></header>
+<h1></h1><p id="lead"></p><nav aria-label="Разделы"></nav><main></main>
+<footer><span>Локальная галерея. Откройте рисунок, чтобы увидеть его в полном размере.</span><a href="Evidence.json">Протокол и параметры</a><a href="#">Наверх ↑</a></footer>
+<dialog aria-label="Просмотр рисунков"><div class="bar"><strong id="which"></strong><button id="prev" aria-label="Назад">←</button><button id="next" aria-label="Далее">→</button><button id="scale">1 ∶ 1</button><a id="png" target="_blank" rel="noopener">PNG ↗</a><button id="exit">Закрыть</button></div><div id="frame"><img id="full" alt=""></div></dialog>
+<script type="application/json" id="data">{{SHOWCASE}}</script>
+<script>
+const $=q=>document.querySelector(q), d=JSON.parse($('#data').textContent), gallery=[]
+function el(tag,parent,text){const t=document.createElement(tag);parent.append(t);if(text)t.textContent=text;return t}
+document.title=d.title+' · Ателье'
+$('h1').textContent=d.title;$('#lead').textContent=d.lead;$('#mark').textContent=d.mark
+$('#other').href=d.other[0];$('#other').textContent=d.other[1]
+const dialog=$('dialog'), full=$('#full')
+let pos=0
+function fit(native){full.classList.toggle('native',native);$('#scale').textContent=native?'Вписать':'1 ∶ 1'}
+function display(i){
+ pos=(i+gallery.length)%gallery.length
+ const item=gallery[pos];fit(false);full.src=item.src;full.alt=item.name;$('#png').href=item.src
+ $('#which').textContent=(pos+1)+' / '+gallery.length+'   '+item.name
+ if(!dialog.open)dialog.showModal()
+ $('#frame').scrollTo(0,0)
+}
+d.sections.forEach((s,i)=>{
+ const block=el('section',$('main'));block.id='s'+(i+1)
+ const link=el('a',$('nav'),s.short);link.href='#'+block.id
+ el('div',block,String(i+1).padStart(2,'0')+'   /   '+s.label).className='label'
+ el('h2',block,s.title);el('p',block,s.note)
+ const grid=el('div',block);grid.className='grid '+s.view+(s.cols>2?' many':'');grid.style.setProperty('--cols',s.cols)
+ s.items.forEach(item=>{
+   const fig=el('figure',grid),a=el('a',fig), img=el('img',a), cap=el('figcaption',fig)
+   const ix=gallery.length;gallery.push(item);img.src=a.href=item.src;img.alt=item.name;img.decoding='async'
+   el('strong',cap,item.name);el('small',cap,item.caption)
+   a.addEventListener('click',e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey){e.preventDefault();display(ix)}})
+ })
+})
+let selected=-1
+function mark(){
+ const sections=[...document.querySelectorAll('section')]
+ const last=window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-4
+ const ix=last?sections.length-1:Math.max(0,sections.findLastIndex(t=>t.getBoundingClientRect().top<=120))
+ if(ix===selected)return
+ selected=ix
+ const nav=$('nav')
+ nav.querySelectorAll('a').forEach((a,i)=>{
+  a.classList.toggle('active',i===ix)
+  if(i===ix){
+   a.setAttribute('aria-current','location')
+   if(a.offsetLeft<nav.scrollLeft||a.offsetLeft+a.clientWidth>nav.scrollLeft+nav.clientWidth)
+    nav.scrollLeft=a.offsetLeft-(nav.clientWidth-a.clientWidth)/2
+  }else a.removeAttribute('aria-current')
+ })
+}
+mark();window.addEventListener('scroll',mark,{passive:true})
+$('#exit').onclick=()=>dialog.close();$('#next').onclick=()=>display(pos+1);$('#prev').onclick=()=>display(pos-1)
+$('#scale').onclick=full.onclick=()=>fit(!full.classList.contains('native'))
+dialog.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();display(pos+(e.key==='ArrowRight'?1:-1))}})
+</script></body></html>

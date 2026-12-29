@@ -1,4 +1,4 @@
-"""One local, replayable illustration study. Inputs always come from original book pages."""
+"""One local illustration study. Optionally pair originals with a proven earlier portrait."""
 from pathlib import Path
 import argparse
 import os
@@ -43,6 +43,27 @@ def originals(recipe,book):
             refs[key] = im.crop((l,t,r,b)).convert('RGB')
     ensure(1<=len(refs)<=8,'Нужно от одного до восьми фрагментов.')
     return refs,blocked
+
+
+def portrait_refs(root,recipe,refs,blocked):
+    """Keep generated likenesses separate from originals. Disallow feedback chains."""
+    from mip import atelier_focus
+    portraits = recipe.get('portraits',{})
+    if not portraits:
+        return
+    ensure(recipe['engine']=='moss4' and len(portraits)<=2,'Неверный набор портретов.')
+    originals_used = set(refs)
+    for key,source in portraits.items():
+        ensure(REGION.fullmatch(key) and key not in refs,'Повтор имени референса.')
+        src,_ = atelier_focus.origin(root,recipe['book'],blocked,source,portrait=True)
+        with Image.open(src) as im:
+            l,t,r,b = source['box']
+            ensure(im.format=='PNG' and im.mode=='RGB' and im.n_frames==1 and
+                   all(type(v) is int for v in (l,t,r,b)) and 0<=l<r<=im.width and
+                   0<=t<b<=im.height,'Неверные границы портрета.')
+            refs[key] = im.crop((l,t,r,b))
+    for job in recipe['jobs']:
+        ensure(originals_used.intersection(job['refs']),'Сохраните минимум один исходный фрагмент.')
 
 
 def validate_adapter(root,spec,blocked,book):
@@ -121,17 +142,28 @@ def render(root,recipe,label):
     ensure(REGION.fullmatch(label),'Укажите короткое имя эксперимента латиницей.')
     book = child(root/'input',recipe['book'])
     refs,blocked = originals(recipe,book)
+    portrait_refs(root,recipe,refs,blocked)
     engine = recipe['engine']
     requests = recipe['jobs']
     ensure(1<=len(requests)<=5 and len({c['id'] for c in requests})==len(requests),
            'Ожидается до пяти разных имён.')
     uses_adapter = any('adapter_strength' in c for c in requests)
-    ensure(uses_adapter==('adapter' in recipe) and not (uses_adapter and engine=='moss4'),
+    wants_art = any('art_strength' in c for c in requests)
+    ensure(uses_adapter==('adapter' in recipe) and not (uses_adapter and engine=='moss4') and
+           wants_art==('art_adapter' in recipe) and (not wants_art or engine=='moss4'),
            'Для MOSS и Anima нужны разные адаптеры.')
     folder = child(root/'Logs/atelier','study-'+label)
     ensure(not folder.exists(),'Каталог занят. Укажите новое имя.')
     adapter = validate_adapter(root,recipe['adapter'],blocked,book) if uses_adapter else None
     jobs = [build_job(c,folder,engine,refs,adapter) for c in requests]
+    if wants_art:
+        from mip import atelier_adapter
+        art = atelier_adapter.proof(root,recipe['book'],blocked,recipe['art_adapter'])
+        for request,job in zip(requests,jobs):
+            if 'art_strength' in request:
+                strength = request['art_strength']
+                ensure(type(strength) in (float,int) and 0 < strength <= 1.25,'Неверный вес LoRA.')
+                job['art_adapter'] = dict(art,strength=strength)
     parents = {}
     for job in jobs:
         if 'focus' in job:
@@ -154,6 +186,8 @@ def render(root,recipe,label):
                  runner=digest(Path(__file__)))
     if parents:
         stamp['focus_worker'] = digest(Path(atelier_focus.__file__))
+    if wants_art:
+        stamp['art_loader'] = digest(Path(atelier_adapter.__file__))
     store.write(folder/'plan.json',stamp)
     print(folder,flush=True)
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -171,6 +205,10 @@ def render(root,recipe,label):
         if engine=='moss4':
             proof = store.read(out.with_suffix('.moss.json'))
             ensure(proof['sha256']==sha and proof['read_count']>=job['steps']-1,'Нет подтверждения SnapRef.')
+            if 'art_adapter' in job:
+                att = job['art_adapter']
+                ensure(proof['illustration']==dict(att,layers=(42-att['first'])*2),
+                       'Не подтверждена LoRA иллюстрации.')
             if 'focus' in job:
                 import numpy as np
                 cfg = job['focus']

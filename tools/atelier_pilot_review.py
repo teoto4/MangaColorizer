@@ -143,10 +143,10 @@ def check_case(root,case,control):
         ensure(fingerprint(plan)==result['plan'] and any(
             row['file']==path.name and row['sha256']==case['sha256'] for row in result['frames']),
             'Нет связи с протоколом генерации.')
-        sources = {i['sha256'] for i in plan['recipe']['references'].values()}
+        from mip import atelier_focus
+        sources = atelier_focus.sources(root,plan['recipe'],control)
         for job in plan['recipe']['jobs']:
             if 'focus' in job:
-                from mip import atelier_focus
                 _,parents = atelier_focus.origin(root,plan['recipe']['book'],control,job['focus'])
                 sources.update(parents)
         adapter = plan['recipe'].get('adapter')

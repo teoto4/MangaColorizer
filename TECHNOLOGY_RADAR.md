@@ -1,5 +1,12 @@
 # Manga Intelligence Platform
 
+## 29 декабря 2026 · иллюстрации по референсу
+
+- [SnapRef Moss v4](https://huggingface.co/0ppxnhximxr/SnapRef-Moss-v4) даёт раздельное управление персонажем и рисовкой. Для адаптера заявлена Apache 2.0. В локальных парных тестах дополнительный портрет иногда заостряет подбородок. Сохраняем вариант с единственным исходным фрагментом.
+- [Обучение MOSS-Image в sd-scripts](https://github.com/kohya-ss/sd-scripts/blob/main/docs/moss_image_train_network.md) описывает кэширование эмбеддингов и выбор проекций. Проверена своя реализация для локального Comfy без установки нового окружения. Используются [базовый MOSS](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base), текстовый энкодер из локального манифеста и VAE FLUX.2. Пилот обучает только ответвления к проекциям внимания.
+- [Адаптер позы](https://huggingface.co/thedeoxen/MOSS-Image-pose-control-lora) принимает карту скелета. Он перспективен для постановки рук, но для этого опыта не даёт готовой проверки границ контакта. Инференс с ним не проводился. [Axiom NSFW](https://huggingface.co/axiomofmind/Moss-image-nsfw-uncensored-lora?not-for-all-audiences=true) ориентирован на фотографии. Его не использовали для воспроизведения штриха цветной манги. Адаптеры Anima и Qwen Image нельзя загружать как LoRA MOSS.
+- Материал для локальных проб взят из одной предоставленной книги. Лицензия базового инструмента не определяет права на исходные рисунки. Веса, подписи и страницы остаются в приватном хранилище.
+
 ## 28 декабря 2026 · чтение сцен и палитра
 
 Сопоставлены четыре локальных варианта. Существующий [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) работает в Q5_K_M. Малый [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) использует [GGUF Q5_K_M](https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF). Для [Gemma 4 12B](https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf) взяты официальные QAT Q4_0 и проекция. Для [Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) взяты [Q4_K_M и F16 mmproj](https://huggingface.co/unsloth/Qwen3.6-27B-GGUF). Первичные карточки и поставщики весов перечислены отдельно. Условия и ревизии сверять по карточкам, лицензия моделей не распространяется автоматически на страницы.

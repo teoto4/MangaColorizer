@@ -139,17 +139,22 @@ def run(jobs, folder):
             if path.exists():
                 raise FileExistsError(path)
             tick = time.monotonic()
+            art = job.get('art_adapter')
             key = (tuple(job['refs']),job['reference_mode'],job['two_characters'],job['fidelity'],
-                   job.get('character_strength'),job.get('style_strength'))
+                   job.get('character_strength'),job.get('style_strength'),art)
             if key!=last:
                 reader = patched = None
+                source = base
+                if art:
+                    from mip import atelier_adapter
+                    source,layers = atelier_adapter.attach(base,ROOT,art)
                 if job['refs']:
                     clear()
-                    patched = references(module,base,vae,job,folder)
+                    patched = references(module,source,vae,job,folder)
                     reader = patched.wrappers[module.RT.WRAPPER_TYPE][module.RT.WRAPPER_KEY][0].__self__
                     clear()
                 else:
-                    patched = base.clone()
+                    patched = source.clone()
                 last = key
             before = reader.stats['read'] if reader else 0
             counts = [0,0]
@@ -175,10 +180,12 @@ def run(jobs, folder):
             if rgb.ndim==5:
                 rgb = rgb[:,0]
             out = np.uint8(np.clip(rgb[0].cpu().numpy()*255+.5,0,255))
-            if np.std(out)<4 or out.shape!=(job['height'],job['width'],3):
+            if np.std(out)<4 or out.shape!=(latent.shape[-2]*16,latent.shape[-1]*16,3):
                 raise ValueError('Unexpected MOSS image')
             if focus is not None:
                 out,report = atelier_focus.finish(focus,out)
+            if out.shape!=(job['height'],job['width'],3):
+                raise ValueError('Unexpected final illustration size')
             with path.open('xb') as f:
                 Image.fromarray(out).save(f,'PNG')
             info = dict(read_count=reads,slg=counts,reserve_gib=args.reserve_vram,
@@ -186,6 +193,8 @@ def run(jobs, folder):
                         seconds=round(time.monotonic()-tick,2),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
             if focus is not None:
                 info['focus']=dict(report,parent=job['focus']['sha256'])
+            if art:
+                info['illustration'] = dict(art,layers=layers)
             path.with_suffix('.moss.json').write_text(json.dumps(info),encoding='utf-8')
             print('Saved',path.name,info,flush=True)
             del sampled,rgb

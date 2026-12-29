@@ -11,6 +11,13 @@ engine/mip/fusion_people.py text eol=lf
 engine/mip/press_hand_pose.py text eol=lf
 tools/moss*.py text eol=lf
 tools/moss*.html text eol=lf
+# Keep the SHA-256 receipts for private illustration lessons stable on Windows.
+engine/mip/atelier_adapter.py text eol=lf
+engine/mip/atelier_focus.py text eol=lf
+engine/studio_moss.py text eol=lf
+tools/atelier_train_moss.py text eol=lf
+tools/atelier_repose.py text eol=lf
+tools/atelier_showcase.html text eol=lf
 Config/moss-probe.json text eol=crlf
 Config/cast-judge.json text eol=lf
 artifacts.json text eol=crlf
