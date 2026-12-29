@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- story-review/1 -->
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src file:; base-uri 'none'; object-src 'none'; form-action 'none'">
+<title>Цвет и контекст · MOSS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111318;color:#f3f5fa;font:15px/1.53 "Segoe UI",sans-serif}html{color-scheme:dark;--a:#9de4d1;--l:#333947;--q:#a5afc1}main{max-width:1760px;margin:auto;padding:22px 3.2vw 56px}
+header,.row,.toolbar,nav,footer{display:flex;flex-wrap:wrap;gap:10px;align-items:center}header,footer,.between{justify-content:space-between}header{margin-bottom:18px}h1{font-size:clamp(23px,2.1vw,36px);margin:3px 0;letter-spacing:-.7px}h2{font-size:19px;margin:0 0 7px}h3{font-size:15px;margin:0 0 6px}p{margin:6px 0 13px}a{color:var(--a);text-underline-offset:4px}small,.dim,footer{color:var(--q);font-size:13px}.eyebrow{font-size:12px;letter-spacing:2px;color:var(--a);font-weight:700}
+button,select{font:inherit;padding:8px 13px;color:inherit;background:#212631;border:1px solid var(--l);border-radius:8px;cursor:pointer;max-width:100%}button:hover,select:hover,button:focus-visible,select:focus-visible{border-color:var(--a)}button.on{color:#102d29;background:var(--a);border-color:var(--a);font-weight:600}button:disabled{opacity:.4;cursor:default}
+.box,details{padding:17px 19px;border:1px solid var(--l);border-radius:14px;background:#1a1e26;margin-bottom:16px}.box p:last-child{margin-bottom:0}details{overflow:auto}summary{cursor:pointer;color:var(--a);font-weight:600}summary+p{margin-top:13px}
+#counts{text-align:right}#nav{margin-bottom:17px;padding-bottom:15px;border-bottom:1px solid var(--l)}.tag{font-size:13px;letter-spacing:.3px;background:#182d2d;border:1px solid #335b56;color:var(--a);padding:4px 10px;border-radius:20px}
+.toolbar{margin:15px 0 10px;justify-content:space-between}.compare,.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.view{min-width:0}.caption{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-bottom:9px}.caption select{max-width:80%;flex:1}
+.frame{height:clamp(410px,74vh,1080px);background:#0b0d12;border-radius:10px;overflow:auto;overscroll-behavior:contain}.frame img{display:block;width:100%;height:100%;object-fit:contain;cursor:zoom-in}.zoom img{width:var(--scale);max-width:none;height:auto;cursor:zoom-out}.stats{font-size:13px;margin:8px 0 14px;color:#c0ccda;min-height:20px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--l)}th{font-size:13px;color:var(--q)}.chip{width:19px;height:19px;border-radius:6px;vertical-align:middle;border:1px solid #ffffff40;display:inline-block;margin-right:5px}.good{color:var(--a)}.muted{color:#f5c990}.lead{color:#d8e9e5;font-size:16px}pre{background:#10141a;padding:14px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}.person{padding:8px 0;border-top:1px solid var(--l)}.links a{margin-right:15px;display:inline-block}.hidden{display:none!important}.compact{font-size:13px;padding:6px 10px}
+@media(max-width:780px){main{padding:16px 12px}.grid{grid-template-columns:1fr;gap:0}.compare{gap:6px}.frame{height:52vw;min-height:215px}.caption{display:block}.caption select{max-width:100%;width:100%;font-size:12px;padding:8px 3px}.caption a{font-size:12px}.box,details{padding:13px}#counts{text-align:left}.stats{font-size:12px}}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0 20px}.swatch{width:94px;font-size:12px;background:#111318;border:1px solid var(--l);border-radius:8px;overflow:hidden;text-decoration:none;padding-bottom:6px;color:#e3eaf4}.swatch:hover{border-color:var(--a)}.sample{height:80px;width:100%;position:relative;overflow:hidden}.sample img{position:absolute;max-width:none}.swatch span{display:block;padding:2px 6px}.ink{height:8px;margin-bottom:3px}
+</style></head>
+<body><main>
+<header><div><div class="eyebrow">MANGA INTELLIGENCE　/　MOSS 01</div><h1>Цвет и контекст</h1></div>
+<div id="counts"></div></header>
+<nav id="nav"><label for="book">История</label><select id="book"></select><button id="back" title="Стрелка влево">←</button><select id="page" aria-label="Страница"></select><button id="next" title="Стрелка вправо">→</button><span id="controls" class="row"></span></nav>
+<section id="top" class="box"></section>
+<details id="tracks"><summary>Цвет через всю историю · открыть фрагменты</summary><div id="tracksBody"></div></details>
+<div class="row between"><h2 id="title"></h2><div class="row"><small id="meta"></small><span id="choose"></span></div></div>
+<div class="toolbar"><div class="row" id="shortcuts"></div><div id="sizes" class="row"><button class="compact on" data-z="0">Целиком</button><button class="compact" data-z="1">По ширине</button><button class="compact" data-z="2">×2</button><button class="compact" data-z="3">×3</button></div></div>
+<section class="compare" id="compare"></section>
+<div class="box lead" id="review"></div>
+<details id="prior" class="hidden"><summary>Как разобран оригинал до раскраски</summary><div id="priorBody"></div></details>
+<section class="grid"><article class="box" id="notes"></article><article class="box" id="cast"></article></section>
+<details id="regionBox"><summary>Цветовые пробы выбранных вариантов</summary><div id="regions"></div></details>
+<details><summary>Дословный запрос к MOSS и параметры</summary><div id="technical"></div></details>
+<details><summary>Пересказ главы и файлы анализа</summary><div id="bookInfo"></div></details>
+<footer><span>Локальный просмотр · 18+ · Никаких сетевых запросов</span><a href="Study.json">Протокол исследования</a></footer>
+</main>
+<script id="data" type="application/json">/*STUDY_JSON*/</script>
+<script>
+'use strict';
+const d=JSON.parse(document.getElementById('data').textContent), $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const map={P:'P · План по оригиналу',G:'G · Анатомия и ткань',F:'F · Где какая вещь',O:'Оригинал',A:'A · Без описания',B:'B · Палитра',C:'C · Палитра и сцена',D:'D · Сцена, CFG 5',H:'H · Без описания, CFG 5',E:'E · С описанием и LoRA',L:'L · Только LoRA главы'};
+const opts=(a,v)=>a.map(([k,t])=>'<option value="'+esc(k)+'" '+(k===v?'selected':'')+'>'+esc(t)+'</option>').join('');
+const refs=(url,label)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener">'+esc(label)+'</a>';
+const small=(c,t)=>'<i class="chip" style="background:'+(/^#[\da-f]{6}$/i.test(c)?c:'#889')+'"></i>'+esc(t);
+const colour=s=>esc(s).replace(/#[a-f0-9]{6}/ig,k=>small(k,k));
+let current,book,pair=['A','C'],z=0,lock=false;
+$('book').innerHTML=opts(Object.entries(d.books).map(([k,b])=>[k,k+' · '+b.label]));
+$('counts').innerHTML='<span class="tag">'+d.count+' описаний　·　'+d.rendered+' стр. в цвете　·　'+d.runs+' RAW</span><br><small>Палитра предложена ассистентом · 18+</small>';
+for(const v of new Set([...d.control,...Object.keys(d.refined||{}),...Object.keys(d.material||{}),...Object.keys(d.before||{})])){const b=document.createElement('button');b.textContent=v.replace('-',' / ');b.className='compact';b.onclick=()=>load(v);$('controls').append(b)}
+const firstPage=d.control[0]||Object.values(d.books)[0].pages[0].key;
+$('top').innerHTML='<h2>'+(d.control.length?'Контрольных страниц — '+d.control.length:'Палитра главы')+'</h2><p>'+esc(d.summary||'Проверяем, выполняет ли MOSS цветовые инструкции. Канонические цвета в монохромных сканах неизвестны.')+'</p>'+
+ '<details style="margin:12px 0 0"><summary>Сводка и методика</summary><table><tr><th>Вариант</th><th>Попадания</th><th>Ошибка цвета ↓</th><th>Изменение перепадов ↓</th></tr>'+
+ Object.entries(d.scores).map(([k,s])=>'<tr><td>'+esc(map[k])+'</td><td>'+s.hits+' / '+s.n+'</td><td>'+s.distance+'</td><td>'+s.edges+'</td></tr>').join('')+
+ '</table><p>Проверяем участки, выбранные по оригиналам. Для попадания угол между оттенками в плоскости a*b* не превышает 45°, насыщенность C* не ниже 6. Ошибка цвета — среднее расстояние до заданного оттенка без учёта яркости. Изменение перепадов — средняя абсолютная ошибка разностей яркости на сильных границах оригинала. Единицы от шкалы 0–255. Это не доля сохранённых линий.</p><p>Проба может захватить соседний материал. Одна страница на историю и один seed не показывают качество на всей библиотеке. A и H разделяют влияние общей силы CFG и описания. Отдельная проба LoRA не входит в итог по трём страницам.</p></details>';
+if(!d.control.length)$('top').querySelector('details').hidden=true;
+if(!Object.values(d.tracks||{}).some(t=>t.rows.length))$('tracks').hidden=true;
+$('tracks').ontoggle=()=>{
+ if(!$('tracks').open||$('tracksBody').childElementCount)return;
+ $('tracksBody').innerHTML='<p>Вариант C. Участки выбраны по оригиналам. Для каждой страницы показаны фрагмент, медианный цвет пробы и отклонение от середины ряда в плоскости a*b*. Освещение, тени и соседние предметы тоже влияют на число. Нажми на фрагмент, чтобы открыть страницу.</p>';
+ const pages=Object.values(d.books).flatMap(b=>b.pages);
+ for(const track of Object.values(d.tracks||{})){
+  if(!track.rows.length)continue;
+  const group=document.createElement('section');
+  group.innerHTML='<h3>'+esc(track.label)+'　'+small(track.target,track.target)+'　'+track.rows.length+' / '+track.expected+'</h3>';
+  const samples=document.createElement('div');samples.className='swatches';
+  for(const sample of track.rows){
+   const page=pages.find(r=>r.key===sample.key),[x,y]=sample.xy;
+   const link=document.createElement('a');link.className='swatch';link.href='#'+page.key;
+   link.title='Открыть '+page.key;
+   link.innerHTML='<div class="sample"><img loading="lazy" alt="'+esc(page.key)+'" style="width:'+page.size[0]/2+'px;left:'+(46-x/2)+'px;top:'+(40-y/2)+'px" src="'+esc(page.versions.C.file)+'"></div><div class="ink" style="background:'+sample.actual+'"></div><span>'+esc(page.page)+'　Δ '+sample.from_median+'</span><span class="dim">'+sample.actual+'</span>';
+   link.onclick=()=>{$('tracks').open=false;load(page.key);pair=['O','C'];render();$('title').scrollIntoView();return false};samples.append(link)
+  }
+  group.append(samples);$('tracksBody').append(group)
+ }
+};
+function showPlan(plan){
+ const objects=plan?.objects||[];
+ $('prior').classList.toggle('hidden',!objects.length);
+ $('priorBody').replaceChildren();
+ if(!objects.length)return;
+ $('priorBody').innerHTML='<p>Слева указаны панель и объект. В середине — что видно на скане. Справа — переданное MOSS указание о положении. Весь запрос и палитра доступны ниже.</p>'+
+  '<table><tr><th>Кадр и объект</th><th>Основание</th><th>Передано в MOSS</th></tr>'+
+  objects.map(x=>'<tr><td>'+esc(x.panel)+' · '+esc(x.ref)+'</td><td>'+esc(x.evidence)+(x.transition?'<br>'+esc(x.transition):'')+'</td><td>'+esc(x.sent?x.instruction:'Пропущено')+'</td></tr>').join('')+'</table>';
+}
+function load(key){
+ const b=Object.keys(d.books).find(b=>key===b+'-'||d.books[b].pages.some(x=>x.key===key))||Object.keys(d.books).find(b=>d.books[b].pages.some(x=>x.key===firstPage));
+ book=d.books[b];current=book.pages.find(x=>x.key===key)||book.pages[0];
+ showPlan(d.before?.[current.key]||current.direction);
+ $('book').value=b;$('page').innerHTML=opts(book.pages.map(x=>[x.page,x.page+(Object.keys(x.versions).length?' · цвет':' · текст')]),current.page);
+ $('back').disabled=!current.previous;$('next').disabled=!current.next;
+ $('title').textContent=current.page+'  /  '+current.location_name;$('meta').textContent=current.size.join(' × ')+' px  ·  '+current.file;
+ $('choose').innerHTML=current.reading?refs(current.reading,'Читать · '+current.pick+' ↗'):'';
+ $('notes').innerHTML='<h2>Что происходит</h2><p>'+esc(current.synopsis)+'</p><p>'+esc(current.detail?.action)+'</p><p>'+esc(current.panels)+'</p><h3>Анатомия и перекрытия</h3><p>'+esc(current.detail?.anatomy)+'</p><h3>Одежда в этом кадре</h3><p>'+esc(current.detail?.garments)+'</p><h3>План цвета</h3><p>'+colour(current.palette)+'</p><p>'+colour(current.environment)+'</p><h3>Границы уверенности</h3><p>'+esc(current.uncertainty)+'</p>'+refs(current.json,'Описание страницы · JSON');
+ $('cast').innerHTML='<h2>Кто в кадре</h2><p class="dim">Предполагаемые базовые цвета. Смена одежды и освещения описана в плане страницы.</p>'+current.characters.map(c=>'<div class="person"><strong>'+esc(c.name)+'</strong><br>'+colour(c.proposed)+Object.entries(c.anatomy_palette||{}).map(([name,value])=>'<br>'+esc(name)+'　'+colour(value)).join('')+'</div>').join('');
+ if(!current.characters.length)$('cast').innerHTML='<h2>Кто в кадре</h2><p>Видимых персонажей нет.</p>';
+ $('review').textContent=current.observation;$('review').classList.toggle('hidden',!current.observation);
+ $('bookInfo').innerHTML='<p>'+esc(book.overview)+'</p><p class="links">'+Object.entries(book.files).map(([k,v])=>refs(v,k)).join('')+'</p>'+book.pages.map(x=>'<p><a href="#'+esc(x.key)+'">'+esc(x.page)+'</a>　'+esc(x.synopsis)+'</p>').join('');
+ const vs=Object.keys(current.versions);pair=[vs.includes('A')?'A':'O',[d.selection,'C','B','D',...vs].find(k=>vs.includes(k))||'O'];
+ if(vs.includes('P'))pair=['C','P'];else if(vs.includes('G'))pair=['C','G'];else if(vs.includes('F'))pair=['C','F'];
+ if(current.reading&&['G','F'].includes(current.pick))pair=['C',current.pick];
+ $('compare').style.gridTemplateColumns=vs.length?'':'1fr';$('shortcuts').replaceChildren();
+ if(current.reading&&current.pick!==pair[1]){
+  const btn=document.createElement('button');btn.className='compact';btn.textContent='Скан / '+current.pick+' · выбор';btn.onclick=()=>{pair=['O',current.pick];render()};$('shortcuts').append(btn)
+ }
+ for(const [a,b] of [['O',pair[1]],['A','B'],['A','C'],['B','C'],['C','D'],['H','D'],['C','F'],['C','P'],['C','G'],['F','G'],[current.versions.E?.arm||'C','E'],['A','L']]){
+ if(b==='O'||!vs.includes(b)||a!=='O'&&!vs.includes(a))continue;
+ const btn=document.createElement('button');btn.className='compact';btn.textContent=(a==='O'?'Скан':a)+' / '+b;btn.onclick=()=>{pair=[a,b];render()};$('shortcuts').append(btn)}
+ if(location.hash!=='#'+current.key)location.hash=current.key;
+ render()
+}
+function render(){
+ const vs=current.versions,keys=['O',...Object.keys(vs)],has=keys.length>1;
+ $('compare').replaceChildren();$('technical').replaceChildren();
+ for(const i of (has?[0,1]:[0])){
+  const k=pair[i],v=vs[k],file=v?v.file:current.original,m=v?.metrics;
+  let section=document.createElement('div');section.className='view';
+  section.innerHTML='<div class="caption"><select aria-label="Вариант '+(i+1)+'">'+opts(keys.map(k=>[k,map[k]||k]),k)+'</select>'+refs(file,'Открыть ↗')+'</div><div class="frame"><img alt="'+esc(map[k])+'" src="'+esc(file)+'"></div><div class="stats">'+(v?('CFG '+v.cfg+'　·　'+Math.round(v.seconds)+' с　·　'+v.peak+' МиБ'+(m?'　·　'+m.hits+'/'+m.n+' проб　·　ошибка '+m.distance:'')):'Исходный файл　·　'+current.size.join(' × '))+'</div>';
+  section.querySelector('select').onchange=e=>{pair[i]=e.target.value;render()};
+  const frame=section.querySelector('.frame');
+  frame.onscroll=()=>{if(lock)return;lock=true;document.querySelectorAll('.frame').forEach(x=>{if(x!==frame){x.scrollLeft=frame.scrollLeft;x.scrollTop=frame.scrollTop}});requestAnimationFrame(()=>lock=false)};
+  frame.querySelector('img').onclick=e=>{const r=e.target.getBoundingClientRect();const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;zoom(z?0:2);if(z)document.querySelectorAll('.frame').forEach(f=>{f.scrollTop=f.scrollHeight*y-f.clientHeight/2;f.scrollLeft=f.scrollWidth*x-f.clientWidth/2})};
+  $('compare').append(section);
+  if(v)$('technical').innerHTML+='<h3>'+esc(map[k])+'　·　seed '+v.seed+'　·　'+v.steps+' шагов　·　CFG '+v.cfg+'</h3><pre>'+esc(v.text)+'</pre><p>'+refs(v.receipt,'Протокол прогона')+'</p>'
+ }
+ if(!has)$('technical').innerHTML='<p>Запрос подготовлен, результата пока нет.</p><pre>'+esc(current.prompts.C.text)+'</pre>';
+ const stats=pair.map(k=>vs[k]?.metrics),base=stats.find(Boolean);
+ $('regionBox').classList.toggle('hidden',!base);
+ if(base){$('regions').innerHTML='<table><tr><th>Участок</th><th>Цель</th>'+pair.map(k=>'<th>'+esc(map[k])+'</th>').join('')+'</tr>'+base.regions.map((r,j)=>'<tr><td>'+esc(r.name)+'</td><td>'+small(r.target,r.target)+'</td>'+stats.map(m=>{const t=m?.regions[j];return t?'<td class="'+(t.hit?'good':'muted')+'">'+small(t.actual,t.actual)+'　'+(t.hit?'✓':'—')+'</td>':'<td>—</td>'}).join('')+'</tr>').join('')+'</table><p>Расхождение цветов между повторениями одного материала в a*b*. Меньше означает ближе, в том числе у почти серых вариантов.</p>'+stats.map((m,i)=>m?'<p>'+esc(pair[i])+'　'+m.consistency.map(c=>esc(c.ids.map(id=>m.regions.find(r=>r.id===id).name).join(' / '))+'　'+c.distance).join('<br>')+'</p>':'').join('')}
+ zoom(z)
+}
+function zoom(n){z=n;$('compare').classList.toggle('zoom',!!n);$('compare').style.setProperty('--scale',100*n+'%');document.querySelectorAll('[data-z]').forEach(x=>x.classList.toggle('on',+x.dataset.z===n))}
+document.querySelectorAll('[data-z]').forEach(x=>x.onclick=()=>zoom(+x.dataset.z));
+$('back').onclick=()=>load(current.book+'-'+current.previous);$('next').onclick=()=>load(current.book+'-'+current.next);
+$('page').onchange=()=>load(current.book+'-'+$('page').value);$('book').onchange=()=>load($('book').value+'-');
+window.onhashchange=()=>{if(location.hash.slice(1)!==current.key)load(location.hash.slice(1))};
+window.onkeydown=e=>{if(e.target.tagName==='SELECT'||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('back').click()};
+load(location.hash.slice(1)||firstPage);
+</script></body></html>
