@@ -1,5 +1,6 @@
 """Turn an assistant's panel observations into a first MOSS prompt before seeing any RAW."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -13,7 +14,8 @@ sys.path[:0] = [str(ROOT/'engine'), str(ROOT/'tools')]
 from mip.runtime import local, digest, fingerprint
 from moss_story_probe import instruction
 
-VERSION = 'panel-plan/1'
+LEGACY = 'panel-plan/1'
+VERSION = 'panel-plan/2'
 BRIEF = ROOT/'STORY_ASSISTANT.md'
 KINDS = ('body', 'intimate', 'garment', 'fluid', 'prop')
 HIDDEN = {'removed', 'occluded', 'unknown', 'offscreen'}
@@ -21,6 +23,8 @@ SHIFTS = {'worn', 'raised', 'lowered', 'pulled_aside', 'detached'}
 STATES = HIDDEN | SHIFTS | {'visible', 'partial'}
 LABELS = {'worn': 'worn', 'raised': 'raised', 'lowered': 'lowered', 'pulled_aside': 'pulled aside',
           'detached': 'off the body, only'}
+ZONES = {'upper': ('upper',), 'lower': ('lower',), 'both': ('upper', 'lower'), 'accessory': ()}
+OFF_BODY = {'removed', 'detached'}
 
 
 def wording(value):
@@ -30,8 +34,69 @@ def wording(value):
     return value.strip()
 
 
-def render(plan, page, last=None):
+def wardrobe(obj, spec, timeline, state, panel_zones, version):
+    """Track items separately from confirmed bare areas. Apply area changes at the end of a panel."""
+    ref, status = wording(obj['ref']), wording(obj['state'])
+    kind, owner = spec['kind'], spec['owner']
+    key = timeline, ref
+    prior = state.get(key)
+    if version == LEGACY:
+        if kind == 'garment' and status in SHIFTS | {'removed'}:
+            if prior and prior != status and not (prior in OFF_BODY and status in OFF_BODY):
+                if not isinstance(obj.get('change'), str) or not obj['change'].strip():
+                    raise ValueError('Explain wardrobe transition for ' + ref)
+            state[key] = status
+        return
+
+    exposed = 'bare' in obj
+    if exposed:
+        if (kind != 'body' or owner == 'scene' or status not in ('visible', 'partial')
+                or obj['bare'] not in ('upper', 'lower', 'both')):
+            raise ValueError('Bare area needs a visible body and an identified owner')
+        zone = obj['bare']
+    elif kind == 'garment':
+        zone = spec.get('zone')
+        if zone not in ZONES:
+            raise ValueError('Specify upper, lower, both or accessory for ' + ref)
+        if status in OFF_BODY:
+            # Removing a jacket does not establish that the shirt underneath is gone.
+            state[key] = status
+            return
+        if status in HIDDEN:
+            return
+        if owner == 'scene':
+            raise ValueError('A worn item needs a character ID')
+    else:
+        return
+
+    regions = [(timeline, owner, part) for part in ZONES[zone]]
+    for region in regions:
+        if panel_zones.setdefault(region, exposed) != exposed:
+            raise ValueError('Bare and clothed in the same panel for ' + owner)
+    if not exposed:
+        if prior in OFF_BODY or any(state.get(region) == 'bare' for region in regions):
+            if (obj.get('return_basis') not in ('story', 'visual')
+                    or not isinstance(obj.get('change'), str) or not obj['change'].strip()):
+                raise ValueError('Explain wardrobe transition with story or visual evidence for ' + ref)
+        state[key] = status
+
+
+def tone_source(spec):
+    """Keep the assistant's cover attribution separate from the proposed colour."""
+    if 'cover' not in spec:
+        return {'type': 'proposed'}
+    cover = spec['cover']
+    if (not isinstance(cover, dict) or spec['owner'] == 'scene'
+            or cover.get('owner') != spec['owner']):
+        raise ValueError('Cover colour needs a matching character')
+    return dict(type='cover', owner=spec['owner'], where=wording(cover.get('where')),
+                evidence=wording(cover.get('evidence')))
+
+
+def render(plan, page, last=None, *, version=VERSION):
     """Use only the objects seen here. Hidden states can invalidate carryover, never add features."""
+    if version not in (VERSION, LEGACY):
+        raise ValueError('Unknown panel plan version')
     owners, swatches = plan['owners'], plan['swatches']
     frames, checks = page['frames'], page['review']
     if not frames or set(checks) != set(KINDS) or any(
@@ -39,7 +104,10 @@ def render(plan, page, last=None):
         raise ValueError('Complete the five visibility checks')
     state = dict(last or {})
     used, evidence, palette, directions, seen = set(), [], {}, [], set()
-    for frame in frames:
+    visible_sets = [{wording(o['ref']) for o in frame['objects'] if wording(o['state']) not in HIDDEN}
+                    for frame in frames]
+    repeats = Counter(ref for refs in visible_sets for ref in refs)
+    for frame, visible_refs in zip(frames, visible_sets):
         panel = wording(frame['id'])
         if panel in seen:
             raise ValueError('Repeated panel ID')
@@ -47,7 +115,7 @@ def render(plan, page, last=None):
         where = wording(frame['where'])
         timeline = wording(frame['timeline'])
         wording(frame['action'])
-        touched = set()
+        touched, panel_zones = set(), {}
         for obj in frame['objects']:
             ref = wording(obj['ref'])
             visible = wording(obj['state'])
@@ -67,33 +135,56 @@ def render(plan, page, last=None):
             name = wording(spec['name'])
             color = wording(spec['tone'])
             owner = wording(owners[who])
-            key = timeline, ref
-            prior = state.get(key)
-            if kind == 'garment' and visible not in ('occluded', 'unknown', 'offscreen'):
-                off_body = {'removed', 'detached'}
-                if prior and prior != visible and not (prior in off_body and visible in off_body):
-                    if not isinstance(obj.get('change'), str) or not obj['change'].strip():
-                        raise ValueError('Explain wardrobe transition for ' + ref)
-                state[key] = visible
+            prior = state.get((timeline, ref))
+            wardrobe(obj, spec, timeline, state, panel_zones, version)
             record = dict(panel=panel, ref=ref, owner=who, state=visible, prior=prior,
                           evidence=basis, transition=obj.get('change'), sent=visible not in HIDDEN)
             evidence.append(record)
             if not record['sent']:
                 continue
             at = wording(obj['at'])
+            if version == VERSION:
+                record['timeline'] = timeline
+                record['tone_source'] = tone_source(spec)
+                if 'bare' in obj:
+                    record['bare'] = obj['bare']
+                if kind == 'garment':
+                    record.update(zone=spec['zone'], return_basis=obj.get('return_basis'))
+                if 'shape' in obj:
+                    at = wording(obj['shape']).rstrip('.') + ', ' + at
+                if 'boundary_with' in obj:
+                    edge = wording(obj['boundary_with'])
+                    if edge == ref or edge not in visible_refs or edge not in swatches:
+                        raise ValueError('Boundary needs a second visible material in ' + panel)
+                    record['boundary_with'] = edge
+                    at = at.rstrip('.') + ', distinct from the ' + wording(swatches[edge]['name'])
             used.add(kind)
             # A disconnected piece of clothing keeps its colour and recorded owner.
             # Avoid attaching it to a person through a possessive in the MOSS instruction.
             subject = name if who == 'scene' or visible == 'detached' else owner + "'s " + name
             # Keep the location with a detached garment even for palette-only comparisons.
-            if visible == 'detached' and ref not in palette:
+            if version == VERSION and kind == 'garment':
+                # A flashback or a dropped shirt must not set the wardrobe of the entire page.
+                scoped = (color + ' ' + name + ' only ' + at.rstrip('.') if visible == 'detached'
+                          else subject + ' ' + color)
+                palette[panel, ref] = where + ', ' + scoped + '.'
+            elif visible == 'detached' and ref not in palette:
                 palette[ref] = where + ', ' + color + ' ' + name + ' only ' + at.rstrip('.') + '.'
             elif visible != 'detached':
                 palette[ref] = subject + ' ' + color + '.'
             mode = (LABELS[visible] + ' ') if visible in LABELS else ''
+            if version == VERSION and 'bare' in obj:
+                mode = 'bare '
+            if version == VERSION and repeats[ref] > 1 and kind != 'garment':
+                mode = color + ' ' + mode
             clause = where + ', ' + subject + ' ' + mode + at.rstrip('.') + '.'
             directions.append(clause)
             record['instruction'] = clause
+        for region, exposed in panel_zones.items():
+            if exposed:
+                state[region] = 'bare'
+            else:
+                state.pop(region, None)
     if {kind for kind in KINDS if checks[kind] == 'visible'} != used:
         raise ValueError('Visible materials and actual assignments disagree')
     prefix = wording(page['scene'])
@@ -102,13 +193,13 @@ def render(plan, page, last=None):
     text = dict(palette=' '.join([*palette.values(), 'Preserve ink and text.']),
                 story=' '.join([prefix, *directions]))
     instruction(text, 'C')
-    return dict(**text, version=VERSION, objects=evidence, checks=checks), state
+    return dict(**text, version=version, objects=evidence, checks=checks), state
 
 
-def compile_plan(plan, pages):
+def compile_plan(plan, pages, *, version=VERSION):
     state, compiled = {}, {}
     for key, page in pages.items():
-        compiled[key], state = render(plan, page, state)
+        compiled[key], state = render(plan, page, state, version=version)
     return compiled
 
 
@@ -149,11 +240,11 @@ def make_brief(folder, output, selection=None):
 
 def compile_draft(root, file, target):
     data = json.loads(file.read_bytes())
-    if (data['version'] != VERSION or list(data['sources']) != list(data['pages'])
+    if (data['version'] not in (LEGACY, VERSION) or list(data['sources']) != list(data['pages'])
             or digest(file.parent/'Brief.md') != data['guide'] or not data['pages']):
         raise ValueError('Changed brief, schema, page count or order')
     folder = local(root/'input', Path(data['folder']))
-    rows = compile_plan(data['plan'], data['pages'])
+    rows = compile_plan(data['plan'], data['pages'], version=data['version'])
     for key, source in data['sources'].items():
         scan = local(folder, Path(source['file']))
         if scan.stem != key or digest(scan) != source['sha256']:
