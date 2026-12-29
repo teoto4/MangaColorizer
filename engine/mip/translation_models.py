@@ -54,11 +54,14 @@ def request(port, secret, route, payload=None):
 
 
 @contextmanager
-def worker(root, mode="qwen", *, log=None, vision_profile=None):
+def worker(root, mode="qwen", *, log=None, vision_profile=None, review_budget=0):
     if mode not in {"qwen","vision","editor","hy"}:
         raise ValueError("Неизвестный переводчик")
     if vision_profile is not None and mode != "vision":
         raise ValueError("Модель зрения доступна только для анализа изображения")
+    if review_budget and (mode != "vision" or vision_profile != 'huihui38-27b'
+                          or review_budget not in (256, 512, 768)):
+        raise ValueError("Unsupported vision study budget")
     with local_gpu_job(root):
         server = local(root,portrait_judge.ENGINE)
         seed = int(settings(root)['seed'])
@@ -91,7 +94,10 @@ def worker(root, mode="qwen", *, log=None, vision_profile=None):
                 '--threads','5','--no-warmup','--cache-ram','0','--alias',alias,'--jinja','--seed',str(seed)]
         if mode == 'vision':
             args.extend(['--mmproj',str(paths['vision']),'--image-max-tokens','2240'])
-        if mode == 'editor':
+        if review_budget:
+            args.extend(['--chat-template-kwargs','{"enable_thinking":true}','--reasoning','on',
+                         '--reasoning-format','deepseek','--reasoning-budget',str(review_budget)])
+        elif mode == 'editor':
             args.extend(['--chat-template-kwargs','{"enable_thinking":true}','--reasoning','on',
                          '--reasoning-format','deepseek','--reasoning-budget','1664'])
         elif mode != 'hy':
@@ -100,6 +106,8 @@ def worker(root, mode="qwen", *, log=None, vision_profile=None):
                      llama=portrait_judge.SERVER,mode=mode)
         if vision_profile is not None:
             proof.update(profile=vision_profile,gpu_layers=gpu_layers)
+        if review_budget:
+            proof.update(review_budget=review_budget, temperature=.35, top_p=.9, top_k=20)
         with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log or subprocess.DEVNULL,
                               stderr=subprocess.STDOUT,cwd=server.parent,env=env,
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
@@ -119,7 +127,8 @@ def worker(root, mode="qwen", *, log=None, vision_profile=None):
                 if request(port,secret,"/v1/models")["data"][0]["id"] != alias:
                     raise ValueError("Не удалось проверить локальный процесс")
 
-                def run(text, *, png=None, limit=2048, structured=False):
+                def run(text, *, png=None, limit=2048, structured=False, system=None, details=False,
+                        examples=()):
                     if proc.poll() is not None:
                         raise RuntimeError("Обработчик остановился")
                     content = text
@@ -130,15 +139,38 @@ def worker(root, mode="qwen", *, log=None, vision_profile=None):
                         content = [dict(type="image_url",image_url=dict(url=url)),dict(type="text",text=text)]
                     data = dict(model=alias,messages=[dict(role="user",content=content)],max_tokens=limit,
                                 stream=False,seed=seed,cache_prompt=True,temperature=0)
+                    if system is not None:
+                        if mode != 'vision' or not isinstance(system, str) or not system.strip():
+                            raise ValueError("A vision study requires a non-empty system instruction")
+                        data['messages'].insert(0, dict(role='system', content=system))
+                    if examples:
+                        if mode != 'vision' or not system or len(examples)>2:
+                            raise ValueError("Invalid visual demonstrations")
+                        for sample, question, response in examples:
+                            sample_url = 'data:image/png;base64,' + base64.b64encode(sample).decode('ascii')
+                            pair = [dict(type='image_url', image_url=dict(url=sample_url)),
+                                    dict(type='text', text=question)]
+                            data['messages'].insert(-1,dict(role='user',content=pair))
+                            data['messages'].insert(-1,dict(role='assistant',content=response))
                     if mode == "hy":
                         data.update(temperature=.7,top_p=.6,top_k=20,repeat_penalty=1.05)
                     if mode == 'editor':
                         data.update(temperature=.45,top_p=.90,top_k=20,repeat_penalty=1.04,
                                     max_tokens=limit+1800)
-                    if structured:
+                    if review_budget:
+                        data.update(temperature=.35,top_p=.90,top_k=20,max_tokens=limit+review_budget+64)
+                    if isinstance(structured,dict):
+                        if mode != 'vision' or not system or structured.get('type') != 'object':
+                            raise ValueError('Schema requires a vision task and an object')
+                        data['response_format'] = dict(type='json_schema',json_schema=dict(
+                            name='reading', strict=True, schema=structured))
+                    elif structured:
                         data['response_format'] = dict(type="json_object")
                     out = request(port,secret,"/v1/chat/completions",data)
                     row, = out['choices']
+                    if details and mode == 'vision':
+                        return dict(text=row['message'].get('content') or '', finish=row['finish_reason'],
+                                    usage=out.get('usage', {}), timings=out.get('timings', {}))
                     if row['finish_reason'] != 'stop':
                         raise ValueError("Незавершённый ответ модели")
                     return (row['message']['content'] or '').strip()

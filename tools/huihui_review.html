@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- reading-lab-1 -->
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src file:; base-uri 'none'; form-action 'none'">
+<title>Чтение манги · Huihui и ассистент</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--text:#e9edf4;--dim:#a2abbc;--rule:#303a49;--accent:#94e1cc;--gold:#ffce90}body{margin:0;background:#101319;color:var(--text);font:15px/1.53 "Segoe UI",sans-serif}main{margin:auto;max-width:2070px;padding:24px 3.2vw 50px}header,.row,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer,.between{justify-content:space-between}header{margin-bottom:20px}.label{letter-spacing:.18em;color:var(--accent);font-size:11px;font-weight:650}h1{font-size:clamp(23px,2.1vw,36px);line-height:1.26;letter-spacing:-.8px;margin:6px 0}h2{font-size:19px;margin:0 0 6px}h3{font-size:15px;color:var(--accent);margin:0 0 6px}a{color:var(--accent);text-underline-offset:4px}small,.dim,footer{font-size:13px;color:var(--dim)}.box,details{padding:15px 19px;border:1px solid var(--rule);border-radius:14px;background:#1a202a;margin:15px 0}details{overflow:auto}summary{cursor:pointer;color:var(--accent);font-weight:600}summary+p{margin-top:12px}.warn{color:var(--gold)}.pill{padding:4px 11px;background:#17302d;color:var(--accent);border-radius:16px;font-size:13px}button,select{cursor:pointer;color:inherit;font:inherit;border:1px solid #394658;background:#202733;border-radius:8px;max-width:100%;padding:8px 11px}button:hover,select:hover,button:focus-visible,select:focus-visible{border-color:var(--accent)}button.selected{background:var(--accent);color:#132126}button:disabled{opacity:.42;cursor:default}
+nav{margin:12px 0;padding:12px 0 16px;border-bottom:1px solid var(--rule)}#jump{flex:1;min-width:145px}#stage{min-width:155px}#caption{margin-bottom:12px}.work{display:grid;grid-template-columns: minmax(340px,36%) minmax(0,1fr);gap:20px;align-items:start}.left{position:sticky;top:10px;min-width:0}.paper{margin-top:10px;height:76vh;min-height:320px;background:#0b0d12;border-radius:12px;overflow:auto;overscroll-behavior:contain}.paper img{width:100%;height:100%;object-fit:contain;display:block;cursor:zoom-in}.paper.zoom img{width:184%;height:auto;max-width:none;cursor:zoom-out}.head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;padding:10px 0;position:sticky;top:-1px;background:#101319;z-index:2}.author{color:#c8bcff}.model{color:var(--accent)}.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:7px 0 19px}.cell{border:1px solid var(--rule);background:#191f29;border-radius:11px;padding:14px 16px;overflow-wrap:anywhere}.cell:nth-child(odd){border-top-color:#776c98}.cell:nth-child(even){border-top-color:#498075}p{margin:4px 0 10px}.cell p:last-child{margin-bottom:0}.right{min-width:0}.small-btn{padding:5px 10px;font-size:13px}.cell ol{margin:0;padding-left:22px}.cell li+li{margin-top:8px}.tag{display:inline-block;width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1px #fff3;vertical-align:middle;margin:0 5px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace;background:#101319;padding:13px;border-radius:10px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid var(--rule);text-align:left;padding:8px}#hint{margin-top:0;font-size:15px}#vote{margin:16px 0;border-top:1px solid var(--rule);padding-top:14px}#vote .row{margin-top:10px}.scores{display:flex;gap:9px;flex-wrap:wrap}.scores span{font-size:13px;border:1px solid var(--rule);border-radius:9px;padding:6px 9px}footer{margin-top:16px;padding-top:12px;border-top:1px solid var(--rule)}[hidden]{display:none!important}.compact{display:none}
+@media(max-width:1020px){.work{grid-template-columns:minmax(0,1fr)}.left{position:static}.paper{height:65vh;min-height:0}}
+@media(max-width:640px){.head{display:none}.cols{grid-template-columns:minmax(0,1fr);gap:7px}.compact{display:block;font-size:13px;font-weight:600;margin-bottom:5px}.row,nav{gap:7px}body{font-size:14px}.box,details{padding:12px}.paper{height:58vh}button,select{font-size:14px;padding:8px}#stage{width:100%}}
+</style></head><body><main>
+<header><div><div class="label">MANGA INTELLIGENCE　/　READING LAB</div><h1>Как понята страница</h1><div class="dim">Huihui Qwen3.8 27B　·　Ассистент　·　Только анализ</div></div><div id="count" class="pill"></div></header>
+<div id="summary" class="box"></div>
+<details id="history"><summary>Вся история и проверка сюжета</summary><div id="outline"></div></details>
+<nav>
+<select id="stage" aria-label="Группа"></select><button id="prev" title="Стрелка влево">←</button><select id="jump" aria-label="Страница"></select><button id="next" title="Стрелка вправо">→</button>
+<select id="method" aria-label="Метод Huihui"></select>
+<button id="blind" aria-pressed="false">Скрыть авторов</button>
+</nav>
+<div class="row between" id="caption"><h2 id="title"></h2><small id="meta"></small></div>
+<div class="work">
+<aside class="left"><div class="row between"><a id="open" target="_blank" rel="noopener">Открыть оригинал ↗</a><button class="small-btn" id="zoom">Увеличить</button></div><div class="paper" id="paper"><img id="image" alt="Исходный скан"></div>
+<div class="row" id="vote"></div></aside>
+<div class="right"><div id="hint" class="box"></div><details id="check"><summary>Что проверялось по оригиналу</summary><div id="facts"></div></details><div id="cols"></div>
+<details id="raw"><summary>Дословный ответ локальной модели и запросы</summary><div id="source"></div></details></div>
+</div>
+<footer><span>Локальная галерея · 18+ · Интернет не требуется</span><button id="save">Сохранить мои оценки</button></footer>
+</main><script id="data" type="application/json">/*STUDY*/</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const color=s=>esc(s).replace(/#[a-f0-9]{6}\b/ig,c=>'<i class="tag" style="background:'+c+'"></i>'+c);
+const labels={dev:'Настройка',validation:'Прежние страницы',singles:'Независимые страницы',chapter:'Новая глава'};
+const methods={plain:'Базовое задание',rules:'С правилами',guided:'Текстовые примеры',focus:'Два скана с разборами',structured:'Сканы и обязательные поля',reader:'Детальный разбор',uncued:'Без памяти главы'};
+const fields={story:'Что происходит',panels:'Кадры в порядке чтения',cast:'Люди и персонажи',materials:'Предметы и границы',anatomy:'Анатомия и перекрытия',wardrobe:'Одежда и её состояние',palette:'Предложенная палитра',uncertain:'Что остаётся под вопросом',prompt:'Текст для раскрасчика',anchor:'Событие для памяти'};
+const options=(arr,val)=>arr.map(([k,v])=>'<option value="'+esc(k)+'" '+(k===val?'selected':'')+'>'+esc(v)+'</option>').join('');
+const link=(p,name)=>'<a target="_blank" rel="noopener" href="'+esc(p)+'">'+esc(name)+'</a>';
+const display=s=>Array.isArray(s)?'<ol>'+s.map(v=>'<li>'+color(v)+'</li>').join('')+'</ol>':s?'<p>'+color(s)+'</p>':'<span class="dim">Нет записи</span>';
+const title=r=>r.stage==='chapter'?'Страница '+r.key.split('-').at(-1):r.stage==='singles'?'Отдельный лист '+r.key.split('-').at(-1):r.key.replace('-',' / ');
+let current,method,hidden=false;
+let votes={};const storageKey='huihui-review-'+data.uid;
+try{votes=JSON.parse(localStorage.getItem(storageKey)||'{}')}catch{}
+function name(side){return hidden?(side?'Б':'А'):(side?'Huihui':'Ассистент')}
+function swapped(){return hidden&&(Array.from(current.key+method).reduce((a,c)=>((a*33)^c.charCodeAt(0))>>>0,5381)%2===1)}
+function pane(a,b){
+ return '<div class="cols">'+(swapped()?[b,a]:[a,b]).map((v,i)=>'<div class="cell"><span class="compact">'+name(i)+'</span>'+display(v)+'</div>').join('')+'</div>'
+}
+$('count').textContent=data.reviews+' / '+data.pages.length+' сравнений　·　'+data.count+' ответов';
+$('stage').innerHTML=options(Object.entries(labels));
+function load(key){
+ current=data.pages.find(r=>r.key===key)||data.pages.find(r=>Object.keys(r.variants).length)||data.pages[0];
+ const row=current, ids=data.groups[row.stage], idx=ids.indexOf(row.key);
+ $('stage').value=row.stage;
+ $('jump').innerHTML=options(data.pages.filter(r=>r.stage===row.stage).map(r=>[r.key,title(r)+(Object.keys(r.variants).length?'':' · ожидается')]),row.key);
+ $('prev').disabled=!idx;$('next').disabled=idx>=ids.length-1;
+ $('title').textContent=labels[row.stage]+'　·　'+title(row);
+ $('image').src=row.path;$('open').href=row.path;$('paper').classList.remove('zoom');$('zoom').textContent='Увеличить';
+ const variants=Object.keys(row.variants);
+ method=[data.mode,'reader','structured','focus','guided','rules','plain',...variants].find(k=>variants.includes(k));
+ $('method').innerHTML=options(variants.map(k=>[k,methods[k]]),method);
+ if(location.hash!=='#'+row.key)location.hash=row.key;
+ render()
+}
+function render(){
+ const r=current,v=r.variants[method], key=r.key+'/'+method, a=r.assistant,b=v?.parsed||{};
+ $('blind').setAttribute('aria-pressed',String(hidden));$('blind').textContent=hidden?'Показать авторов':'Скрыть авторов';
+ $('meta').textContent=r.size.join(' × ')+' px'+(v&&!hidden?'　·　'+Math.round(v.seconds)+' с　·　'+v.usage.completion_tokens+' токенов':'');
+ $('summary').hidden=$('history').hidden=hidden;
+ $('hint').hidden=hidden||!r.note;$('hint').textContent=r.note;
+ $('raw').hidden=hidden||!v;
+ $('source').innerHTML=!v||hidden?'':'<p>'+link(v.metadata,'Исходный ответ, параметры и полная инструкция')+'　'+(r.teacherFile?link(r.teacherFile,'Запись ассистента'):'')+(data.lesson&&['focus','structured','reader'].includes(method)?'　'+link(data.lesson,'Образцы ответов и ключи сканов'):'')+'</p><pre>'+esc(v.raw)+'</pre>';
+ $('check').hidden=hidden||!r.facts.length;
+ const gs=Object.keys(r.grades||{});
+ $('facts').innerHTML=hidden?'':'<table><tr><th>Заранее выбранный признак</th>'+gs.map(k=>'<th>'+esc(methods[k])+'</th>').join('')+'</tr>'+r.facts.map((q,i)=>'<tr><td>'+esc(q)+'</td>'+gs.map(k=>'<td>'+(r.grades[k][i]==='1'?'✓':'—')+'</td>').join('')+'</tr>').join('')+'</table>';
+ let panel='<div class="head"><h2 class="author">'+name(0)+'</h2><h2 class="model">'+name(1)+'</h2></div>';
+ if(!hidden&&v?.trace?.matches?.length){
+  for(const item of v.trace.matches){
+   panel+='<div class="warn">'+(item.exact?'Дословный повтор английской инструкции из урока ':'Совпадение английских фраз с уроком ')+esc(item.key)+' · '+Math.round(item.fraction*100)+'%</div>'
+  }
+ }
+ if(!hidden&&v?.repeats?.length){
+  for(const item of v.repeats){
+   panel+='<div class="warn">'+esc(fields[item.field])+' · '+(item.exact?'дословный повтор':'очень близкая формулировка')+' · '+link('#'+item.key,'сравнить со стр. '+item.key.split('-')[1])+'</div>'
+  }
+ }
+ if(!hidden&&v?.trace?.codes){
+  panel+='<p class="dim">Huihui · отдельных HEX в палитре '+v.trace.codes+(v.trace.from_examples?'　·　совпало с примерами '+v.trace.from_examples:'')+'. Совпадение цвета само по себе не доказывает ошибку.</p>'
+ }
+ if(v&&!v.parsed)panel+='<div class="warn">Ответ не соответствует формату. Доступен дословный текст.</div>';
+ if(!v||!a.story)panel+='<p class="dim">Сравнение в работе.</p>';
+ for(const [k,label] of Object.entries(fields)){
+  if(!a[k]&&!b[k])continue;
+  panel+='<h3>'+esc(label)+'</h3>'+pane(a[k],b[k]);
+ }
+ $('cols').innerHTML=panel;
+ const saved=votes[key], choices=swapped()?['qwen','assistant']:['assistant','qwen'];
+ $('vote').replaceChildren();
+ if(v&&a.story){
+  for(const [value,text] of [[choices[0],name(0)],[choices[1],name(1)],['tie','Равны'],['both_bad','Оба ошиблись']]){
+   const btn=document.createElement('button');btn.className='small-btn'+(saved===value?' selected':'');btn.textContent=text;
+   btn.onclick=()=>{if(votes[key]===value)delete votes[key];else votes[key]=value;try{localStorage.setItem(storageKey,JSON.stringify(votes))}catch{}render()};$('vote').append(btn)
+  }
+ }
+}
+$('summary').innerHTML='<h2>'+esc(data.summary.title||'Сравнение по оригиналам')+'</h2><p>'+esc(data.summary.intro||'Ответы без раскраски. Сравнение на старых страницах и проверка на другом произведении разделены.')+'</p>'+
+ Object.entries(data.scores).map(([k,counts])=>'<p class="dim">'+esc(labels[k])+'</p><div class="scores">'+Object.entries(counts).map(([m,c])=>'<span>'+esc(methods[m])+'　<b>'+c.join(' / ')+'</b></span>').join('')+'</div>').join('')+
+ '<p class="dim">'+esc(data.summary.caveat||'Числа относятся к отдельным заданным признакам. Дословный JSON доступен под каждым сравнением.')+'</p>'+
+ (data.reports.length?'<div class="row">'+data.reports.map(r=>link(r.path,r.label)).join('　')+'</div>':'');
+$('history').ontoggle=()=>{
+ if(!$('history').open||$('outline').childElementCount)return;
+ let html='<p>'+esc(data.summary.chapter||'Здесь собирается хронология новой главы.')+'</p>';
+ if(data.summary.audit)html+='<h3>Сверка с оригиналом</h3><p>'+esc(data.summary.audit)+'</p>';
+ if(data.transcript.story)html+='<h3>Пересказ Huihui из собственной памяти</h3><p>'+esc(data.transcript.story)+'</p>';
+ if(data.exam.questions?.length){
+  html+='<h3>События на расстоянии нескольких страниц</h3><p class="dim">Слева зафиксированные ответы ассистента. Справа ответы Huihui по собственным записям.</p>';
+  data.exam.questions.forEach((q,i)=>{html+='<p><b>'+esc(q)+'</b></p>'+pane(data.exam.answers?.[i],data.transcript.answers?.[i])+'<p class="dim">'+esc(data.exam.notes?.[i])+'</p>'})
+ }
+ html+='<div class="head"><h2>Ассистент</h2><h2>Huihui</h2></div>';
+ for(const row of data.pages.filter(r=>r.stage==='chapter')){
+  const m=row.variants[data.mode]?.parsed;
+  html+='<a href="#'+esc(row.key)+'">'+title(row)+'</a>'+pane(row.assistant.story,m?.story)+(row.note?'<p class="dim">'+esc(row.note)+'</p>':'')
+ }
+ $('outline').innerHTML=html
+};
+$('prev').onclick=()=>$('jump').selectedIndex>0&&load(data.groups[current.stage][$('jump').selectedIndex-1]);
+$('next').onclick=()=>load(data.groups[current.stage][$('jump').selectedIndex+1]);
+$('stage').onchange=()=>load(data.groups[$('stage').value][0]);$('jump').onchange=()=>load($('jump').value);
+$('method').onchange=()=>{method=$('method').value;render()};
+$('blind').onclick=()=>{hidden=!hidden;$('history').open=false;$('raw').open=false;render()};
+$('zoom').onclick=()=>{$('zoom').textContent=$('paper').classList.toggle('zoom')?'Целиком':'Увеличить'};$('image').onclick=()=>$('zoom').click();
+window.onhashchange=()=>{if(location.hash.slice(1)!==current.key){$('history').open=false;load(location.hash.slice(1))}};
+window.onkeydown=e=>{if(e.target.tagName==='SELECT'||e.metaKey||e.shiftKey||e.ctrlKey||e.altKey)return;if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('prev').click()};
+$('save').onclick=()=>{const blob=new Blob([JSON.stringify({version:data.version,study:data.locked,votes},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='Huihui-Review.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
+load(location.hash.slice(1)||(data.pages.find(p=>p.stage==='singles'&&Object.keys(p.variants).length)?.key||data.groups.dev[0]));
+</script></body></html>

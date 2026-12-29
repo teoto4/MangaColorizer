@@ -32,3 +32,8 @@ Config/atelier-moss.json text eol=crlf
 Config/moss-probe.json text eol=crlf
 Config/cast-judge.json text eol=lf
 artifacts.json text eol=crlf
+# Local reading receipts verify source bytes after a Windows checkout.
+tools/huihui_*.py text eol=lf
+tools/huihui_review.html text eol=lf
+engine/mip/translation_models.py text eol=lf
+Config/scene-models.json text eol=lf
