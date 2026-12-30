@@ -65,8 +65,62 @@ def compact_prompt(page,swatches):
         return grouped_prompt(page,swatches)
 
 
+def panel_prompt(page,swatches):
+    """Keep the palette inside its panel. Budget boundary hints before decorative detail."""
+    blocks=[]
+    options=[]
+    for frame in page['frames']:
+        groups={}
+        for obj in frame['objects']:
+            if obj['state'] in direction.HIDDEN:
+                continue
+            spec=swatches[obj['ref']]
+            owner=spec['owner']
+            if owner=='scene' or obj['state']=='detached':
+                owner=''
+            words=groups.setdefault(owner,[])
+            mode=direction.LABELS.get(obj['state'],'')
+            if obj.get('bare'):
+                mode='bare'
+            short=' '.join(s for s in (spec['tone'],spec['name'],mode) if s)
+            where=obj['at'].strip().rstrip('.')
+            if mode and mode not in ('worn','bare'):
+                # Movement or detachment must stay with the visible location.
+                short+=' '+where
+            else:
+                name=spec['name'].casefold()
+                priority=(0 if mode=='bare' or name=='skin' or spec['kind']=='intimate'
+                          else 1 if spec['kind'] in ('fluid','garment') or
+                          any(t in name.split() for t in ('hands','hand','rings','ring','bell','bells'))
+                          else 2 if spec['kind']=='body' else 3)
+                options.append((priority,words,len(words),' '+where))
+            words.append(short)
+        if groups:
+            blocks.append((frame['where'],groups))
+    def sentence():
+        parts=['comic. Preserve ink and text.']
+        for place,groups in blocks:
+            phrases=[' '.join(filter(None,(owner,', '.join(terms)))) for owner,terms in groups.items()]
+            parts.append(place+', '+'. '.join(phrases)+'.')
+        return ' '.join(parts)
+    left=1024-len(sentence())
+    if left<0:
+        return None
+    action=' '+page['scene']
+    tail=['']
+    options.append((.5,tail,0,action))
+    for _,terms,i,extra in sorted(options,key=lambda item:item[0]):
+        if len(extra)<=left:
+            terms[i]+=extra
+            left-=len(extra)
+    return sentence()+tail[0]
+
+
 def grouped_prompt(page,swatches):
     """Keep entire directives, never cut a colour or address in the middle."""
+    scoped=panel_prompt(page,swatches)
+    if scoped is not None:
+        return scoped
     palette={}
     addresses=[]
     places={}

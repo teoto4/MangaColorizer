@@ -43,6 +43,13 @@ def answer(*objects):
 
 
 class Contracts(unittest.TestCase):
+    def test_analysis_and_repairs_share_book_only_identity_rule(self):
+        for task in ('overview','page','fix','patch'):
+            rules=ai.contract(task)['rules']
+            self.assertIn('Не ищи персонажей в интернете',rules)
+            self.assertIn('память этой книги',rules)
+            self.assertIn('временный ID',rules)
+
     def test_same_transport_payload_and_private_images(self):
         image=Image.new('RGB',(90,60))
         image.info['secret']='hidden'
@@ -117,6 +124,22 @@ class Contracts(unittest.TestCase):
         self.assertLessEqual(len(ctx['prompt']),1024)
         for word in ('left','right','red','navy','amber'):
             self.assertIn(word,ctx['prompt'])
+        self.assertEqual(len(ctx['observations']),3)
+
+    def test_long_plan_keeps_late_skin_location_ahead_of_scenery(self):
+        body=surface(part='skin',tone='warm ivory',kind='body',zone='',state='visible',
+                     at='arm below cuff')
+        background=surface(owner='scene',part='trees',tone='forest green',kind='prop',
+                           zone='',state='visible',at='on the hill '*120)
+        ans=answer(body,background)
+        ans['frames'].append(dict(where='lower right',timeline='now',action='second angle',
+                                  objects=[dict(body,at='neck above collar')]))
+        ctx,_=ai_plan.compile_page(ans,dict(base_tones=[]),{},False)
+        text=ctx['prompt']
+        self.assertLessEqual(len(text),1024)
+        self.assertIn('lower right, A warm ivory skin neck above collar',text)
+        self.assertIn('arm below cuff',text)
+        self.assertIn('forest green trees',text)
         self.assertEqual(len(ctx['observations']),3)
 
     def test_strip_of_fabric_reconnects_but_ink_protection_and_edge_hold(self):

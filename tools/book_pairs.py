@@ -30,6 +30,60 @@ def folder(book):
     return child(child(ROOT/'Result', 'Books'), book)
 
 
+def collection_inventory(collection,book):
+    """Address a single child of an input collection. Never flatten or copy source scans."""
+    home=child(ROOT/'input',collection)
+    rows=inventory(home,book)
+    for row in rows:
+        scan=row['scan']
+        scan.update(collection=collection,file=collection+'/'+scan['file'])
+    return rows
+
+
+def edition_folder(book, edition=''):
+    """Keep the original inventory identity, even when the reading copy has a label."""
+    home=folder(book)
+    ensure(isinstance(edition,str) and edition==edition.strip() and len(edition)<=64,
+           'Некорректная метка издания.')
+    return folder(book+' · '+edition) if edition else home
+
+
+def _selection(book):
+    return child(child(folder(book).parent,'.current'),sha(book.encode('utf8'))+'.json')
+
+
+def current_edition(book):
+    path=_selection(book)
+    if not path.exists():
+        return ''
+    data=json.loads(path.read_bytes())
+    ensure(data['book']==book and data['version']==VERSION,'Чужая запись выбора издания.')
+    label=data['edition']
+    ensure((edition_folder(book,label)/'.pages').is_dir(),'Нет файлов выбранного издания.')
+    return label
+
+
+def current_folder(book):
+    return edition_folder(book,current_edition(book))
+
+
+def activate(book,edition):
+    """Explicit selection only after a complete, verified export of this inventory."""
+    base=edition_folder(book,edition)
+    pages=catalog(base,verify=True)
+    scans=inventory(ROOT/'input',book)
+    ensure(pages and [p['scan'] for p in pages]==[s['scan'] for s in scans]
+           and all(p.get('edition','')==edition for p in pages),
+           'В издании есть пропуски или изменились исходники.')
+    path=_selection(book)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if path.exists():
+        old=json.loads(path.read_bytes())
+        ensure(old.get('book')==book and old.get('version')==VERSION,'Файл выбора уже занят.')
+    atomic(path,serialize(dict(book=book,version=VERSION,edition=edition)))
+    return base
+
+
 def serialize(data):
     return json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1).encode('utf-8')
 
@@ -63,8 +117,9 @@ def read_page(base, stem, scan=None, verify=True):
     path = child(child(base, '.pages'), stem+'.json')
     item = json.loads(path.read_bytes())
     ensure(item['version'] == VERSION and item['name'] == stem and
-           base.name == item['scan']['book'] and item['scan']['name'] == stem and
-           (scan is None or all(item['scan'][k] == scan[k] for k in ('sha256','size','file','position'))),
+           base.name == edition_folder(item['scan']['book'],item.get('edition','')).name and
+           item['scan']['name'] == stem and
+           (scan is None or all(item['scan'][k] == scan[k] for k in ('book','sha256','size','file','position'))),
            'Уже есть пара для другого исходника. Существующее издание сохранено.')
     if verify:
         for view in VIEWS:
@@ -82,12 +137,13 @@ def catalog(base, verify=False):
 
 
 def publish(scan, raw, *, guard=None, translation=None, translation_mask=None,
-            context=None, legacy_size=False, cover=False):
+            context=None, legacy_size=False, cover=False, edition=''):
     """One append-only page. The receipt is the last file committed and the sole ready flag."""
     book, stem, size = scan['book'], scan['name'], scan['size']
-    base = folder(book)
+    base = edition_folder(book,edition)
     source = {'file': 'input/'+scan['file'], 'sha256': scan['sha256']}
-    ensure(child(child(ROOT/'input', book), Path(scan['file']).name) ==
+    home=child(ROOT/'input',scan['collection']) if 'collection' in scan else ROOT/'input'
+    ensure(child(child(home, book), Path(scan['file']).name) ==
            local(ROOT/'input', Path(scan['file'])), 'Подмена пути исходника.')
     source_data = read_ref(source, ('input',))
     meta = child(base, '.pages')
@@ -141,6 +197,8 @@ def publish(scan, raw, *, guard=None, translation=None, translation_mask=None,
                 Original=sha(original), Remake=sha(remake), guard=sha(guard_bytes),
                 raw_size=raw_size, panels=boxes, context=context or {}, extended=extended,
                 alignment=registration, **dependencies)
+    if edition:
+        item['edition']=edition
     for view, data in zip(VIEWS, (original, remake)):
         exclusive(child(child(base, view), stem+'.png'), data)
     exclusive(child(meta, stem+'.png'), guard_bytes)
@@ -198,13 +256,17 @@ def refresh(base):
     exclusive(child(base,'Fix 3.0.cmd'),command.encode('ascii'))
 
 
-def run_paired(book, rows, selected, cached_only, resume, interactive, notify, stop, advisor=None):
+def run_paired(book, rows, selected, cached_only, resume, interactive, notify, stop, advisor=None,
+               *, edition=None):
     """Do not initialize any producer for existing pairs, including historical imports."""
     import moss_editions as editions
     indices = sorted(set(selected))
     ensure(indices and all(type(i) is int and 0<=i<len(rows) for i in indices),'Проверьте номера страниц.')
-    base = folder(book)
+    if edition is None:
+        edition=current_edition(book)
+    base=edition_folder(book,edition)
     outputs, pending = {}, []
+    linked=False
 
     def done(index, item, cached=False):
         file = child(child(base, VIEWS[0]), item['name']+'.png')
@@ -212,8 +274,9 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         notify('paired', dict(index=index, cached=cached))
 
     def export(index, raw, context=None):
+        nonlocal linked
         scan = rows[index]['scan']
-        info = publish(scan, raw, cover=raw is None,
+        info = publish(scan, raw, cover=raw is None,edition=edition,
                        context=context_for(scan) if context is None else context)
         refresh(base)
         import ai_memory
@@ -221,6 +284,12 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         if warning:
             notify('message',warning)
         done(index, info)
+        if not linked:
+            linked=True
+            from desktop_books import link_if_enabled
+            warning=link_if_enabled(ROOT,base,book,edition)
+            if warning:
+                notify('message',warning)
 
     for i in indices:
         if stop():

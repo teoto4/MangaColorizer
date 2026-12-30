@@ -87,6 +87,76 @@ class ReadingPair(unittest.TestCase):
         self.assertRaises(ValueError,fix_studio.Studio(self.base).preview,
                           dict(index=0,view='Original',text='Изменить цвет'))
 
+    def test_isolated_edition_activates_only_on_full_coverage(self):
+        first=bp.publish(self.scan,self.raw)
+        name='2026-03-05 11-05'
+        fresh=bp.edition_folder('Sample',name)
+        self.assertEqual(bp.current_folder('Sample'),self.base)
+        with self.assertRaises(ValueError):
+            bp.activate('Sample',name)
+        other=self.asset('second.png',self.rgb[...,::-1].copy())
+        second=bp.publish(self.scan,other,edition=name)
+        self.assertNotEqual(first['Remake'],second['Remake'])
+        self.assertEqual(bp.current_folder('Sample'),self.base)
+        self.assertEqual(bp.activate('Sample',name),fresh)
+        self.assertEqual(bp.current_folder('Sample'),fresh)
+        self.assertEqual(bp.read_page(self.base,'01'),first)
+        self.assertEqual(fix_studio.Studio(fresh).pages,[second])
+        res=bp.run_paired('Sample',bp.inventory(self.root/'input','Sample'),[0],
+                          True,False,False,lambda *a:None,lambda:False,'codex')
+        self.assertEqual(res['files'][0],fresh/'Original/01.png')
+        self.assertEqual(bp.activate('Sample',''),self.base)
+        with self.assertRaises(ValueError):
+            bp.edition_folder('Sample','../bad')
+        with self.assertRaises(ValueError):
+            bp.read_page(fresh,'01',dict(self.scan,book='Another'))
+
+    def test_shelf_tab_keeps_one_edition_until_reload(self):
+        import moss_shelf
+        self.enterContext(patch.object(moss_shelf,'ROOT',self.root))
+        bp.publish(self.scan,self.raw)
+        session=moss_shelf.Session()
+        key=session.choose('Sample')['key']
+        other=self.asset('second.png',self.rgb[...,::-1].copy())
+        bp.publish(self.scan,other,edition='v2')
+        new=bp.activate('Sample','v2')
+        self.assertEqual(session.path(key,0,'remake').parent.parent,self.base)
+        self.assertEqual(session.studio(key).base,self.base)
+        key2=session.choose('Sample')['key']
+        self.assertEqual(session.path(key2,0,'remake').parent.parent,new)
+        self.assertEqual(session.studio(key2).base,new)
+        self.assertEqual(session.studio(key).base,self.base)
+
+    def test_desktop_shortcuts_keep_source_and_receipts_local(self):
+        import desktop_books as db
+        bp.publish(self.scan,self.raw)
+        bp.refresh(self.base)
+        desktop=self.root/'Desktop'
+        links=db.shortcuts(desktop,self.base,'Sample','')
+        self.assertEqual(len(links),5)
+        for pair in links:
+            dest=Path(pair['dest'])
+            self.assertTrue(dest.is_relative_to(desktop))
+            self.assertEqual(dest.suffix,'.lnk')
+            self.assertTrue(Path(pair['source']).is_relative_to(self.base))
+        with self.assertRaises(ValueError):
+            db.directory(desktop,'Sample','../escape')
+        with patch.object(db,'desktop_path',side_effect=AssertionError('not enabled')):
+            self.assertEqual(db.link_if_enabled(self.root,self.base,'Sample',''),'')
+
+    def test_collection_sources_do_not_alias_other_books(self):
+        source=self.root/'input'/'Set'/'Volume'/self.src.name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(self.src.read_bytes())
+        scan=bp.collection_inventory('Set','Volume')[0]['scan']
+        self.assertEqual(scan['file'],'Set/Volume/01.png')
+        info=bp.publish(scan,self.raw,edition='v2')
+        self.assertEqual(info['scan'],scan)
+        with self.assertRaises(ValueError):
+            bp.publish(dict(scan,file='Sample/01.png'),self.raw,edition='v3')
+        with self.assertRaises(ValueError):
+            bp.collection_inventory('..','Sample')
+
     def test_import_plan_preflight(self):
         manifest=Path('source.json')
         target=self.root/'Logs'/manifest

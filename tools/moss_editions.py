@@ -309,10 +309,12 @@ class Edition:
 
 
 def run(book,rows,selected,mode='original',cached_only=False,resume=False,interactive=False,
-        notify=lambda event,data: None,stop=lambda:False,advisor=None):
+        notify=lambda event,data: None,stop=lambda:False,advisor=None,*,edition=None):
     if mode=='pair':
         from book_pairs import run_paired
-        return run_paired(book,rows,selected,cached_only,resume,interactive,notify,stop,advisor)
+        return run_paired(book,rows,selected,cached_only,resume,interactive,notify,stop,advisor,
+                          edition=edition)
+    ensure(edition is None,'Метка доступна только для пары Original и Remake.')
     ensure(mode in EDITIONS,'Неизвестный режим.')
     flow = EditionFlow(book,rows,mode,notify,stop)
     flow.controls = interactive
@@ -328,6 +330,8 @@ def main():
     group.add_argument('--pages',help='1,3-5 or *')
     group.add_argument('--files',nargs='+')
     parser.add_argument('--cached-only',action='store_true')
+    parser.add_argument('--edition',help='Named, separate reading pair for the same source book')
+    parser.add_argument('--activate',action='store_true',help='Use this edition after full verification')
     parser.add_argument('--advisor',choices=('codex','grok','local'),
                         help='pair only. codex and grok send selected images and book context online.')
     parser.add_argument('--resume',action='store_true')
@@ -336,8 +340,13 @@ def main():
     selection = bk.selection(rows,args.pages,args.files)
     if args.advisor and args.mode!='pair':
         parser.error('--advisor requires --mode pair')
+    if args.activate and (args.mode!='pair' or args.edition is None):
+        parser.error('--activate requires --mode pair --edition LABEL')
     result = run(args.book,rows,selection,args.mode,args.cached_only,args.resume,sys.stdin.isatty(),
-                 advisor=args.advisor)
+                 advisor=args.advisor,edition=args.edition)
+    if args.activate and not result['paused'] and not result['skipped']:
+        from book_pairs import activate
+        print('Активное издание',activate(args.book,args.edition))
     print('Пауза' if result['paused'] else 'Готово','· страниц',len(result['files']),
           '· пропущено',len(result['skipped']))
 

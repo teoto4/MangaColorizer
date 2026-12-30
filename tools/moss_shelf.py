@@ -27,7 +27,7 @@ PAIRED = {'pair':'Original','remake':'Remake'}
 TEMPLATE = Path(__file__).with_name('moss_shelf.html')
 
 
-def existing(book,rows):
+def existing(book,rows,*,edition=None):
     """Report available files for this edition only. The worker rechecks the full chain."""
     adapter=editions.app.ADAPTER/'author.json'
     profile = digest(adapter) if adapter.is_file() else '0'*64
@@ -47,7 +47,7 @@ def existing(book,rows):
         except (KeyError,ValueError,TypeError,OSError):
             continue
     versions = [{} for _ in rows]
-    base = pairs.folder(book)
+    base = pairs.current_folder(book) if edition is None else pairs.edition_folder(book,edition)
     if base.is_dir():
         for i,row in enumerate(rows):
             try:
@@ -86,6 +86,7 @@ class Session:
         self.ready = set()
         self.paths = []
         self.book = None
+        self.edition = ''
         self.key = ''
         self.task = dict(phase='idle')
         self.worker = None
@@ -113,9 +114,12 @@ class Session:
             self.changing = True
         try:
             rows = bk.inventory(ROOT/'input',book)
-            ready,paths = existing(book,rows)
+            # Keep previews, Fix and any running job on the edition this tab opened.
+            edition = pairs.current_edition(book)
+            ready,paths = existing(book,rows,edition=edition)
             with self.lock:
                 self.book,self.rows,self.ready,self.paths = book,rows,ready,paths
+                self.edition = edition
                 self.key = secrets.token_hex(10)
                 self.task = dict(phase='idle')
         finally:
@@ -131,7 +135,7 @@ class Session:
         ensure(type(i) is int and 0<=i<len(self.rows),'Страница отсутствует.')
         if view in PAIRED:
             ensure(view in self.paths[i],'Сначала соберите обе версии.')
-            return local(child(pairs.folder(self.book),PAIRED[view]),self.paths[i][view])
+            return local(child(pairs.edition_folder(self.book,self.edition),PAIRED[view]),self.paths[i][view])
         if view=='source':
             image = child(child(ROOT/'input',self.book),Path(self.rows[i]['scan']['file']).name)
             ensure(digest(image)==self.rows[i]['scan']['sha256'],'Исходник изменился. Обновите список.')
@@ -174,7 +178,7 @@ class Session:
                 from fix_studio import Studio
                 if len(self.editors)>=4:
                     self.editors.pop(next(iter(self.editors)))
-                self.editors[key] = Studio(pairs.folder(self.book))
+                self.editors[key] = Studio(pairs.edition_folder(self.book,self.edition))
             return self.editors[key]
 
     def start(self,key,mode,ids,provider=None):
@@ -198,7 +202,7 @@ class Session:
         with self.lock:
             if event=='paired':
                 i = value['index']
-                base = pairs.folder(self.book)
+                base = pairs.edition_folder(self.book,self.edition)
                 stem = self.rows[i]['scan']['name']
                 if 'pair' not in self.paths[i]:
                     self.editors.pop(self.key,None)
@@ -228,7 +232,8 @@ class Session:
             current = bk.inventory(ROOT/'input',self.book)
             ensure(self.rows==current,'Входная папка изменилась. Обновите список.')
             result = editions.run(self.book,current,ids,mode,resume=True,
-                                  notify=self.notify,stop=self.stop.is_set,advisor=self.task.get('provider'))
+                                  notify=self.notify,stop=self.stop.is_set,advisor=self.task.get('provider'),
+                                  edition=self.edition if mode=='pair' else None)
             with self.lock:
                 self.task.update(phase='paused' if result['paused'] else 'done',step=None)
         except Exception as exc:
