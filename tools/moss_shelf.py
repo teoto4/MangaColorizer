@@ -81,12 +81,14 @@ class Session:
     def __init__(self):
         self.lock = threading.RLock()
         self.stop = threading.Event()
+        (ROOT/'input').mkdir(exist_ok=True)
         self.groups = bk.books(ROOT/'input')
         self.rows = []
         self.ready = set()
         self.paths = []
         self.book = None
         self.edition = ''
+        self.withheld = {}
         self.key = ''
         self.task = dict(phase='idle')
         self.worker = None
@@ -95,8 +97,9 @@ class Session:
 
     def snapshot(self):
         with self.lock:
-            return dict(groups=self.groups,book=self.book,key=self.key,task=dict(self.task),
+            return dict(groups=self.groups,book=self.book,key=self.key,task=dict(self.task),edition=self.edition,
                         pages=[dict(name=Path(item['scan']['file']).name,size=item['scan']['size'],
+                                    attention=self.withheld.get(i,{}).get('reason',''),
                                     kind=item['mode'],ready=i in self.ready,views=list(self.paths[i]))
                                for i,item in enumerate(self.rows)])
 
@@ -116,10 +119,12 @@ class Session:
             rows = bk.inventory(ROOT/'input',book)
             # Keep previews, Fix and any running job on the edition this tab opened.
             edition = pairs.current_edition(book)
+            withheld = pairs.attention(pairs.edition_folder(book,edition),rows)
             ready,paths = existing(book,rows,edition=edition)
             with self.lock:
                 self.book,self.rows,self.ready,self.paths = book,rows,ready,paths
                 self.edition = edition
+                self.withheld = withheld
                 self.key = secrets.token_hex(10)
                 self.task = dict(phase='idle')
         finally:
@@ -188,6 +193,7 @@ class Session:
             ensure((mode in MODES or mode=='pair') and type(ids) is list and ids and len(ids)<=len(self.rows) and
                    all(type(i) is int and 0<=i<len(self.rows) and self.rows[i]['mode']!='oversize'
                        for i in ids) and len(ids)==len(set(ids)),'Неверный выбор страниц.')
+            ensure(not set(ids).intersection(self.withheld),'Лист оставлен без обработки. Проверьте отметку в книге.')
             if mode not in ('original','pair'):
                 ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
                        'Нужен кэш MOSS + Fan для выбранных страниц.')
@@ -200,7 +206,10 @@ class Session:
 
     def notify(self,event,value):
         with self.lock:
-            if event=='paired':
+            if event=='withheld':
+                self.withheld[value['position']]=value
+                self.task.update(message=value['name']+' · '+value['reason'],step=None)
+            elif event=='paired':
                 i = value['index']
                 base = pairs.edition_folder(self.book,self.edition)
                 stem = self.rows[i]['scan']['name']
@@ -231,11 +240,18 @@ class Session:
         try:
             current = bk.inventory(ROOT/'input',self.book)
             ensure(self.rows==current,'Входная папка изменилась. Обновите список.')
+            if mode=='pair' and self.task.get('provider') and any(
+                    current[i]['mode']=='native' and 'pair' not in self.paths[i] for i in ids):
+                import ai_color
+                missing=ai_color.missing_runtime(ROOT)
+                ensure(not missing,'Для новой раскраски проверьте FIRST_START.md. Нет нужных файлов или неверный размер. '
+                       +', '.join(missing)+'. Скан помощнику не отправлен.')
             result = editions.run(self.book,current,ids,mode,resume=True,
                                   notify=self.notify,stop=self.stop.is_set,advisor=self.task.get('provider'),
                                   edition=self.edition if mode=='pair' else None)
             with self.lock:
-                self.task.update(phase='paused' if result['paused'] else 'done',step=None)
+                self.task.update(phase='paused' if result['paused'] else 'done',step=None,
+                                 skipped=[self.rows[i]['scan']['name'] for i in result['skipped']])
         except Exception as exc:
             traceback.print_exc()
             with self.lock:

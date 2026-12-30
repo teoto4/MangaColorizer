@@ -14,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import book_pairs as bp
 import ai_color
 import ai_memory
+import book_context
 import ai_plan
 import fix_studio
 import fix_library
@@ -39,10 +40,97 @@ def surface(**kw):
 
 def answer(*objects):
     return dict(status='ok',reason='',synopsis='visit',uncertain='',scene='a visitor',
-                frames=[dict(where='left',action='passing by',timeline='now',objects=list(objects))])
+                frames=[dict(where='left',action='passing by',timeline='now',objects=list(objects),
+                             location='',place_evidence='',fixtures=[])])
 
 
 class Contracts(unittest.TestCase):
+    def test_unknown_material_is_reviewed_and_transient_tone_is_not_sticky(self):
+        liquid=surface(part='discharge',kind='fluid',state='visible',zone='',
+                       tone='muted ochre',at='left streak',evidence='indistinct droplets')
+        with self.assertRaisesRegex(ValueError,'состав'):
+            ai_plan.compile_page(answer(liquid),dict(base_tones=[]),{},False)
+        old=dict(owner='A',part='discharge',kind='fluid',tone='muted ochre')
+        doc=answer(dict(liquid,tone='clear'))
+        ctx,_=ai_plan.compile_page(doc,dict(base_tones=[old]),{},False)
+        self.assertIn('clear',ctx['prompt'])
+        self.assertEqual(book_context.palette([dict(number=1,observations=ctx['observations'])],2)['base_tones'],[])
+        for material,tone in [('mud','earth brown'),('lemonade','pale yellow')]:
+            ctx,_=ai_plan.compile_page(answer(dict(liquid,part=material,tone=tone)),dict(base_tones=[]),{},False)
+            self.assertIn(tone,ctx['prompt'])
+
+    def test_displaced_fabric_keeps_visible_edge_and_exposed_state(self):
+        body=surface(part='skin',kind='body',zone='',bare='upper',state='visible',at='open shoulder')
+        edge=surface(state='pulled_aside',at='behind shoulder')
+        for group in ((body,edge),(edge,body)):
+            doc=answer(*group)
+            ctx,_=ai_plan.compile_page(doc,dict(base_tones=[]),{},False)
+            self.assertIn('pulled aside',ctx['prompt'])
+            self.assertIn('behind shoulder',ctx['prompt'])
+            self.assertIn([['now','A','upper'],'bare'],ctx['wardrobe'])
+        with self.assertRaises(ValueError):
+            ai_plan.compile_page(answer(body,dict(edge,state='worn')),dict(base_tones=[]),{},False)
+        with self.assertRaises(ValueError):
+            ai_plan.compile_page(answer(body,edge),dict(base_tones=[]),{('now','a.jacket.garment'):'removed'},False)
+
+    def test_partial_views_do_not_change_costume_identity_or_hidden_regions(self):
+        dress=surface(part='coat',zone='both',tone='violet')
+        doc=answer(dress)
+        first=doc['frames'][0]
+        doc['frames'].append(dict(first,where='right',objects=[dict(dress,zone='upper',tone='red')]))
+        ctx,_=ai_plan.compile_page(doc,dict(base_tones=[]),{},False)
+        self.assertEqual([(o['zone'],o['tone']) for o in ctx['observations']],
+                         [('both','violet'),('upper','violet')])
+        first['objects'][0]['zone']='lower'
+        with self.assertRaises(ValueError):
+            ai_plan.compile_page(doc,dict(base_tones=[]),{},False)
+        first['objects'][0]['zone']='both'
+        doc['frames'][1]['objects'].append(surface(part='skin',kind='body',zone='',bare='upper',state='visible'))
+        with self.assertRaises(ValueError):
+            ai_plan.compile_page(doc,dict(base_tones=[]),{},False)
+
+    def test_place_requires_visible_evidence_and_specific_fixture(self):
+        tile=surface(owner='scene',part='wall',kind='prop',zone='',state='visible',at='behind chair',tone='red')
+        cup=dict(tile,part='cup',at='above table')
+        user=answer(tile,cup)
+        frame=user['frames'][0]
+        frame.update(location='oak_hall',place_evidence='arched door',fixtures=['wall'])
+        other=dict(frame,where='right',location='loft 2',place_evidence='round window')
+        user['frames'].append(other)
+        mem=dict(base_tones=[],locations=[dict(location='Oak hall',part=part,kind='prop',
+                 tone='green',number=2,source='proposed') for part in ('wall','cup')])
+        ctx,_=ai_plan.compile_page(user,mem,{},False)
+        self.assertEqual([o['tone'] for o in ctx['observations']],['green','red','red','red'])
+        self.assertEqual([o['prior_number'] for o in ctx['observations']],[2,None,None,None])
+        self.assertIn('left, wall green',ctx['prompt'])
+        self.assertIn('right, wall red',ctx['prompt'])
+        for field,value in [('location','room'),('place_evidence',''),('fixtures',[])]:
+            doc=dict(user,frames=[dict(frame,**{field:value})])
+            result,_=ai_plan.compile_page(doc,mem,{},False)
+            self.assertEqual(result['observations'][0]['tone'],'red')
+            self.assertFalse(result['observations'][0]['fixed'])
+
+    def test_same_location_across_panels_uses_first_baseline(self):
+        obj=surface(owner='scene',kind='prop',part='tiled wall',zone='',state='visible',tone='teal')
+        doc=answer(obj)
+        first=doc['frames'][0]
+        first.update(location='lobby 1',fixtures=['tiled wall'],place_evidence='sign')
+        doc['frames'].append(dict(first,where='below',objects=[dict(obj,tone='red')]))
+        ctx,_=ai_plan.compile_page(doc,dict(base_tones=[]),{},False)
+        self.assertEqual([o['tone'] for o in ctx['observations']],['teal','teal'])
+
+    def test_local_lookup_keeps_old_identity_outside_transport_limit(self):
+        ob=dict(owner='A',part='jacket',kind='garment',tone='indigo')
+        observations=[ob]+[dict(ob,owner='other'+str(i),tone='red') for i in range(49)]
+        row=dict(number=1,observations=observations,accepted_fixes=[],synopsis='',palette='',panels='')
+        brief=ai_memory.compact(dict(pages=[row]),2)
+        self.assertEqual(len(brief['base_tones']),36)
+        self.assertNotIn('A',[s['owner'] for s in brief['base_tones']])
+        color=book_context.palette([row],2)
+        ctx,_=ai_plan.compile_page(answer(surface()),color,{},False)
+        self.assertEqual(ctx['observations'][0]['tone'],'indigo')
+        self.assertEqual(ctx['observations'][0]['prior_number'],1)
+
     def test_analysis_and_repairs_share_book_only_identity_rule(self):
         for task in ('overview','page','fix','patch'):
             rules=ai.contract(task)['rules']
@@ -222,6 +310,77 @@ class Workflow(unittest.TestCase):
             self.assertEqual(rendered.call_count,2)
             self.assertEqual(len(json.loads((self.base/'Memory.json').read_bytes())['pages']),2)
 
+    def test_adviser_change_after_losing_job_cache(self):
+        summary=dict(status='ok',reason='',summary='Meeting in a cafe',continuity='day',
+                     cast=[dict(owner='A',traits='hat',colors='navy')])
+        def wall(tone):
+            doc=answer(surface(),surface(owner='scene',part='counter',kind='prop',zone='',
+                                        state='visible',tone=tone,at='at window'))
+            doc['frames'][0].update(location='station cafe',place_evidence='clock',fixtures=['counter'])
+            return doc
+        def first(provider,task,data,imgs):
+            if task=='overview':
+                return summary
+            if data['number']==2:
+                raise ai.Unavailable('offline')
+            return wall('mint')
+        with patch.object(ai,'ask',side_effect=first),patch.object(ai_color,'render',return_value=self.raw):
+            with self.assertRaises(ai.Unavailable):
+                moss_editions.run(self.book,self.rows,[0,1,2],'pair',advisor='codex')
+        initial=bp.read_page(self.base,'1')
+        # Simulate another installation without the job cache or the derived memory index.
+        (self.root/'Logs/manga-ai').rename(self.root/'disabled-log')
+        (self.base/'Memory.json').rename(self.root/'disabled-memory.json')
+        def second(provider,task,data,imgs):
+            self.assertEqual((provider,task),('grok','page'))
+            self.assertEqual(data['story'][0]['summary'],summary['summary'])
+            self.assertEqual(data['cast'],summary['cast'])
+            self.assertEqual(data['memory']['locations'][0]['tone'],'mint')
+            self.assertEqual(data['memory']['outfit_examples'][0]['evidence'],'cuff')
+            return wall('yellow')
+        with patch.object(ai,'ask',side_effect=second) as calls,patch.object(ai_color,'render',return_value=self.raw) as paint:
+            result=moss_editions.run(self.book,self.rows,[0,1,2],'pair',advisor='grok')
+        self.assertEqual((len(result['files']),calls.call_count,paint.call_count),(3,2,2))
+        self.assertEqual(bp.read_page(self.base,'1'),initial)
+        mem=json.loads((self.base/'Memory.json').read_bytes())
+        self.assertEqual(mem['outline']['provider'],'codex')
+        self.assertEqual([r['provider'] for r in mem['pages']],['codex','grok','grok'])
+        self.assertEqual(mem['palette_index']['locations'][0]['tone'],'mint')
+        self.assertEqual(mem['pages'][1]['observations'][1]['prior_number'],1)
+        self.assertIsNone(book_context.best(bp.edition_folder(self.book,'B'),rows=self.rows,selected=[0]))
+        changed=list(self.rows)
+        changed[1]=dict(changed[1],scan=dict(changed[1]['scan'],sha256='a'*64))
+        self.assertIsNone(book_context.best(self.base,rows=changed,selected=[0]))
+        saved=next((self.base/'.context').glob('*.json'))
+        saved.write_bytes(saved.read_bytes().replace(b'cafe',b'park'))
+        with self.assertRaises(ValueError):
+            ai_memory.rebuild(self.base)
+
+    def test_refused_page_has_a_marker_and_is_not_forwarded(self):
+        def ask(provider,task,data,imgs):
+            self.assertEqual(provider,'codex')
+            if task=='overview':
+                return dict(status='ok',reason='',summary='walk',cast=[],continuity='')
+            if data['number']==2:
+                raise ai.AnalysisRefused('refusal')
+            if data['number']==3:
+                self.assertEqual(data['images'],['current original'])
+            return answer(surface())
+        with patch.object(ai,'ask',side_effect=ask),patch.object(ai_color,'render',return_value=self.raw) as render:
+            out=moss_editions.run(self.book,self.rows,[0,1,2],'pair',advisor='codex',edition='v2')
+        self.assertEqual(out['skipped'],[1])
+        self.assertEqual(render.call_count,2)
+        base=bp.edition_folder(self.book,'v2')
+        self.assertFalse((base/'Original/2.png').exists())
+        self.assertEqual(ai_memory.snapshot(base)['attention'][0]['name'],'2')
+        with self.assertRaises(ValueError):
+            bp.activate(self.book,'v2')
+        self.assertEqual(bp.activate(self.book,'v2',acknowledge_skips=True),base)
+        with patch.object(ai,'ask',side_effect=AssertionError('unexpected transfer')):
+            again=moss_editions.run(self.book,self.rows,[1],'pair',advisor='grok')
+            self.assertEqual(again['skipped'],[1])
+            self.assertEqual(again['files'],{})
+
     def test_cache_only_and_pause(self):
         with patch.object(ai,'ask') as called:
             self.assertEqual(moss_editions.run(self.book,self.rows,[1],'pair',cached_only=True,
@@ -240,6 +399,7 @@ class Workflow(unittest.TestCase):
         mask=np.zeros((350,320),bool)
         mask[128:188,120:195]=True
         with (patch.object(ai,'ask',return_value=decision()) as asked,
+              patch.object(fx,'weights',return_value={'sample':'synthetic'}),
               patch.object(fx,'select',return_value=(mask,dict(score=.92,segmenter='sample')))):
             pre=studio.handle('preview',req)[0]
             asked.assert_called_once()

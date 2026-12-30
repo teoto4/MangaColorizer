@@ -2,6 +2,7 @@
 import json
 import threading
 import book_pairs as bp
+import book_context as context
 from mip.cloth_book import child, ensure
 from mip.runtime import digest, fingerprint
 import manga_ai as ai
@@ -49,7 +50,16 @@ def snapshot(base, pages=None):
                             observations=ctx.get('observations',[]),uncertain=ctx.get('uncertain',''),
                             wardrobe=ctx.get('wardrobe',[]),overview=ctx.get('overview',''),
                             accepted_fixes=edits))
-    return dict(version=VERSION,book=base.name,rule_version=fingerprint(ai.rules()),pages=records)
+    outline=context.best(base,records=records)
+    # Older books have only the summaries embedded in the individual receipts.
+    result=dict(version=VERSION,book=base.name,rule_version=fingerprint(ai.rules()),pages=records)
+    if outline:
+        result['outline']=outline
+    flags=bp.attention(base)
+    if flags:
+        result['attention']=list(flags.values())
+    result['palette_index']=context.palette(records,max((p['number'] for p in records),default=0)+1)
+    return result
 
 
 def rebuild(base):
@@ -92,15 +102,20 @@ def compact(data,number,*,view=None):
     nearby=sorted(rows,key=lambda r:(abs(r['number']-number),r['number']))[:ai.settings()['recent_pages']+1]
     near=[dict(number=p['number'],synopsis=str(p['synopsis'])[:550],palette=str(p['palette'])[:750],
                panels=str(p['panels'])[:520]) for p in sorted(nearby,key=lambda p:p['number'])]
-    tones={}
+    palette=context.palette(rows,number)
     edits={}
+    outfits={}
     for p in sorted(rows,key=lambda r:-abs(r['number']-number)):
-        for o in p['observations']:
-            if o['owner']!='scene':
-                key=(o['owner'],o['part'],o['kind'])
-                tones.pop(key,None)
-                tones[key]=dict(owner=o['owner'],part=o['part'],kind=o['kind'],tone=o['tone'],
-                                source=o.get('source','proposed'),number=p['number'])
+        if p['number']<number and number-p['number']<=4:
+            for o in p['observations']:
+                if o['kind']!='garment' or o['owner']=='scene':
+                    continue
+                k=(context.key(o['owner']),context.key(o['part']))
+                outfits.pop(k,None)
+                if o.get('state') in ('worn','raised','lowered','pulled_aside'):
+                    outfits[k]=dict(owner=o['owner'],part=o['part'],tone=o['tone'],state=o['state'],
+                                    timeline=o.get('timeline',''),number=p['number'],
+                                    evidence=o.get('evidence','')[:130],at=o.get('at','')[:80])
         for e in p['accepted_fixes']:
             if not e['part'] or not e['owner'] or not e['color'] or view and e['view']!=view:
                 continue
@@ -109,7 +124,13 @@ def compact(data,number,*,view=None):
             edits[key]=dict(number=p['number'],kind=e.get('kind','unknown'),region=e.get('region'),
                             **{k:e[k] for k in ('owner','part','view','color','strength')})
     summaries=list(dict.fromkeys(str(p['overview'])[:540] for p in nearby if p.get('overview')))
-    result=dict(nearby=near,story=summaries[:3],base_tones=list(tones.values())[-36:],
+    sections=data.get('outline',{}).get('sections',[])
+    if sections:
+        ordered=sorted(sections,key=lambda s:min(abs(n-number) for n in s['numbers']))
+        summaries=list(dict.fromkeys([s['summary'][:540] for s in ordered[:3]]+summaries))
+    result=dict(nearby=near,story=summaries[:3],base_tones=palette['base_tones'][-36:],
+                locations=palette['locations'][-16:],
+                outfit_examples=list(outfits.values())[-8:],
                 approved_local_changes=list(edits.values())[-16:])
     pins=sorted(swatches(data),key=lambda p:abs(p['number']-number))
     if pins:

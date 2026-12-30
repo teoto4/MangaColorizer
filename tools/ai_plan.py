@@ -6,6 +6,7 @@ from PIL import Image,ImageDraw
 
 import book_pairs as bp
 import ai_memory
+import book_context as context
 import manga_ai as ai
 import moss_story_direction as direction
 from mip.cloth_book import ensure
@@ -33,10 +34,13 @@ def contact(rows,group):
     return sheet
 
 
-def group_data(rows,selected,group,previous):
-    return dict(order=[i+1 for i in group],selected_count=len(selected),total=len(rows),
+def group_data(rows,selected,group,previous,record=None):
+    data=dict(order=[i+1 for i in group],selected_count=len(selected),total=len(rows),
                 color_originals=[i+1 for i in group if rows[i]['mode']=='preserve'],
                 previous=previous[-2:])
+    if record and record['pages']:
+        data['memory']=ai_memory.compact(record,group[0]+1)
+    return data
 
 
 def subject(text):
@@ -90,6 +94,7 @@ def panel_prompt(page,swatches):
             else:
                 name=spec['name'].casefold()
                 priority=(0 if mode=='bare' or name=='skin' or spec['kind']=='intimate'
+                          or context.temporary(spec['kind'],name)
                           else 1 if spec['kind'] in ('fluid','garment') or
                           any(t in name.split() for t in ('hands','hand','rings','ring','bell','bells'))
                           else 2 if spec['kind']=='body' else 3)
@@ -143,8 +148,9 @@ def grouped_prompt(page,swatches):
             mode=direction.LABELS.get(obj['state'],'')
             ref=obj['ref']
             separate=obj['state']=='detached'
-            scoped=spec['kind']=='garment' and (separate or len(places[ref])<len(page['frames'])
-                                               or len(states[ref])>1)
+            scoped=spec.get('temporary') or (owner=='scene' and spec.get('located')) or (
+                spec['kind']=='garment' and (separate or len(places[ref])<len(page['frames'])
+                                          or len(states[ref])>1))
             scope=', '.join(places[ref])+' ' if scoped else ''
             if separate:
                 scope=frame['where']+' loose '
@@ -153,7 +159,9 @@ def grouped_prompt(page,swatches):
             name=(owner+' ' if owner!='scene' and not separate else '')+spec['name']
             important=mode not in ('','worn')
             phrase=' '.join(s for s in (name,mode,obj['at'].rstrip('.')) if s)
-            addresses.append((0 if important else 2 if spec['kind']=='prop' else 1,
+            rank=(0 if important else .25 if spec.get('temporary') or spec['kind']=='intimate'
+                  else 2 if spec['kind']=='prop' else 1)
+            addresses.append((rank,
                               frame['where']+' '+phrase+'.'))
         if who:
             addresses.append((3,frame['where']+' '+', '.join(who)+'.'))
@@ -176,34 +184,70 @@ def compile_page(answer,memory,last,cover_present):
     tokens={}
     swatches={}
     seen=set()
-    prior={(s['owner'].casefold(),s['part'].casefold(),s['kind']):s
+    prior={(context.key(s['owner']),context.key(s['part']),s['kind']):s
            for s in memory['base_tones']}
+    places={(context.key(s['location']),context.key(s['part']),s['kind']):s
+            for s in memory.get('locations',[])}
+    scene_parts={}
+    garment_zones={}
+    for frame in answer['frames']:
+        for raw in frame['objects']:
+            if raw['kind']=='garment':
+                key=(context.key(subject(raw['owner'])),context.key(subject(raw['part'])))
+                garment_zones.setdefault(key,set()).add(raw['zone'])
     observations=[]
     summaries=[]
     for j,frame in enumerate(answer['frames'],1):
         objects=[]
         where=subject(frame['where'])
+        location=context.place(frame)
+        fixtures={context.key(text) for text in frame.get('fixtures',[])}
         summaries.append(where+' — '+direction.wording(frame['action']))
         for raw in frame['objects']:
             owner,part=subject(raw['owner']),subject(raw['part'])
             kind=raw['kind']
-            key=(owner.casefold(),part.casefold(),kind)
+            key=(context.key(owner),context.key(part),kind)
+            if key[0]=='scene':
+                owner='scene'
             ensure(len(owner)<=60 and len(part)<=72,'Сократите названия объектов.')
             owner=tokens.setdefault(owner.casefold(),owner)
             ref='.'.join(key)
-            spec=dict(owner=owner,kind=kind,name=part,tone=subject(raw['tone']))
+            fixed=bool(owner=='scene' and location and kind=='prop' and key[1] in fixtures
+                       and raw['state'] in ('visible','partial'))
+            ephemeral=context.temporary(kind,part)
+            if ephemeral:
+                fixed=False
+                if (kind=='fluid' and key[1] in context.AMBIGUOUS_FLUIDS
+                        and raw['state'] not in direction.HIDDEN and
+                        set(context.key(raw['tone']).split()) & {'yellow','gold','golden','ochre','amber','brown','straw'}):
+                    raise ValueError('Уточни состав по источнику и репликам. Если он неизвестен, оставь нейтральные блики.')
+            if owner=='scene' or ephemeral:
+                # The same noun can appear in separate rooms in one panel sequence.
+                ref+='@'+str(j)
+            spec=dict(owner=owner,kind=kind,name=part,tone=subject(raw['tone']),temporary=ephemeral)
             if kind=='garment':
-                spec['zone']=raw['zone']
+                zones=garment_zones[key[:2]]
+                # Only a view of the whole garment can link two differently cropped views.
+                whole='both' in zones and zones<={'both','upper','lower'}
+                ensure(len(zones)==1 or whole,'У одной вещи разные зоны. Разделите наряды.')
+                spec['zone']='both' if whole else raw['zone']
             if raw['cover'] and cover_present and owner!='scene':
                 spec['cover']=dict(owner=owner,where='color original',evidence=raw['cover'])
             # A previously observed base tone is kept only for the same stable identity.
-            previous=prior.get(key) if owner!='scene' else None
+            previous=prior.get(key) if owner!='scene' and not ephemeral else None
+            if fixed:
+                place_key=(context.key(location),key[1],kind)
+                previous=places.get(place_key)
+                places.setdefault(place_key,dict(tone=spec['tone'],source='proposed'))
             if previous and not spec.get('cover'):
                 spec['tone']=previous['tone']
-            if ref in swatches and kind=='garment':
-                ensure(swatches[ref]['zone']==spec['zone'],'У одной вещи разные зоны. Разделите наряды.')
+            if owner=='scene' or ephemeral:
+                scene_parts.setdefault(key,set()).add(spec['tone'])
+                spec['located']=fixed
             spec=swatches.setdefault(ref,spec)
             obj=dict(ref=ref,at=raw['at'],state=raw['state'],evidence=raw['evidence'])
+            if kind=='garment' and raw['zone']!=spec['zone']:
+                obj['visible_zone']=raw['zone']
             for k in ('bare','return_basis','change'):
                 if raw[k]:
                     obj[k]=raw[k]
@@ -212,7 +256,10 @@ def compile_page(answer,memory,last,cover_present):
                 seen.add(kind)
                 observations.append(dict(owner=owner,part=part,kind=kind,tone=spec['tone'],
                     panel=j,timeline=frame['timeline'],state=obj['state'],at=obj['at'],
-                    evidence=obj['evidence'],source='cover' if spec.get('cover') else
+                    evidence=obj['evidence'],location=location,fixed=fixed,zone=raw['zone'],
+                    place_evidence=frame.get('place_evidence','')[:200] if location else '',
+                    prior_number=(previous or {}).get('number') if not spec.get('cover') else None,
+                    source='cover' if spec.get('cover') else
                     (previous or {}).get('source','proposed')))
         frames.append(dict(id='P'+str(j),where=where,action=frame['action'],
                            timeline=subject(frame['timeline']),objects=objects))
@@ -221,10 +268,17 @@ def compile_page(answer,memory,last,cover_present):
               review={kind:('visible' if kind in seen else 'none') for kind in direction.KINDS})
     plan=dict(owners={v:v for v in tokens.values()},swatches=swatches)
     compiled,state=direction.render(plan,page,last,check_length=False)
-    try:
-        prompt=instruction(compiled,'C')[0]
-    except ValueError:
+    if any(len(tones)>1 for tones in scene_parts.values()):
+        # Avoid an unscoped "wall blue, wall green" palette.
+        for spec in swatches.values():
+            if spec['owner']=='scene':
+                spec['located']=True
         prompt=compact_prompt(page,swatches)
+    else:
+        try:
+            prompt=instruction(compiled,'C')[0]
+        except ValueError:
+            prompt=compact_prompt(page,swatches)
     return dict(synopsis=direction.wording(answer['synopsis']),panels='\n'.join(summaries),
                 story=compiled['story'],palette=compiled['palette'],observations=observations,
                 uncertain=answer['uncertain'],prompt=prompt,format=direction.VERSION,
@@ -243,6 +297,8 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
     ask=ask or ai.ask
     number=index+1
     memory=ai_memory.compact(record,number)
+    # The transport is bounded. The local resolver can check all verified occurrences.
+    full=context.palette(record['pages'],number)
     earlier=[p for p in record['pages'] if p['number']<number]
     state={tuple(k):v for k,v in max(earlier,key=lambda p:p['number'],default={}).get('wardrobe',[])}
     group=next((x for x in overview if number in x['numbers']),{})
@@ -272,7 +328,7 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
     for attempt in range(2):
         answer=ask(provider,'page',data,images)
         try:
-            ctx,_=compile_page(answer,memory,state,cover is not None)
+            ctx,_=compile_page(answer,full,state,cover is not None)
         except ValueError as err:
             if attempt:
                 raise ValueError(f'Лист {number}. Не удалось собрать проверенный план. {str(err)[:135]}') from err

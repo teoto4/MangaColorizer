@@ -34,7 +34,7 @@ def wording(value):
     return value.strip()
 
 
-def wardrobe(obj, spec, timeline, state, panel_zones, version):
+def wardrobe(obj, spec, timeline, state, panel_zones, version, uncovered=()):
     """Track items separately from confirmed bare areas. Apply area changes at the end of a panel."""
     ref, status = wording(obj['ref']), wording(obj['state'])
     kind, owner = spec['kind'], spec['owner']
@@ -56,6 +56,10 @@ def wardrobe(obj, spec, timeline, state, panel_zones, version):
         zone = obj['bare']
     elif kind == 'garment':
         zone = spec.get('zone')
+        if 'visible_zone' in obj:
+            if zone!='both' or obj['visible_zone'] not in ('upper','lower'):
+                raise ValueError('Visible area must be a subset of a full outfit')
+            zone=obj['visible_zone']
         if zone not in ZONES:
             raise ValueError('Specify upper, lower, both or accessory for ' + ref)
         if status in OFF_BODY:
@@ -70,6 +74,10 @@ def wardrobe(obj, spec, timeline, state, panel_zones, version):
         return
 
     regions = [(timeline, owner, part) for part in ZONES[zone]]
+    if not exposed and status in {'raised','lowered','pulled_aside'}:
+        # A visible edge can be displaced from an explicitly exposed area. This is
+        # not evidence that the region is covered again, in either reading order.
+        regions=[region for region in regions if region not in uncovered]
     for region in regions:
         if panel_zones.setdefault(region, exposed) != exposed:
             raise ValueError('Bare and clothed in the same panel for ' + owner)
@@ -116,6 +124,12 @@ def render(plan, page, last=None, *, version=VERSION, check_length=True):
         timeline = wording(frame['timeline'])
         wording(frame['action'])
         touched, panel_zones = set(), {}
+        uncovered=set()
+        for item in frame['objects']:
+            body=swatches.get(item['ref'],{})
+            if (body.get('kind')=='body' and item['state'] in ('visible','partial')
+                    and item.get('bare') in ('upper','lower','both')):
+                uncovered.update((timeline,body['owner'],part) for part in ZONES[item['bare']])
         for obj in frame['objects']:
             ref = wording(obj['ref'])
             visible = wording(obj['state'])
@@ -136,7 +150,7 @@ def render(plan, page, last=None, *, version=VERSION, check_length=True):
             color = wording(spec['tone'])
             owner = wording(owners[who])
             prior = state.get((timeline, ref))
-            wardrobe(obj, spec, timeline, state, panel_zones, version)
+            wardrobe(obj, spec, timeline, state, panel_zones, version, uncovered)
             record = dict(panel=panel, ref=ref, owner=who, state=visible, prior=prior,
                           evidence=basis, transition=obj.get('change'), sent=visible not in HIDDEN)
             evidence.append(record)
@@ -149,7 +163,7 @@ def render(plan, page, last=None, *, version=VERSION, check_length=True):
                 if 'bare' in obj:
                     record['bare'] = obj['bare']
                 if kind == 'garment':
-                    record.update(zone=spec['zone'], return_basis=obj.get('return_basis'))
+                    record.update(zone=obj.get('visible_zone',spec['zone']), return_basis=obj.get('return_basis'))
                 if 'shape' in obj:
                     at = wording(obj['shape']).rstrip('.') + ', ' + at
                 if 'boundary_with' in obj:

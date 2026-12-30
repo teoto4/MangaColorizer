@@ -151,7 +151,7 @@ const modes=['pair','consistent','pure']
 let data={pages:[],task:{phase:'idle'},groups:[]},picked=new Set(),at=0,view='source',loading=false,timer=0
 const running=()=>data.task.phase==='running'
 const busy=()=>loading||running()
-const usable=p=>p.kind!=='oversize'
+const usable=p=>p.kind!=='oversize'&&!p.attention
 const available=p=>p.ready||p.kind==='preserve'
 const imageUrl=(i,v,kind)=>['image',data.key,i,v,kind].join('/')
 async function api(route,fields){
@@ -168,6 +168,8 @@ function failed(e){
  notice(e instanceof TypeError?'Нет связи с приложением. Проверь окно запуска и обнови вкладку.':e.message)
 }
 function updateButtons(){
+ for(const i of picked)if(!data.pages[i]||!usable(data.pages[i]))picked.delete(i)
+ const folder=data.book+(data.edition?' · '+data.edition:'')
  const list=Array.from(picked).map(i=>data.pages[i])
  const n=list.length
  const missing=list.filter(p=>!available(p)).length
@@ -180,7 +182,7 @@ function updateButtons(){
  $('pair').textContent=n&&n===paired?'Проверить готовые пары':'Собрать обе версии'+(n>1?' · '+n:'')
  $('studio').disabled=busy()||!data.pages[at]?.views.includes('pair')
  $('consistent').disabled=$('pure').disabled=blocked||!!missing
- $('actionHint').textContent=!n?'Отметь нужные страницы.':n===paired?'Обе версии уже есть. Повторный запуск проверит файлы без генерации.':list.every(p=>p.kind==='preserve')?'Цветные страницы сохраняются без изменения цвета.':'Сохранение в Result / Books / '+data.book+'. У дополнительных режимов отдельный кэш.'
+ $('actionHint').textContent=!n?'Отметь нужные страницы.':n===paired?'Обе версии уже есть. Повторный запуск проверит файлы без генерации.':list.every(p=>p.kind==='preserve')?'Цветные страницы сохраняются без изменения цвета.':'Сохранение в Result / Books / '+folder+'. У дополнительных режимов отдельный кэш.'
  for(const el of [$('refresh'),$('books'),$('range'),$('choose').querySelector('button'),$('all'),$('one'),$('ready')])el.disabled=busy()
  $('one').disabled=busy()||!data.pages[at]||!usable(data.pages[at])
  $('ready').disabled=busy()||!data.pages.some(p=>p.ready)
@@ -192,7 +194,9 @@ function updateButtons(){
   nodes[i].classList.toggle('current',i===at)
   const tag=nodes[i].querySelector('.tag')
   const p=data.pages[i]
-  tag.textContent=p.kind==='oversize'?'Размер':p.kind==='preserve'?'Цвет':p.ready?'RAW':''
+  tag.textContent=p.attention?'Пропуск':p.kind==='oversize'?'Размер':p.kind==='preserve'?'Цвет':p.ready?'RAW':''
+  tag.title=p.attention||''
+  tag.classList.toggle('skip',p.kind==='oversize'||!!p.attention)
   tag.hidden=!tag.textContent
  }
 }
@@ -244,6 +248,7 @@ function draw(){
  if(view!=='source'&&!p.views.includes(view))view='source'
  $('filename').textContent=p.name
  $('size').textContent=p.size.join(' × ')+' px  ·  '+(p.kind==='oversize'?'Размер вне диапазона':p.kind==='preserve'?'Цветной оригинал':labels[view])
+ if(p.attention)$('size').textContent='Пропуск · '+p.attention
  for(const [key,name] of Object.entries(labels)){
   if(key==='original'&&!p.views.includes(key))continue
   const b=document.createElement('button')
@@ -345,10 +350,11 @@ function statusBar(){
  if(running()&&!task.step&&!task.count)$('bar').removeAttribute('value')
  $('score').textContent=task.count+' / '+task.ids.length
  const step=task.step?' · '+data.pages[task.step.index].name+' · '+task.step.percent+'%':''
- $('message').textContent=task.phase==='done'?(task.mode==='pair'?'Обе версии в Result / Books / '+data.book:'Сохранено в Result / '+data.book+' / '+labels[task.mode]):
+ $('message').textContent=task.phase==='done'?(task.mode==='pair'?'Обе версии в Result / Books / '+data.book+(data.edition?' · '+data.edition:''):'Сохранено в Result / '+data.book+' / '+labels[task.mode]):
  task.phase==='paused'?'Готовые страницы сохранены. Повтори запуск, чтобы продолжить.':
  task.stopping&&running()?'Сохраняю завершённые страницы.':task.message+step
  if(task.alternate)$('message').textContent+=' Предыдущие файлы сохранены. Новая копия в Versions.'
+ if(task.skipped?.length)$('message').textContent='Готово '+task.count+' из '+task.ids.length+'. Пропущено '+task.skipped.join(', ')+'. Открой лист с отметкой, чтобы узнать причину.'
 }
 function schedule(){
  clearTimeout(timer)

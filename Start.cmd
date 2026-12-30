@@ -1,5 +1,10 @@
 @echo off
 cd /d "%~dp0"
+if not exist "engine\python\python.exe" (
+    echo Runtime missing. See FIRST_START.md in the project folder.
+    pause
+    exit /b 1
+)
 if not "%~1"=="" goto automatic
 engine\python\python.exe -B -u -X utf8 tools\moss_shelf.py
 if errorlevel 1 pause

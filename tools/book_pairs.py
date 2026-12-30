@@ -67,12 +67,49 @@ def current_folder(book):
     return edition_folder(book,current_edition(book))
 
 
-def activate(book,edition):
+def attention(base,rows=None):
+    """A withheld scan is never a successful render or an instruction to try another service."""
+    path=child(base,'Attention.json')
+    if not path.exists():
+        return {}
+    data=json.loads(path.read_bytes())
+    ensure(data.get('version')=='reading-attention/1' and data.get('book')==base.name,
+           'Файл отметок относится к другому изданию.')
+    out={}
+    for item in data['items']:
+        i=item['position']
+        ensure(type(i) is int and i>=0 and i not in out and item['status']=='refused'
+               and isinstance(item['reason'],str) and isinstance(item['name'],str)
+               and len(item['sha256'])==64,'Повреждена отметка о пропуске.')
+        if rows is not None:
+            ensure(i<len(rows) and all(rows[i]['scan'][k]==item[k] for k in ('name','position','sha256')),
+                   'Изменился исходник пропущенного листа. Выберите отдельное издание.')
+        out[i]=item
+    return out
+
+
+def note_refusal(base,rows,i):
+    entries=attention(base,rows)
+    if i in entries:
+        return entries[i]
+    scan=rows[i]['scan']
+    item={k:scan[k] for k in ('position','name','sha256')}
+    item.update(status='refused',reason='Помощник отказался обрабатывать лист. Перенаправления нет.')
+    entries[i]=item
+    base.mkdir(parents=True,exist_ok=True)
+    atomic(child(base,'Attention.json'),serialize(dict(version='reading-attention/1',
+           book=base.name,items=[entries[j] for j in sorted(entries)])))
+    return item
+
+
+def activate(book,edition,*,acknowledge_skips=False):
     """Explicit selection only after a complete, verified export of this inventory."""
     base=edition_folder(book,edition)
     pages=catalog(base,verify=True)
     scans=inventory(ROOT/'input',book)
-    ensure(pages and [p['scan'] for p in pages]==[s['scan'] for s in scans]
+    excluded=attention(base,scans)
+    ensure(not excluded or acknowledge_skips,'В этом издании есть отмеченные пропуски.')
+    ensure(pages and [p['scan'] for p in pages]==[s['scan'] for i,s in enumerate(scans) if i not in excluded]
            and all(p.get('edition','')==edition for p in pages),
            'В издании есть пропуски или изменились исходники.')
     path=_selection(book)
@@ -266,6 +303,9 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         edition=current_edition(book)
     base=edition_folder(book,edition)
     outputs, pending = {}, []
+    excluded=attention(base,rows)
+    skipped=[i for i in indices if i in excluded]
+    indices=[i for i in indices if i not in excluded]
     linked=False
 
     def done(index, item, cached=False):
@@ -293,7 +333,7 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
 
     for i in indices:
         if stop():
-            return dict(paused=True,skipped=[],files=outputs)
+            return dict(paused=True,skipped=skipped,files=outputs)
         scan = rows[i]['scan']
         if child(child(base,'.pages'),scan['name']+'.json').exists():
             ensure(digest(local(ROOT/'input',Path(scan['file'])))==scan['sha256'],'Изменился исходник.')
@@ -304,18 +344,19 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
             pending.append(i)
     if pending and advisor is not None:
         if cached_only:
-            return dict(paused=False,skipped=pending,files=outputs)
+            return dict(paused=False,skipped=sorted(skipped+pending),files=outputs)
         import ai_color
         paused=ai_color.produce(base,rows,indices,pending,advisor,export,notify,stop)
-        return dict(paused=paused,skipped=[],files=outputs)
+        markers=attention(base,rows)
+        return dict(paused=paused,skipped=sorted(skipped+[i for i in pending if i in markers]),files=outputs)
     if pending:
         flow = editions.EditionFlow(book,rows,'original',notify,stop)
         flow.controls = interactive
         flow.pair_sink = export
         result = editions.Edition(flow,pending,cached_only).execute(resume)
-        return dict(paused=result['paused'], skipped=result['skipped'], files=outputs)
+        return dict(paused=result['paused'], skipped=sorted(skipped+result['skipped']), files=outputs)
     refresh(base)
-    return dict(paused=False,skipped=[],files=outputs)
+    return dict(paused=False,skipped=skipped,files=outputs)
 
 
 def import_plan(path):

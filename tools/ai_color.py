@@ -5,12 +5,27 @@ import re
 import uuid
 
 import ai_memory
+import book_context
 import ai_plan
 import book_pairs as bp
 import manga_ai as ai
 import story_release as release
 from mip.cloth_book import ensure
 from mip.runtime import digest, fingerprint, local
+
+
+def missing_runtime(root):
+    """Cheap desktop preflight only. The worker verifies weights before inference."""
+    required=[root/'engine/studio_runtime/py/python.exe',
+              root/'engine/studio_runtime/comfy/comfy/sd.py',
+              root/'models/panels.onnx',root/'models/flux2-vae.safetensors']
+    missing=[p.relative_to(root).as_posix() for p in required if not p.is_file()]
+    model_dir=root/'models/moss-probe'
+    for spec in json.loads((root/'Config/moss-probe.json').read_text('utf-8-sig')).values():
+        file=local(model_dir,Path(spec['name']))
+        if not file.is_file() or file.stat().st_size!=spec['bytes']:
+            missing.append(file.relative_to(root).as_posix())
+    return missing
 
 
 def cached(path,build):
@@ -55,19 +70,32 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
     job=local(release.ROOT/'Logs',Path('manga-ai',key))
     job.mkdir(exist_ok=True,parents=True)
     size=cfg['overview_group']
-    overviews=[]
     with release.lock(job):
-        for start in range(0,len(selected),size):
-            if stop():
-                return True
-            group=selected[start:start+size]
-            notify('message',f'{label} · обзор {start+1}–{start+len(group)} из {len(selected)}')
-            def overview():
-                data=ai_plan.group_data(rows,selected,group,overviews)
-                return ai.ask(provider,'overview',data,[ai_plan.contact(rows,group)])
-            result=cached(job/f'overview-{start}.json',overview)
-            ai.validate(result,ai.SCHEMAS['overview'])
-            overviews.append(dict(numbers=[i+1 for i in group],**result))
+        outline=book_context.best(base,rows=rows,selected=selected)
+        if outline:
+            overviews=outline['sections']
+            notify('message','Продолжаю с сохранённым обзором этой книги.')
+        else:
+            overviews=[]
+            known=ai_memory.snapshot(base)
+            known['pages']=[p for p in known['pages'] if 1<=p['number']<=len(rows)
+                            and rows[p['number']-1]['scan']['sha256']==p['scan']]
+            if known.get('outline',{}).get('sources')!=book_context.sources(rows):
+                known.pop('outline',None)
+            for start in range(0,len(selected),size):
+                if stop():
+                    return True
+                group=selected[start:start+size]
+                notify('message',f'{label} · обзор {start+1}–{start+len(group)} из {len(selected)}')
+                def overview():
+                    data=ai_plan.group_data(rows,selected,group,overviews,known)
+                    return ai.ask(provider,'overview',data,[ai_plan.contact(rows,group)])
+                result=cached(job/f'overview-{start}.json',overview)
+                ai.validate(result,ai.SCHEMAS['overview'])
+                overviews.append(dict(numbers=[i+1 for i in group],**result))
+            outline=book_context.save(base,rows,selected,overviews,provider)
+        ai_memory.rebuild(base)
+        eligible=list(selected)
         for i in pending:
             if stop():
                 return True
@@ -76,8 +104,17 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
             rec=ai_memory.snapshot(base)
             rec['pages']=[p for p in rec['pages'] if 1<=p['number']<=len(rows)
                           and rows[p['number']-1]['scan']['sha256']==p['scan']]
+            rec['outline']=outline
+            rec.pop('palette_index',None)
             plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
-            ctx=cached(plan,lambda:ai_plan.analyze(rows,i,selected,overviews,rec,provider))
+            try:
+                ctx=cached(plan,lambda:ai_plan.analyze(rows,i,eligible,overviews,rec,provider))
+            except ai.AnalysisRefused:
+                item=bp.note_refusal(base,rows,i)
+                eligible.remove(i)
+                ai_memory.rebuild(base)
+                notify('withheld',item)
+                continue
             ai.validate(ctx['analysis'],ai.SCHEMAS['page'])
             if stop():
                 return True
