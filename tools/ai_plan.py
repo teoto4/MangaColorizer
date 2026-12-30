@@ -1,0 +1,236 @@
+"""Convert the shared vision response into the existing checked MOSS instructions."""
+from pathlib import Path
+import math
+import re
+from PIL import Image,ImageDraw
+
+import book_pairs as bp
+import ai_memory
+import manga_ai as ai
+import moss_story_direction as direction
+from mip.cloth_book import ensure
+from mip.runtime import fingerprint,local
+from moss_story_probe import instruction
+
+
+def source(row):
+    scan=row['scan']
+    data=local(bp.ROOT/'input',Path(scan['file'])).read_bytes()
+    ensure(bp.sha(data)==scan['sha256'],'Скан изменён. Обновите список страниц.')
+    return Image.fromarray(bp.pixels(data,'RGB',scan['size']))
+
+
+def contact(rows,group):
+    cols=min(len(group),4)
+    w,h=408,570
+    sheet=Image.new('RGB',(cols*w,math.ceil(len(group)/cols)*h),'#333333')
+    for j,i in enumerate(group):
+        a=source(rows[i])
+        a.thumbnail((w-8,h-30),Image.Resampling.LANCZOS)
+        x,y=(j%cols)*w,(j//cols)*h
+        sheet.paste(a,(x+(w-a.width)//2,y+25))
+        ImageDraw.Draw(sheet).text((x+10,y+3),'# '+str(i+1),fill='#ffffff')
+    return sheet
+
+
+def group_data(rows,selected,group,previous):
+    return dict(order=[i+1 for i in group],selected_count=len(selected),total=len(rows),
+                color_originals=[i+1 for i in group if rows[i]['mode']=='preserve'],
+                previous=previous[-2:])
+
+
+def subject(text):
+    return ' '.join(direction.wording(text).replace('_',' ').split())
+
+
+def compact_prompt(page,swatches):
+    # Include every visible material and address. Full observations remain in the receipt.
+    lines=[]
+    for frame in page['frames']:
+        items=[]
+        for o in frame['objects']:
+            if o['state'] in direction.HIDDEN:
+                continue
+            spec=swatches[o['ref']]
+            owner=spec['owner']
+            who='' if owner=='scene' or o['state']=='detached' else owner+' '
+            mode=direction.LABELS.get(o['state'],'')
+            items.append(' '.join(t for t in (who+spec['name'],spec['tone'],mode,o['at'].rstrip('.')) if t))
+        if items:
+            lines.append(frame['where']+', '+', '.join(items)+'.')
+    text=dict(palette='Preserve ink and text.',story=' '.join([page['scene'],*lines]))
+    try:
+        return instruction(text,'C')[0]
+    except ValueError:
+        return grouped_prompt(page,swatches)
+
+
+def grouped_prompt(page,swatches):
+    """Keep entire directives, never cut a colour or address in the middle."""
+    palette={}
+    addresses=[]
+    places={}
+    states={}
+    for frame in page['frames']:
+        for obj in frame['objects']:
+            ref=obj['ref']
+            if obj['state'] not in direction.HIDDEN:
+                places.setdefault(ref,[]).append(frame['where'])
+                states.setdefault(ref,set()).add(obj['state'])
+    for frame in page['frames']:
+        who=[]
+        for obj in frame['objects']:
+            if obj['state'] in direction.HIDDEN:
+                continue
+            spec=swatches[obj['ref']]
+            owner=spec['owner']
+            if owner not in who:
+                who.append(owner)
+            mode=direction.LABELS.get(obj['state'],'')
+            ref=obj['ref']
+            separate=obj['state']=='detached'
+            scoped=spec['kind']=='garment' and (separate or len(places[ref])<len(page['frames'])
+                                               or len(states[ref])>1)
+            scope=', '.join(places[ref])+' ' if scoped else ''
+            if separate:
+                scope=frame['where']+' loose '
+            palette.setdefault(scope+('item' if separate else owner),{}).setdefault(
+                spec['tone'],{})[spec['name']]=None
+            name=(owner+' ' if owner!='scene' and not separate else '')+spec['name']
+            important=mode not in ('','worn')
+            phrase=' '.join(s for s in (name,mode,obj['at'].rstrip('.')) if s)
+            addresses.append((0 if important else 2 if spec['kind']=='prop' else 1,
+                              frame['where']+' '+phrase+'.'))
+        if who:
+            addresses.append((3,frame['where']+' '+', '.join(who)+'.'))
+    groups=[]
+    for owner,tones in palette.items():
+        parts=[color+' '+' and '.join(names) for color,names in tones.items()]
+        groups.append(owner+' '+', '.join(parts))
+    result='comic. Preserve ink and text. '+'. '.join(groups)+'.'
+    ensure(len(result)<=1024,'Палитра слишком длинная. Сократи формулировки.')
+    for rank,phrase in sorted([(.5,page['scene']),*addresses],key=lambda item:item[0]):
+        if len(result)+len(phrase)+1<=1024:
+            result+=' '+phrase
+        elif rank==0:
+            raise ValueError('Сократи адреса смены одежды в кадре.')
+    return result
+
+
+def compile_page(answer,memory,last,cover_present):
+    frames=[]
+    tokens={}
+    swatches={}
+    seen=set()
+    prior={(s['owner'].casefold(),s['part'].casefold(),s['kind']):s
+           for s in memory['base_tones']}
+    observations=[]
+    summaries=[]
+    for j,frame in enumerate(answer['frames'],1):
+        objects=[]
+        where=subject(frame['where'])
+        summaries.append(where+' — '+direction.wording(frame['action']))
+        for raw in frame['objects']:
+            owner,part=subject(raw['owner']),subject(raw['part'])
+            kind=raw['kind']
+            key=(owner.casefold(),part.casefold(),kind)
+            ensure(len(owner)<=60 and len(part)<=72,'Сократите названия объектов.')
+            owner=tokens.setdefault(owner.casefold(),owner)
+            ref='.'.join(key)
+            spec=dict(owner=owner,kind=kind,name=part,tone=subject(raw['tone']))
+            if kind=='garment':
+                spec['zone']=raw['zone']
+            if raw['cover'] and cover_present and owner!='scene':
+                spec['cover']=dict(owner=owner,where='color original',evidence=raw['cover'])
+            # A previously observed base tone is kept only for the same stable identity.
+            previous=prior.get(key) if owner!='scene' else None
+            if previous and not spec.get('cover'):
+                spec['tone']=previous['tone']
+            if ref in swatches and kind=='garment':
+                ensure(swatches[ref]['zone']==spec['zone'],'У одной вещи разные зоны. Разделите наряды.')
+            spec=swatches.setdefault(ref,spec)
+            obj=dict(ref=ref,at=raw['at'],state=raw['state'],evidence=raw['evidence'])
+            for k in ('bare','return_basis','change'):
+                if raw[k]:
+                    obj[k]=raw[k]
+            objects.append(obj)
+            if raw['state'] not in direction.HIDDEN:
+                seen.add(kind)
+                observations.append(dict(owner=owner,part=part,kind=kind,tone=spec['tone'],
+                    panel=j,timeline=frame['timeline'],state=obj['state'],at=obj['at'],
+                    evidence=obj['evidence'],source='cover' if spec.get('cover') else
+                    (previous or {}).get('source','proposed')))
+        frames.append(dict(id='P'+str(j),where=where,action=frame['action'],
+                           timeline=subject(frame['timeline']),objects=objects))
+    ensure(bool(frames) and bool(observations),'Нет видимых объектов для цветовой инструкции.')
+    page=dict(scene=direction.wording(answer['scene']),frames=frames,
+              review={kind:('visible' if kind in seen else 'none') for kind in direction.KINDS})
+    plan=dict(owners={v:v for v in tokens.values()},swatches=swatches)
+    compiled,state=direction.render(plan,page,last,check_length=False)
+    try:
+        prompt=instruction(compiled,'C')[0]
+    except ValueError:
+        prompt=compact_prompt(page,swatches)
+    return dict(synopsis=direction.wording(answer['synopsis']),panels='\n'.join(summaries),
+                story=compiled['story'],palette=compiled['palette'],observations=observations,
+                uncertain=answer['uncertain'],prompt=prompt,format=direction.VERSION,
+                wardrobe=[[list(k),v] for k,v in sorted(state.items())]),state
+
+
+def achromatic(observations):
+    neutral={'black','gray','grey','white','dark','light','pale','mid','deep','neutral',
+             'charcoal','silver','medium','soft','shiny','transparent','clear','ivory'}
+    return bool(observations) and all(set(re.findall('[a-z]+',o['tone'].lower()))<=neutral
+                                      for o in observations)
+
+
+def analyze(rows,index,selected,overview,record,provider,ask=None):
+    """The first image is always the target. Neighbour thumbnails never replace its scan."""
+    ask=ask or ai.ask
+    number=index+1
+    memory=ai_memory.compact(record,number)
+    earlier=[p for p in record['pages'] if p['number']<number]
+    state={tuple(k):v for k,v in max(earlier,key=lambda p:p['number'],default={}).get('wardrobe',[])}
+    group=next((x for x in overview if number in x['numbers']),{})
+    cast={}
+    for section in [group,*overview]:
+        if not section:
+            continue
+        for c in section['cast']:
+            cast.setdefault(c['owner'],c)
+    # Long books retain the opening, the surrounding sequence and the ending.
+    focus=overview.index(group) if group else 0
+    story=overview if len(overview)<=12 else [
+        overview[j] for j in sorted({0,len(overview)-1,*range(max(0,focus-5),min(len(overview),focus+5))})]
+    data=dict(number=number,images=['current original'],memory=memory,
+              overview={k:group[k] for k in ('summary','continuity') if k in group},
+              story=[dict(numbers=s['numbers'],summary=s['summary'][:380]) for s in story],cast=list(cast.values())[:20],
+              wardrobe=[(list(k),v) for k,v in state.items()][-28:])
+    images=[source(rows[index])]
+    cover=next((i for i in selected if rows[i]['mode']=='preserve'),None)
+    order=[index-1,index+1,cover]
+    for j in dict.fromkeys(order):
+        if j in selected and j!=index:
+            im=source(rows[j])
+            im.thumbnail((720,896),Image.Resampling.LANCZOS)
+            data['images'].append(('color original ' if rows[j]['mode']=='preserve' else 'context ')+str(j+1))
+            images.append(im)
+    for attempt in range(2):
+        answer=ask(provider,'page',data,images)
+        try:
+            ctx,_=compile_page(answer,memory,state,cover is not None)
+        except ValueError as err:
+            if attempt:
+                raise ValueError(f'Лист {number}. Не удалось собрать проверенный план. {str(err)[:135]}') from err
+            data['review']='Проверка отклонила черновик. Уточните только видимое. Не пропускайте панели. Сократите английские поля. '+str(err)[:150]
+            continue
+        if (not attempt and cover is None and not memory['base_tones']
+                and achromatic(ctx['observations'])):
+            data['review']=('Весь план получился серым. Выбери для основного предмета конкретный '
+                'насыщенный цвет, а для разных материалов окружения согласованные оттенки. '
+                'Отсутствие обложки разрешает творческий выбор. В tone запиши цвет, а не яркость. '
+                'В scene укажи действие без названий цветов. Сохрани форму и детали.')
+            continue
+        ctx.update(provider=provider,policy=fingerprint(ai.contract('page')),analysis=answer,
+                   overview=group.get('summary',''))
+        return ctx

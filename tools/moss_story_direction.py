@@ -93,7 +93,7 @@ def tone_source(spec):
                 evidence=wording(cover.get('evidence')))
 
 
-def render(plan, page, last=None, *, version=VERSION):
+def render(plan, page, last=None, *, version=VERSION, check_length=True):
     """Use only the objects seen here. Hidden states can invalidate carryover, never add features."""
     if version not in (VERSION, LEGACY):
         raise ValueError('Unknown panel plan version')
@@ -192,7 +192,8 @@ def render(plan, page, last=None, *, version=VERSION):
         raise ValueError('Missing colour assignment')
     text = dict(palette=' '.join([*palette.values(), 'Preserve ink and text.']),
                 story=' '.join([prefix, *directions]))
-    instruction(text, 'C')
+    if check_length:
+        instruction(text, 'C')
     return dict(**text, version=version, objects=evidence, checks=checks), state
 
 

@@ -198,7 +198,7 @@ def refresh(base):
     exclusive(child(base,'Fix 3.0.cmd'),command.encode('ascii'))
 
 
-def run_paired(book, rows, selected, cached_only, resume, interactive, notify, stop):
+def run_paired(book, rows, selected, cached_only, resume, interactive, notify, stop, advisor=None):
     """Do not initialize any producer for existing pairs, including historical imports."""
     import moss_editions as editions
     indices = sorted(set(selected))
@@ -211,10 +211,15 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         outputs[index] = file
         notify('paired', dict(index=index, cached=cached))
 
-    def export(index, raw):
+    def export(index, raw, context=None):
         scan = rows[index]['scan']
-        info = publish(scan, raw, cover=raw is None, context=context_for(scan))
+        info = publish(scan, raw, cover=raw is None,
+                       context=context_for(scan) if context is None else context)
         refresh(base)
+        import ai_memory
+        warning=ai_memory.remember(base)
+        if warning:
+            notify('message',warning)
         done(index, info)
 
     for i in indices:
@@ -228,6 +233,12 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
             export(i,None)
         else:
             pending.append(i)
+    if pending and advisor is not None:
+        if cached_only:
+            return dict(paused=False,skipped=pending,files=outputs)
+        import ai_color
+        paused=ai_color.produce(base,rows,indices,pending,advisor,export,notify,stop)
+        return dict(paused=paused,skipped=[],files=outputs)
     if pending:
         flow = editions.EditionFlow(book,rows,'original',notify,stop)
         flow.controls = interactive

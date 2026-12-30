@@ -1,0 +1,11 @@
+{
+  "version": "manga-ai/1",
+  "codex_effort": "high",
+  "timeout_seconds": 300,
+  "image_long_side": 1664,
+  "overview_group": 8,
+  "recent_pages": 4,
+  "local_seed": 7,
+  "local_context": 24576,
+  "local_max_tokens": 4096
+}

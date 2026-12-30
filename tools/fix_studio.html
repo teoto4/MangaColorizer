@@ -23,6 +23,9 @@ input[type=range]{cursor:pointer}#strength{flex:1;min-width:80px}#tools button,#
 hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:pointer;color:var(--fg)}#palette{white-space:pre-wrap;overflow-wrap:anywhere}.guide{padding:13px 15px;background:#292831;border-radius:11px;font-size:14px;color:#dedde2}b{color:#ffcca7}#size{font-size:12px;color:var(--sub)}.stretch>*{flex:1}#slideBox{justify-content:center;width:100%}#busy{height:3px;appearance:none;width:100%;accent-color:var(--mint)}
 @media(max-width:890px){main{grid-template-columns:minmax(0,1fr) 302px}aside{padding:16px}#toolbar button{padding:6px 9px}#toolbar{padding:10px}header{padding:0 13px;gap:10px}}
 @media(max-width:730px){main{display:block;height:auto}header{height:56px}.mark{font-size:15px}#book{display:none}#viewer{height:75dvh}#toolbar{gap:4px}aside{border-left:none;border-top:1px solid var(--line);overflow:visible}nav select{max-width:120px}footer{padding:6px}#count{font-size:12px}#desk{padding:0 6px}}
+.engine{display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:4px;flex-wrap:wrap;margin:15px 0 7px}
+#provider{width:100%;padding:8px}#privacy{font-size:12px;line-height:1.45}
+#showAll{min-height:28px;padding:4px 9px;font-size:12px}
 </style></head>
 <body>
 <header><div class="mark">MangaColorizer</div><div id="book"></div><nav><button id="prev" title="Предыдущая страница" aria-label="Назад">←</button><select id="page" aria-label="Страница"></select><span id="count"></span><button id="next" title="Следующая страница" aria-label="Вперёд">→</button></nav></header>
@@ -33,12 +36,16 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:poi
 </section>
 <aside>
 <div id="offline" hidden><div class="kicker">Две версии одной страницы</div><h1>Сравнение</h1><p><b>Original</b> переносит цвет и освещение на линии скана.</p><p><b>Remake</b> сохраняет рисунок MOSS.</p><p class="guide">Для локальной правки откройте <b>Fix 3.0.cmd</b> рядом с этим файлом или кнопку Fix в MangaColorizer. Здесь доступны обе исходные версии.</p><p class="hint">Перелистывайте стрелками. Удерживайте пробел для быстрой смены версии.</p></div>
-<div id="live" hidden><div class="kicker">Fix 3.0 · локально</div><h1 id="heading">Что исправить?</h1>
+<div id="live" hidden><div class="kicker">Fix 3.0 · локальная маска</div><h1 id="heading">Что исправить?</h1>
+<button id="showAll" hidden>Показать все страницы</button>
 <p class="hint">Опишите одну деталь и кадр. Если в плане сцены есть цвет, Fix предложит его. Можно указать свой.</p>
 <textarea id="text" maxlength="560" placeholder="Например, у героини в нижнем кадре волосы стали рыжими. Верни цвет из описания."></textarea>
 <div class="row" id="tools"><button id="point">Указать место</button><button id="omit">Исключить</button><button id="clear">Сбросить точки</button></div>
 <p class="hint" id="tip">Без точки Fix сам ищет объект по тексту. Только текущая страница и выбранная версия.</p>
 <label class="row hint">Сила<input id="strength" type="range" min="15" max="100" value="100" step="5"><span id="pct">100%</span></label>
+<label for="provider" class="engine">Кто анализирует <span id="providerStatus" class="hint">Проверяю доступ…</span></label>
+<select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok Build · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
+<p id="privacy" class="hint">Для анализа через Codex или Grok изображение и контекст отправляются в сеть.</p>
 <button id="go" class="primary">Показать правку</button>
 <progress id="busy" hidden></progress><div id="msg" role="status"></div>
 <div id="draft" hidden><div id="info"><i id="chip"></i><span id="reason"></span><div id="method" class="hint"></div></div>
@@ -56,6 +63,11 @@ const data=/*BOOK_DATA*/null
 const $=id=>document.getElementById(id), online=location.protocol==='http:'
 const [wanted,initial]=location.hash.slice(1).split('/')
 let index=Math.max(0,data.pages.findIndex(p=>p.name===decodeURIComponent(wanted||'')))
+const chosen=new Set(new URLSearchParams(location.search).getAll('page'))
+const all=data.pages.map((_,i)=>i)
+let queue=online?all.filter(i=>chosen.has(data.pages[i].name)):all
+if(!queue.length)queue=all
+if(!queue.includes(index))index=queue[0]
 let view=initial==='Remake'?'Remake':'Original',split=false,zoom=0,mode='after',point=null,exclude=null,tool='',draft=null,state=null,working=false
 const row=()=>data.pages[index], item=()=>({index,view,before:state?.key})
 const pressed=(id,flag)=>$(id).setAttribute('aria-pressed',String(!!flag))
@@ -73,13 +85,13 @@ function lock(on){
  if(!on)controls()
 }
 function controls(){
- $('prev').disabled=!index;$('next').disabled=index===data.pages.length-1
+ $('prev').disabled=index===queue[0];$('next').disabled=index===queue.at(-1)
  $('go').disabled=!state||row().cover||!$('text').value.trim()
  $('saved').hidden=$('restore').hidden=!state?.undo||!!draft
  $('clear').disabled=!point&&!exclude
  $('omit').disabled=!draft&&!exclude
  $('draft').hidden=!draft
- $('tip').textContent=tool==='point'?'Нажмите внутри объекта. Подсказка заменит автоматический поиск.':tool==='omit'?'Нажмите на лишнюю деталь внутри зелёной маски.':point?'Точка задана. Укажите материал или желаемый цвет.':'Без точки Fix сам ищет объект по тексту. Правка относится к одной версии.'
+ $('tip').textContent=tool==='point'?'Нажмите внутри объекта. Модель учтёт и точку, и описание.':tool==='omit'?'Нажмите на лишнюю деталь внутри зелёной маски.':point?'Точка задана. Укажите материал или желаемый цвет.':'Без точки Fix сам ищет объект по тексту. Правка относится к одной версии.'
  $('sheet').style.cursor=tool?'crosshair':split?'ew-resize':'default'
  pressed('point',tool==='point');pressed('omit',tool==='omit')
  for(const [el,p] of [['pin',point],['minus',exclude]]){
@@ -124,7 +136,7 @@ async function load(clear=true){
  if(working)return
  state=null
  if(clear){$('text').value='';$('strength').value=100;$('pct').textContent='100%';zoom=0}
- $('page').value=index;$('count').textContent=(index+1)+' / '+data.pages.length
+ $('page').value=index;$('count').textContent=(queue.indexOf(index)+1)+' / '+queue.length
  $('summary').textContent=row().summary||'Описание не приложено. В запросе можно явно указать желаемый цвет.'
  $('palette').textContent=row().palette;$('plan').hidden=!row().palette
  const neighbor=n=>data.pages[n]?.summary?data.pages[n].name+' · '+data.pages[n].summary:''
@@ -150,7 +162,8 @@ $('detail').onclick=()=>{
 }
 function move(i){if(!working&&i>=0&&i<data.pages.length){index=i;load()}}
 $('page').onchange=e=>move(+e.target.value)
-$('prev').onclick=()=>move(index-1);$('next').onclick=()=>move(index+1)
+function step(offset){move(queue[queue.indexOf(index)+offset])}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1)
 $('point').onclick=()=>{tool=tool==='point'?'':'point';split=false;paint()}
 $('omit').onclick=()=>{tool=tool==='omit'?'':'omit';split=false;mode='mask';paint()}
 $('clear').onclick=()=>reset()
@@ -169,12 +182,12 @@ $('sheet').onpointerdown=e=>{
 $('sheet').onpointermove=e=>{if(split&&$('sheet').hasPointerCapture(e.pointerId)){const b=$('sheet').getBoundingClientRect();$('slide').value=100*(e.clientX-b.left)/b.width;seam()}}
 $('go').onclick=async()=>{
  if(!state||working)return
- const req={...item(),text:$('text').value.trim(),point,exclude,strength:+$('strength').value/100}
+ const req={...item(),text:$('text').value.trim(),point,exclude,strength:+$('strength').value/100,provider:$('provider').value}
  split=false;reset(false);lock(true);msg(point?'Уточняю границы…':'Ищу объект и сверяю палитру…')
  try{
   draft=await api('preview',req)
   $('chip').style.background='#'+draft.color;$('reason').textContent=draft.reason+' · #'+draft.color
-  $('method').textContent=(point?'Подсказка':'Поиск по тексту')+' · '+draft.segmenter+' · '+draft.changed.toLocaleString('ru')+' пикс.'
+  $('method').textContent=[$('provider').selectedOptions[0].text,draft.evidence,draft.segmenter,draft.changed.toLocaleString('ru')+' пикс.'].filter(Boolean).join(' · ')
   const alert=draft.score<.78
   msg(alert?'Граница неуверенная. Сверьте маску и соседние детали.':'Проверьте маску. Файлы пока не изменены.',alert)
   if(alert)mode='mask'
@@ -187,14 +200,15 @@ async function change(action){
   state=await api(action,{...item(),token:draft?.token})
   split=false;$('image').removeAttribute('src');reset()
   msg(action==='undo'?'Правка отменена.':'Копия сохранена в Fixed / '+view+' / '+row().name+'.png')
+  if(state.warning)msg(state.warning,true)
  }catch(err){msg(err.message,true)}finally{lock(false);paint()}
 }
 $('apply').onclick=()=>change('commit');$('restore').onclick=()=>change('undo')
 let holding=false
 document.addEventListener('keydown',e=>{
  if(working||e.target.matches('input,textarea,select')||e.ctrlKey||e.altKey||e.metaKey)return
- if(e.key==='ArrowRight')move(index+1)
- if(e.key==='ArrowLeft')move(index-1)
+ if(e.key==='ArrowRight')step(1)
+ if(e.key==='ArrowLeft')step(-1)
  if(e.code==='Space'&&!split){e.preventDefault();holding=true;$('image').src=draft?url(view):url(view==='Original'?'Remake':'Original')}
 })
 function restore(){if(holding){holding=false;paint()}}
@@ -202,6 +216,19 @@ window.addEventListener('keyup',e=>{if(e.code==='Space')restore()})
 window.addEventListener('blur',restore);window.addEventListener('resize',resize)
 $('book').textContent=data.book;document.title=data.book+' · '+(online?'Fix 3.0':'Original + Remake')
 $('live').hidden=!online;$('offline').hidden=online
-data.pages.forEach((p,i)=>$('page').add(new Option(p.name,i)))
+function pageOptions(){
+ $('page').replaceChildren()
+ queue.forEach(i=>$('page').add(new Option(data.pages[i].name,i)))
+ $('showAll').hidden=queue.length===all.length
+}
+pageOptions()
+$('showAll').onclick=()=>{queue=all;pageOptions();$('page').value=index;$('count').textContent=(index+1)+' / '+queue.length;controls()}
+if(online){
+ const script=document.createElement('script')
+ script.src='provider-ui.js'
+ script.onload=()=>setupProvider(true,()=>reset(false))
+ script.onerror=()=>msg('Не удалось загрузить состояние моделей. Обновите страницу.',true)
+ document.head.append(script)
+}
 load()
 </script></body></html>

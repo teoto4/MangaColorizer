@@ -309,10 +309,10 @@ class Edition:
 
 
 def run(book,rows,selected,mode='original',cached_only=False,resume=False,interactive=False,
-        notify=lambda event,data: None,stop=lambda:False):
+        notify=lambda event,data: None,stop=lambda:False,advisor=None):
     if mode=='pair':
         from book_pairs import run_paired
-        return run_paired(book,rows,selected,cached_only,resume,interactive,notify,stop)
+        return run_paired(book,rows,selected,cached_only,resume,interactive,notify,stop,advisor)
     ensure(mode in EDITIONS,'Неизвестный режим.')
     flow = EditionFlow(book,rows,mode,notify,stop)
     flow.controls = interactive
@@ -328,11 +328,16 @@ def main():
     group.add_argument('--pages',help='1,3-5 or *')
     group.add_argument('--files',nargs='+')
     parser.add_argument('--cached-only',action='store_true')
+    parser.add_argument('--advisor',choices=('codex','grok','local'),
+                        help='pair only. codex and grok send selected images and book context online.')
     parser.add_argument('--resume',action='store_true')
     args = parser.parse_args()
     rows = bk.inventory(ROOT/'input',args.book)
     selection = bk.selection(rows,args.pages,args.files)
-    result = run(args.book,rows,selection,args.mode,args.cached_only,args.resume,sys.stdin.isatty())
+    if args.advisor and args.mode!='pair':
+        parser.error('--advisor requires --mode pair')
+    result = run(args.book,rows,selection,args.mode,args.cached_only,args.resume,sys.stdin.isatty(),
+                 advisor=args.advisor)
     print('Пауза' if result['paused'] else 'Готово','· страниц',len(result['files']),
           '· пропущено',len(result['skipped']))
 

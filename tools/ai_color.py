@@ -1,0 +1,88 @@
+"""Produce a pair with a checked story plan. Only the adviser sees the selected inputs."""
+import json
+from pathlib import Path
+import re
+import uuid
+
+import ai_memory
+import ai_plan
+import book_pairs as bp
+import manga_ai as ai
+import story_release as release
+from mip.cloth_book import ensure
+from mip.runtime import digest, fingerprint, local
+
+
+def cached(path,build):
+    if path.exists():
+        doc=json.loads(path.read_bytes())
+        ensure(doc['sha256']==fingerprint(doc['value']),'Изменился сохранённый план. Сверьте кэш анализа.')
+        return doc['value']
+    value=build()
+    bp.exclusive(path,bp.serialize(dict(sha256=fingerprint(value),value=value)))
+    return value
+
+
+def render(job,row,ctx):
+    scan=row['scan']
+    n=scan['position']+1
+    item=dict(sha256=scan['sha256'],prompt=ctx['prompt'],index=n,action='color')
+    path=local(bp.ROOT/'input',Path(scan['file']))
+    prepared=release.scan(path,job/'scans'/f'{n:03}.png',item)
+    log=job/f'{n:03}-{uuid.uuid4().hex}.log'
+    # The existing GPU worker deduplicates by the complete native recipe, not filename.
+    release.worker(job,prepared,log)
+    tags=re.findall(r'^SCENE_PROBE ([a-f0-9]{64})\s*$',log.read_text('utf8',errors='replace'),re.M)
+    ensure(len(tags)==1,'MOSS не подтвердил готовность. См. '+log.name)
+    raw,info=release.verify(job,prepared,tags[0])
+    ctx['render']=dict(recipe=tags[0],source=prepared['scan'],seed=7,steps=30,cfg=3,
+                       sampler='er_sde',fan=0,raw=info['sha256'])
+    return dict(file=raw.relative_to(bp.ROOT).as_posix(),sha256=info['sha256'])
+
+
+def produce(base,rows,selected,pending,provider,export,notify,stop):
+    ai.check_provider(provider)
+    cfg=ai.settings()
+    label=ai.LABELS[provider]
+    for i in selected:
+        row=rows[i]
+        ensure(row['mode']!='oversize','Слишком большой скан. Разрешение не менялось.')
+        ensure(digest(local(bp.ROOT/'input',Path(row['scan']['file'])))==row['scan']['sha256'],
+               'Изменился исходник. Обновите список.')
+    key=fingerprint(dict(book=base.name,provider=provider,rows=[rows[j] for j in selected],
+                         total=len(rows),policy=ai.contract('page'),overview=ai.contract('overview'),
+                         implementation=[digest(Path(m.__file__)) for m in (ai_plan,ai_memory,ai_plan.direction)]))
+    job=local(release.ROOT/'Logs',Path('manga-ai',key))
+    job.mkdir(exist_ok=True,parents=True)
+    size=cfg['overview_group']
+    overviews=[]
+    with release.lock(job):
+        for start in range(0,len(selected),size):
+            if stop():
+                return True
+            group=selected[start:start+size]
+            notify('message',f'{label} · обзор {start+1}–{start+len(group)} из {len(selected)}')
+            def overview():
+                data=ai_plan.group_data(rows,selected,group,overviews)
+                return ai.ask(provider,'overview',data,[ai_plan.contact(rows,group)])
+            result=cached(job/f'overview-{start}.json',overview)
+            ai.validate(result,ai.SCHEMAS['overview'])
+            overviews.append(dict(numbers=[i+1 for i in group],**result))
+        for i in pending:
+            if stop():
+                return True
+            notify('message',f'{label} · панели, персонажи и палитра · лист {i+1}')
+            # Include text from previous pairs of this book only if their originals still match.
+            rec=ai_memory.snapshot(base)
+            rec['pages']=[p for p in rec['pages'] if 1<=p['number']<=len(rows)
+                          and rows[p['number']-1]['scan']['sha256']==p['scan']]
+            plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
+            ctx=cached(plan,lambda:ai_plan.analyze(rows,i,selected,overviews,rec,provider))
+            ai.validate(ctx['analysis'],ai.SCHEMAS['page'])
+            if stop():
+                return True
+            notify('message',f'MOSS · цвет в исходном размере · лист {i+1}')
+            raw=render(job,rows[i],ctx)
+            notify('message',f'Собираю Original и Remake · лист {i+1}')
+            export(i,raw,ctx)
+    return False

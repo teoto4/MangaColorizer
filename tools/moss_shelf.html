@@ -85,10 +85,20 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 @media(max-width:940px){#app{grid-template-columns:240px minmax(0,1fr);height:auto;min-height:0}#library{height:72vh;padding:14px}main{height:72vh}#right{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}header{padding:0 16px}.chip{font-size:12px}#tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:630px){#app{display:flex;flex-direction:column}header .chip{display:none}.brand{font-size:17px}header{height:58px}.logo{width:31px;height:31px}#folder{font-size:12px}#library{height:auto;flex-shrink:0;border:0}#tiles{display:flex;overflow-x:auto;min-height:0;flex-shrink:0}#tiles:empty{display:none}.tile{min-width:75px;width:75px}#library>small{display:none}#books{margin:7px 0 12px}main{height:64vh;min-height:390px}#right{overflow:visible}.pagehead h1{font-size:16px}nav button{padding:6px 8px}#selectBtns{margin-bottom:4px}}
 @media(max-width:390px){header{padding:0 10px}.brand{gap:7px;font-size:16px}#folder{padding:7px}nav button{padding:6px 5px}}
+.engine{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:6px;flex-wrap:wrap;margin:15px 0 7px}
+#provider{width:100%;padding:8px}#privacy{font-size:12px;line-height:1.45}
+#finish{background:#1b1e24;color:#f8f6f1;border:1px solid #40434a;border-radius:20px;max-width:min(760px,95vw);padding:24px;width:94vw;box-shadow:0 12px 64px #0007}
+#finish::backdrop{background:#07090dd9}#finish h2{font-size:24px}
+#checkPages{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:10px;overflow:auto;max-height:54vh;margin:16px 0}
+#checkPages label{padding:6px;border:1px solid #454853;border-radius:10px;font-size:13px;overflow-wrap:anywhere;cursor:pointer}
+#checkPages label:has(:checked){background:#423329;border-color:#ffc189}
+#checkPages img{width:100%;display:block;object-fit:contain;height:120px;margin-bottom:5px}
+#checkPages input{vertical-align:middle;margin:2px 6px 2px 0;accent-color:#ffc189}
+#finish .pair{display:flex;gap:10px}#finish button{width:auto;padding:10px 16px}
 </style></head>
 <body>
 <header><div class="brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M3 19V5l6 8 6-8v14M19 5v14"/><path d="M3 19l6-6 6 6"/></svg></div>MangaColorizer</div>
-<div class="row"><span class="chip"><i class="dot"></i>На этом ПК</span>
+<div class="row"><span class="chip"><i class="dot"></i>MOSS на ПК</span>
 <button id="folder" disabled><svg viewBox="0 0 24 24"><path d="M3 19V5h7l3 3h8v11zM3 11h18"/></svg>Открыть папку</button></div></header>
 <div id="app">
 <aside id="library">
@@ -112,6 +122,9 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <div id="progress" role="status" hidden><div class="pair"><strong id="phase"></strong><small id="score"></small></div><progress id="bar"></progress><p id="message"></p><button id="pause">Остановить после страницы</button><button id="results" hidden>Показать результат</button></div>
 <section class="card"><span class="smallcap">Один проход · две версии</span><h2>Original + Remake</h2>
 <p><b>Original</b> сохраняет линии скана. <b>Remake</b> показывает рисунок и свет MOSS. Готовые пары используются повторно.</p>
+<label class="engine" for="provider">Разбор и палитра <span id="providerStatus" class="muted"></span></label>
+<select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok Build · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
+<p id="privacy"></p>
 <button class="primary" id="pair">Раскрасить</button>
 <button id="studio" style="margin-top:9px" disabled>Сравнить и открыть Fix 3.0 ↗</button>
 <div id="receipt" hidden><button id="verify" type="button">Проверить архивный RAW</button>
@@ -124,6 +137,13 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <button id="pure">Создать Pure MOSS</button></section>
 <p id="actionHint"></p>
 </aside></div>
+<dialog id="finish" aria-labelledby="finishTitle">
+<h2 id="finishTitle">Какие страницы проверить?</h2>
+<p>Обе версии сохранены. Отметьте страницы для Fix или продолжайте чтение. Открытие редактора ничего не отправляет.</p>
+<div id="checkPages"></div>
+<div class="pair"><button id="later">Позже</button><button class="primary" id="toFix" disabled>Открыть Fix</button></div>
+</dialog>
+<script src="provider-ui.js"></script>
 <script>
 const $=id=>document.getElementById(id)
 const labels={source:'Скан',pair:'Original',remake:'Remake',original:'RAW · архив',consistent:'Consistent',pure:'Pure MOSS'}
@@ -156,6 +176,7 @@ function updateButtons(){
  $('picked').textContent=n+' из '+data.pages.length
  const paired=list.filter(p=>p.views.includes('pair')).length
  $('pair').disabled=blocked
+ $('provider').disabled=busy()
  $('pair').textContent=n&&n===paired?'Проверить готовые пары':'Собрать обе версии'+(n>1?' · '+n:'')
  $('studio').disabled=busy()||!data.pages[at]?.views.includes('pair')
  $('consistent').disabled=$('pure').disabled=blocked||!!missing
@@ -347,8 +368,40 @@ async function poll(){
    move(data.task.ids.includes(at)&&data.pages[at].views.includes(view)?at:data.task.last,false)
   }else{draw();updateButtons()}
   statusBar()
+  offerFix()
  }catch(err){failed(err)}
  schedule()
+}
+function offerFix(){
+ const t=data.task
+ if(t.mode!=='pair'||!['done','paused'].includes(t.phase)||!t.count||$('finish').open)return
+ const done=t.ids.filter(i=>data.pages[i].kind!=='preserve'&&data.pages[i].views.includes('pair'))
+ if(!done.length)return
+ const box=$('checkPages')
+ box.replaceChildren()
+ const pickedPages=()=>Array.from(box.querySelectorAll('input:checked'),el=>el.value)
+ function changed(){
+  const n=pickedPages().length
+  $('toFix').disabled=!n
+  $('toFix').textContent='Открыть Fix'+(n?' · '+n:'')
+ }
+ for(const i of done){
+  const label=document.createElement('label'),img=new Image(),c=document.createElement('input')
+  img.loading='lazy';img.alt='';img.src=imageUrl(i,'pair','thumb')
+  c.type='checkbox';c.value=data.pages[i].name.replace(/\.[^.]+$/,'');c.onchange=changed
+  label.append(img,c,document.createTextNode(c.value));box.append(label)
+ }
+ changed()
+ $('later').onclick=()=>$('finish').close()
+ $('toFix').onclick=()=>{
+  const list=pickedPages()
+  if(!list.length)return
+  const q=new URLSearchParams()
+  for(const name of list)q.append('page',name)
+  window.open('studio/'+data.key+'/?'+q.toString()+'#'+encodeURIComponent(list[0])+'/Original','_blank','noopener')
+  $('finish').close()
+ }
+ $('finish').showModal()
 }
 async function choose(book){
  if(busy())return
@@ -376,7 +429,7 @@ async function run(mode){
  resetReceipt('')
  loading=true
  updateButtons()
- try{data=await api('start',{mode,ids:Array.from(picked)})}catch(err){failed(err)}
+ try{data=await api('start',{mode,ids:Array.from(picked),provider:$('provider').value})}catch(err){failed(err)}
  finally{loading=false;draw();statusBar();updateButtons();schedule()}
 }
 $('choose').onsubmit=e=>{
@@ -429,6 +482,7 @@ async function init(){
   }
  }catch(err){failed(err)}
 }
+setupProvider(false,updateButtons)
 init()
 </script>
 </body></html>

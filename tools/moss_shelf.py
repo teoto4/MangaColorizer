@@ -29,7 +29,8 @@ TEMPLATE = Path(__file__).with_name('moss_shelf.html')
 
 def existing(book,rows):
     """Report available files for this edition only. The worker rechecks the full chain."""
-    profile = digest(editions.app.ADAPTER/'author.json')
+    adapter=editions.app.ADAPTER/'author.json'
+    profile = digest(adapter) if adapter.is_file() else '0'*64
     job = child(ROOT/'Logs',bk.route(rows,profile))
     refs = bk.variants(rows,range(len(rows)))
     cached = set()
@@ -176,7 +177,7 @@ class Session:
                 self.editors[key] = Studio(pairs.folder(self.book))
             return self.editors[key]
 
-    def start(self,key,mode,ids):
+    def start(self,key,mode,ids,provider=None):
         with self.lock:
             self.check(key)
             ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
@@ -187,7 +188,7 @@ class Session:
                 ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
                        'Нужен кэш MOSS + Fan для выбранных страниц.')
             self.stop.clear()
-            self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,
+            self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,provider=provider,
                              message='Сверяю исходники',step=None,stopping=False)
             self.worker = threading.Thread(target=self.process,args=(mode,sorted(ids)),daemon=False)
             self.worker.start()
@@ -202,7 +203,7 @@ class Session:
                 if 'pair' not in self.paths[i]:
                     self.editors.pop(self.key,None)
                 self.paths[i].update({k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
-                if not value['cached'] and self.rows[i]['mode']=='native':
+                if not self.task.get('provider') and not value['cached'] and self.rows[i]['mode']=='native':
                     self.ready.add(i)
                 self.task.update(count=self.task['count']+1,last=i,step=None)
             elif event=='page':
@@ -227,7 +228,7 @@ class Session:
             current = bk.inventory(ROOT/'input',self.book)
             ensure(self.rows==current,'Входная папка изменилась. Обновите список.')
             result = editions.run(self.book,current,ids,mode,resume=True,
-                                  notify=self.notify,stop=self.stop.is_set)
+                                  notify=self.notify,stop=self.stop.is_set,advisor=self.task.get('provider'))
             with self.lock:
                 self.task.update(phase='paused' if result['paused'] else 'done',step=None)
         except Exception as exc:
@@ -258,7 +259,7 @@ def server(session,standalone=None):
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Cache-Control','no-store')
             self.send_header('Referrer-Policy','no-referrer')
-            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
             self.end_headers()
             self.wfile.write(data)
 
@@ -267,6 +268,9 @@ def server(session,standalone=None):
             if self.headers.get('Host')!=host or not url.path.startswith(token):
                 return self.send({},404)
             route = url.path[len(token):]
+            if not post and (route=='provider-ui.js' or route.endswith('/provider-ui.js')):
+                return self.send(TEMPLATE.with_name('provider_ui.js').read_bytes(),
+                                 kind='application/javascript; charset=utf-8')
             if standalone is not None or route.startswith('studio/'):
                 req = None
                 if post:
@@ -289,6 +293,9 @@ def server(session,standalone=None):
                     return self.send(TEMPLATE.read_bytes(),kind='text/html; charset=utf-8')
                 if route=='state':
                     return self.send(session.snapshot())
+                if route=='provider':
+                    import manga_ai
+                    return self.send(manga_ai.status())
                 if route.startswith('proof/'):
                     _,key,index = route.split('/')
                     return self.send(session.original_proof(key,int(index)))
@@ -310,6 +317,10 @@ def server(session,standalone=None):
                 if route=='refresh':
                     return self.send(session.choose())
                 if route=='start':
+                    if req['mode']=='pair':
+                        import manga_ai
+                        provider=manga_ai.check_provider(req.get('provider'))
+                        return self.send(session.start(req['key'],'pair',req['ids'],provider))
                     return self.send(session.start(req['key'],req['mode'],req['ids']))
                 if route=='pause':
                     return self.send(session.pause(req['key']))

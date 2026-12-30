@@ -336,7 +336,33 @@ def cloth_fragments(img, ids, anchor, source_hex):
     return None
 
 
-def select(rgb, protected, loc, kind, panels, exclude=None, reference=None, face=False):
+def _continuous_cloth(rgb, protected, silhouette, filtered, point, score):
+    """A strong, uniform connected surface can contradict the generic face/hair parser."""
+    x,y=point
+    if score<.80 or not silhouette[y,x] or protected[y,x] or silhouette.sum()<90:
+        return filtered
+    hue,sat,val=cv2.split(cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV))
+    if sat[y,x]<68 or val[y,x]<52:
+        return filtered
+    gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    eligible=silhouette & ~protected & (gray>36) & (gray<250)
+    delta=np.abs(hue.astype('int16')-int(hue[y,x]))
+    same=eligible & (np.minimum(delta,180-delta)<=11) & (sat>=47)
+    if not same[y,x] or same.sum()<.85*eligible.sum():
+        return filtered
+    # Bridge narrow line-art gaps for connectivity only. Never paint across the silhouette.
+    bridge=cv2.dilate(same.astype('uint8'),np.ones((3,3),np.uint8))
+    _,labels=cv2.connectedComponents(bridge)
+    part=same & (labels==labels[y,x])
+    overlap=(part&filtered).sum()
+    if (part.sum()<.80*eligible.sum() or overlap<.25*part.sum() or
+            overlap<.75*filtered.sum() or (part&~filtered).sum()<max(8,.035*part.sum())):
+        return filtered
+    return filtered|part
+
+
+def select(rgb, protected, loc, kind, panels, exclude=None, reference=None, face=False,
+           *, check_cloth=False):
     import object_mask as om
     import semantic
     u,v,right,bottom = region(rgb, loc, panels)
@@ -382,6 +408,7 @@ def select(rgb, protected, loc, kind, panels, exclude=None, reference=None, face
     if not choices:
         raise ValueError('Не найдена замкнутая деталь. Уточните точку внутри неё.')
     _, mask, score = max(choices, key=lambda a:a[0])
+    silhouette=mask.copy() if check_cloth and kind=='clothing' else None
     method = 'SAM 2.1'
     if kind=='object' and by_box and mask[y,x] and mat[y,x]:
         zz,ss = om.decode(om.init('decoder',False),feed,[[[x,y],[0,0]]],[[1,-1]],(h,w))
@@ -497,6 +524,13 @@ def select(rgb, protected, loc, kind, panels, exclude=None, reference=None, face
             if pieces is not None:
                 mask = pieces
                 method += ' + палитра ткани'
+    restored=0
+    if silhouette is not None and exclude is None:
+        initial=int(mask.sum())
+        mask=_continuous_cloth(img,protected[v:bottom,u:right],silhouette,mask,(x,y),score)
+        restored=int(mask.sum())-initial
+        if restored:
+            method+=' + непрерывность ткани'
     # Eliminate isolated decoder noise near the boundary of the inference crop.
     connected = cv2.dilate(mask.astype('uint8'),np.ones((7,7),np.uint8))
     count,comp,stats,_ = cv2.connectedComponentsWithStats(connected)
@@ -527,7 +561,8 @@ def select(rgb, protected, loc, kind, panels, exclude=None, reference=None, face
         raise ValueError('Слишком мало данных о границах. Уточните место кликом.')
     out = np.zeros_like(protected)
     out[v:bottom,u:right] = mask
-    return out, dict(segmenter=method, score=round(score,4), crop=[u,v,right,bottom])
+    return out, dict(segmenter=method, score=round(score,4), crop=[u,v,right,bottom],
+                     **({'cloth_restored':restored} if restored else {}))
 
 
 def _clipped_edge(rgb, mask, crop, point):
@@ -606,7 +641,7 @@ def _recover_edge(rgb, protected, loc, kind, panels, mask, details):
                         segmenter=details['segmenter']+' + проверка края')
 
 
-def recolor(rgb, mask, color, strength=1.0, skin=False):
+def recolor(rgb, mask, color, strength=1.0, skin=False, *, continuous=False):
     """Change chroma, retaining light, local shading, ink pressure and white reflections."""
     from .ink_color import _gamut
     if not (mask.dtype==np.bool_ and rgb.dtype==np.uint8 and mask.shape==rgb.shape[:2]
@@ -624,6 +659,11 @@ def recolor(rgb, mask, color, strength=1.0, skin=False):
     scale = np.clip(.88+.004*(saturation-np.median(saturation)),.62,1.16)
     scale *= np.clip(1.-(y-158)/180,.45,1.0)
     shift = np.clip((ty-np.median(y))*.72,-75,95) if ty>217 or ty<95 else 0
+    if continuous:
+        # Contrasting colour in a dark fold is still an error. Preserve its value and ink.
+        amount=np.maximum(amount,(y>36)*np.clip((233-y)/35,0,1))
+        if shift<0:
+            shift=shift*np.clip((y-42)/64,0,1)
     tones = scale[:,None]*chroma
     if skin:
         local = base-y[:,None]
@@ -636,19 +676,112 @@ def recolor(rgb, mask, color, strength=1.0, skin=False):
     return out
 
 
-def propose(rgb, protected, panels, contexts, text, point=None, strength=1.0, exclude=None):
+def _separate_contrast(rgb, mask, point):
+    """Keep distinct inserts in a nearly uniform object, never discard the seed."""
+    x,y=point
+    if not mask[y,x]:
+        return mask
+    hue,sat,value=cv2.split(cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV))
+    strong=(sat>=66)&(value>=60)&mask
+    if not strong[y,x] or strong.sum()<max(45,mask.sum()*.70):
+        return mask
+    delta=np.abs(hue.astype('int16')-int(hue[y,x]))
+    gap=np.minimum(delta,180-delta)
+    if (gap[strong]<=14).mean()<.83:
+        return mask
+    other=strong&(gap>26)
+    if other.sum()<12:
+        return mask
+    _,labels,stats,_=cv2.connectedComponentsWithStats(other.astype('uint8'))
+    return mask & ~(other & (stats[labels,4]>=12))
+
+
+def _insert(rgb, mask, point, color):
+    """Keep the setting if it already has the requested tone. Limit a bad insert to its own edge."""
+    x,y=point
+    if not mask[y,x]:
+        raise ValueError('Маска украшения не покрывает указанную деталь.')
+    hue,sat,val=cv2.split(cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV))
+    target=np.array(list(bytes.fromhex(color)),dtype='uint8').reshape(1,1,3)
+    th,ts,_=cv2.cvtColor(target,cv2.COLOR_RGB2HSV)[0,0]
+    def diff(h):
+        gap=np.abs(hue.astype('int16')-int(h))
+        return np.minimum(gap,180-gap)
+    matching=(diff(th)<=14)&(sat>38)&mask
+    if (ts<55 or sat[y,x]<52 or diff(th)[y,x]<25 or
+            matching.sum()<mask.sum()*.25):
+        return mask
+    region=mask & ~matching & (val>45) & (sat>=22)
+    _,ids=cv2.connectedComponents(region.astype('uint8'))
+    label=ids[y,x]
+    focus=ids==label
+    if not label or focus.sum()<12 or focus.sum()>.82*mask.sum():
+        raise ValueError('Не удалось отделить вставку от оправы. Укажите её середину.')
+    return focus
+
+
+def _guided_mask(rgb,protected,loc,kind,panels,exclude,reference,face,text,color,advice,clicked):
+    """Cross-check a semantic region against an independent seeded proposal."""
+    x,y=loc['point']
+    if kind=='metal' and re.search(r'\b(целиком|полностью|весь|вся|всю|всё|entire|whole)\b',text,re.I):
+        # A request for the entire ornament includes the inset, unlike a request for the rim.
+        mask,details=select(rgb,protected,loc,'object',panels,exclude)
+        adjusted=_insert(rgb,mask,loc['point'],color)
+        details['segmenter']+=' + вставка' if adjusted is not mask else ' + украшение'
+        return adjusted,details
+    mask,details=select(rgb,protected,loc,kind,panels,exclude,reference,face,check_cloth=True)
+    if exclude is None and not face:
+        box=advice['location'].get('box')
+        if box and clicked and kind=='skin' and details['score']<.75:
+            try:
+                other,alt=select(rgb,protected,dict(loc,box=box),kind,panels)
+                if (other[y,x] and alt['score']>details['score']+.10 and
+                        (mask&other).sum()>=.70*mask.sum() and other.sum()<=3.5*mask.sum()):
+                    alt['segmenter']+=' + сверка с рамкой'
+                    alt['cross_checked_box']=True
+                    return other,alt
+            except ValueError:
+                pass
+        if box and not clicked and (not mask[y,x] or kind=='clothing' and details['score']<.9):
+            l,t,r,b=box
+            try:
+                other,alt=select(rgb,protected,dict(point=loc['point']),kind,panels,check_cloth=True)
+                aligned=other[t:b,l:r].sum()>=.55*other.sum()
+                agree=(other&mask).sum()>=.70*other.sum() and other.sum()>=.28*mask.sum()
+                if (aligned and other[y,x] and alt['score']>.75 and
+                        (not mask[y,x] or agree and alt['score']>details['score']+.03)):
+                    mask,details=other,alt
+                    details['segmenter']+=' + сверка с точкой'
+            except ValueError:
+                pass
+    if not mask[y,x] and not exclude:
+        raise ValueError('Граница не включает найденный объект. Отметьте точку внутри него.')
+    return mask,details
+
+
+def propose(rgb, protected, panels, contexts, text, point=None, strength=1.0, exclude=None, *, advice=None):
     if not isinstance(text,str) or not text.strip() or len(text)>560 or not 0<strength<=1:
         raise ValueError('Кратко опишите одну правку.')
     h,w = protected.shape
-    if point is None:
+    if point is None and advice is None:
         loc, evidence = locate(rgb,text,contexts[0][1])
-    else:
+    elif point is not None:
         if (not isinstance(point,(list,tuple)) or len(point)!=2 or not all(type(v) is int
                 and 0<=v<f for v,f in zip(point,[w,h]))):
             raise ValueError('Точка вне страницы.')
         loc, evidence = {'point':list(point)}, None
-    color, why = color_plan(text,loc,contexts)
-    kind = material(text,loc)
+    if advice is None:
+        color, why = color_plan(text,loc,contexts)
+        kind = material(text,loc)
+    else:
+        # A click constrains the region, never bypasses the selected advisor.
+        loc = dict(advice['location'])
+        if point is not None:
+            loc.pop('box',None)
+            loc['point'] = list(point)
+        evidence = advice['grounding']
+        kind = advice['kind']
+        color, why = advice['color'], advice['reason']
     if exclude is not None and (not isinstance(exclude,(list,tuple)) or len(exclude)!=2 or
             not all(type(v) is int and 0<=v<f for v,f in zip(exclude,[w,h]))):
         raise ValueError('Неверная точка исключения.')
@@ -661,14 +794,25 @@ def propose(rgb, protected, panels, contexts, text, point=None, strength=1.0, ex
         except ValueError:
             pass
     face = bool(re.search(r'\bлиц(?:е|о|а|у|ом)\b|\bface\b',norm(text)))
-    mask, details = select(rgb,protected,loc,kind,panels,exclude,reference,face)
-    if point is not None and exclude is None and not face:
+    if advice is None:
+        mask, details = select(rgb,protected,loc,kind,panels,exclude,reference,face)
+    else:
+        mask,details=_guided_mask(rgb,protected,loc,kind,panels,exclude,reference,face,
+                                  text,color,advice,point is not None)
+    if advice is not None and kind=='object':
+        before=int(mask.sum())
+        mask=_separate_contrast(rgb,mask,loc['point'])
+        if mask.sum()<before:
+            details.update(contrast_protected=before-int(mask.sum()))
+    if point is not None and exclude is None and not face and not details.get('cross_checked_box'):
         mask, details = _recover_edge(rgb,protected,loc,kind,panels,mask,details)
-    out = recolor(rgb,mask,color,strength,kind=='skin')
+    out = recolor(rgb,mask,color,strength,kind=='skin',continuous=True) if details.get(
+        'cloth_restored') else recolor(rgb,mask,color,strength,kind=='skin')
     changed = np.any(out!=rgb,axis=2)
     if not changed.any() or np.any(changed & (~mask | protected)):
         raise ValueError('Нет безопасных изменений внутри выбранной маски.')
+    attribution = {} if advice is None else {k:advice[k] for k in ('owner','provider','policy','evidence')}
     return out, mask, dict(version=VERSION, request=text, color=color, reason=why, kind=kind,
                            strength=strength, location=loc, grounding=evidence, exclude=exclude,
                            changed=int(changed.sum()),
-                           mask_pixels=int(mask.sum()), weights=weights(WEIGHTS[2:]), **details)
+                           mask_pixels=int(mask.sum()), weights=weights(WEIGHTS[2:]), **attribution, **details)

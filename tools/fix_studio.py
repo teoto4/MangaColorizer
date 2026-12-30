@@ -14,6 +14,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'engine'), str(ROOT/'tools')]
 import book_pairs as bp
+import ai_memory
+import manga_ai as ai
 from mip.cloth_book import child, ensure
 from mip import fix_local
 from story_release import exclusive, lock
@@ -107,8 +109,13 @@ class Studio:
         protected = self.protection(item)
         contexts = self.contexts(i)
         if prepared is None:
+            options = {}
+            if 'provider' in req:
+                from ai_fix import advice
+                options['advice'] = advice(self,item,req,rgb,protected)
             out,mask,meta = fix_local.propose(rgb,protected,item['panels'],contexts,req['text'],
-                                             req.get('point'),req.get('strength',1),req.get('exclude'))
+                                             req.get('point'),req.get('strength',1),req.get('exclude'),
+                                             **options)
         else:
             out,mask = prepared
             meta = dict(version=fix_local.VERSION, request=req['text'], kind='reviewed-local',
@@ -163,7 +170,8 @@ class Studio:
             work.parent.mkdir(parents=True,exist_ok=True)
             bp.atomic(work,png)
             self.pending.pop(token)
-        return dict(key=key, undo=True)
+        warning=ai_memory.remember(self.base)
+        return dict(key=key, undo=True, **({'warning':warning} if warning else {}))
 
     def undo(self, req):
         v = req['view']
@@ -175,16 +183,23 @@ class Studio:
             ensure(key==req['before'] and parent, 'Версия изменилась или отменять нечего.')
             data,previous = self.revision(item,v,parent)
             bp.atomic(work,data)
-        return dict(key=parent,undo=bool(previous))
+        warning=ai_memory.remember(self.base)
+        return dict(key=parent,undo=bool(previous),**({'warning':warning} if warning else {}))
 
     def handle(self, route, req):
         if req is not None:
             ensure(self.busy.acquire(blocking=False), 'Идёт обработка другой правки.')
             try:
                 ensure(route in ('preview','commit','undo'), 'Неизвестная команда.')
+                if route=='preview':
+                    ai.check_provider(req.get('provider'))
                 return getattr(self,route)(req),'application/json'
             finally:
                 self.busy.release()
+        if route=='provider':
+            return ai.status(),'application/json'
+        if route=='memory':
+            return ai_memory.snapshot(self.base,self.pages),'application/json'
         if not route:
             return bp.reader_html(self.base,self.pages),'text/html; charset=utf-8'
         if route.startswith('draft/'):
