@@ -1,0 +1,207 @@
+<!doctype html><!-- reading-pair/1 -->
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangaColorizer · Просмотр</title>
+<style>
+:root{color-scheme:dark;--bg:#111214;--card:#1b1c21;--line:#34353b;--fg:#f3f2ef;--sub:#aaaab4;--hot:#ffbe97;--mint:#83dfbd}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 "Segoe UI",sans-serif}button,textarea,select{font:inherit;color:inherit}button,select{background:#24252c;border:1px solid var(--line);border-radius:9px;min-height:38px;padding:7px 13px;cursor:pointer}button:enabled:hover,select:hover{border-color:var(--hot)}button:disabled,textarea:disabled{opacity:.42;cursor:default}
+button[aria-pressed=true]{background:#44312a;border-color:#945f42;color:#ffd2b4}button.primary{background:var(--hot);color:#281c17;font-weight:650;border-color:transparent}button.primary:hover:enabled{background:#ffd1b4}
+[hidden]{display:none!important}.row,nav,header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{height:68px;padding:0 24px;gap:16px;border-bottom:1px solid var(--line);background:#191a1e;flex-wrap:nowrap}
+.mark{font-size:23px;font-weight:800;letter-spacing:-.7px;color:var(--hot)}#book{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}nav{margin-left:auto;flex-wrap:nowrap}nav button{font-size:18px;padding:4px 12px}nav select{max-width:205px}
+#count{min-width:48px;white-space:nowrap;color:var(--sub);font-variant-numeric:tabular-nums;font-size:13px}
+main{display:grid;grid-template-columns: minmax(0,1fr) 358px;height:calc(100dvh - 68px)}
+#viewer{min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#toolbar{padding:12px 18px;justify-content:center}#toolbar button{font-size:14px}.sep{width:1px;height:21px;background:var(--line);margin:0 5px}
+#desk{overflow:auto;position:relative;background:radial-gradient(ellipse at center,#25262c,#121316 83%);padding:0 16px;scrollbar-color:#55565d #1b1c22;overscroll-behavior:contain}
+#sheet{margin:auto;position:relative;box-shadow:0 7px 31px #0006;isolation:isolate}#sheet img{display:block;width:100%;height:100%;user-select:none;pointer-events:none}
+#layer{position:absolute;inset:0}#split{position:absolute;top:0;bottom:0;background:#fff;width:2px;box-shadow:0 0 4px #000;pointer-events:none}#split:after{content:"↔";position:absolute;left:-15px;top:46%;border-radius:50%;background:white;color:#1b1c21;padding:1px 5px;font:bold 22px/30px system-ui}
+.dot{position:absolute;width:18px;height:18px;box-shadow:0 0 0 2px #20252c77;transform:translate(-50%,-50%);border:3px solid white;background:#02bea8;border-radius:100%;pointer-events:none}#minus{background:#ff655b}
+footer{padding:10px 20px;justify-content:center;font-size:13px;color:var(--sub);min-height:48px}input{accent-color:var(--hot)}#slide{flex:1;max-width:390px}
+aside{background:var(--card);border-left:1px solid var(--line);padding:22px;overflow:auto}h1{font-size:23px;line-height:1.28;margin:5px 0 10px;letter-spacing:-.4px}p{margin:7px 0 14px}small,.hint,details{color:var(--sub);font-size:13px;line-height:1.55}.kicker{color:var(--mint);font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase}
+textarea{width:100%;resize:vertical;min-height:105px;border:1px solid #474853;border-radius:10px;background:#131418;padding:11px 12px;line-height:1.45}textarea:focus{outline:2px solid #c28361}
+input[type=range]{cursor:pointer}#strength{flex:1;min-width:80px}#tools button,#inspect button{padding:5px 10px;min-height:34px;font-size:13px}#tools{margin:8px 0}#go,#apply,#restore{width:100%;margin-top:11px}#msg{white-space:pre-line;font-size:14px;color:var(--mint);overflow-wrap:anywhere}#msg.bad{color:#ffa792}#info{font-size:13px;background:#25262b;border-radius:12px;padding:12px;margin:12px 0 8px}#chip{display:inline-block;width:16px;height:16px;border-radius:5px;margin-right:8px;vertical-align:-3px;border:1px solid #fff4}
+hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:pointer;color:var(--fg)}#palette{white-space:pre-wrap;overflow-wrap:anywhere}.guide{padding:13px 15px;background:#292831;border-radius:11px;font-size:14px;color:#dedde2}b{color:#ffcca7}#size{font-size:12px;color:var(--sub)}.stretch>*{flex:1}#slideBox{justify-content:center;width:100%}#busy{height:3px;appearance:none;width:100%;accent-color:var(--mint)}
+@media(max-width:890px){main{grid-template-columns:minmax(0,1fr) 302px}aside{padding:16px}#toolbar button{padding:6px 9px}#toolbar{padding:10px}header{padding:0 13px;gap:10px}}
+@media(max-width:730px){main{display:block;height:auto}header{height:56px}.mark{font-size:15px}#book{display:none}#viewer{height:75dvh}#toolbar{gap:4px}aside{border-left:none;border-top:1px solid var(--line);overflow:visible}nav select{max-width:120px}footer{padding:6px}#count{font-size:12px}#desk{padding:0 6px}}
+</style></head>
+<body>
+<header><div class="mark">MangaColorizer</div><div id="book"></div><nav><button id="prev" title="Предыдущая страница" aria-label="Назад">←</button><select id="page" aria-label="Страница"></select><span id="count"></span><button id="next" title="Следующая страница" aria-label="Вперёд">→</button></nav></header>
+<main><section id="viewer">
+<div id="toolbar" class="row"><button id="Original">Original</button><button id="Remake">Remake</button><button id="compare">Сравнить</button><i class="sep"></i><button id="zoom">1:1</button><button id="fit">Вписать</button></div>
+<div id="desk"><div id="sheet"><img id="image" alt="Страница манги"><img id="layer" hidden alt=""><div id="split" hidden></div><i id="pin" class="dot" hidden></i><i id="minus" class="dot" hidden></i></div></div>
+<footer class="row"><div id="slideBox" class="row" hidden><span id="left">Original</span><input id="slide" type="range" min="0" max="100" value="50" aria-label="Граница сравнения"><span id="right">Remake</span></div><span id="size"></span></footer>
+</section>
+<aside>
+<div id="offline" hidden><div class="kicker">Две версии одной страницы</div><h1>Сравнение</h1><p><b>Original</b> переносит цвет и освещение на линии скана.</p><p><b>Remake</b> сохраняет рисунок MOSS.</p><p class="guide">Для локальной правки откройте <b>Fix 3.0.cmd</b> рядом с этим файлом или кнопку Fix в MangaColorizer. Здесь доступны обе исходные версии.</p><p class="hint">Перелистывайте стрелками. Удерживайте пробел для быстрой смены версии.</p></div>
+<div id="live" hidden><div class="kicker">Fix 3.0 · локально</div><h1 id="heading">Что исправить?</h1>
+<p class="hint">Опишите одну деталь и кадр. Если в плане сцены есть цвет, Fix предложит его. Можно указать свой.</p>
+<textarea id="text" maxlength="560" placeholder="Например, у героини в нижнем кадре волосы стали рыжими. Верни цвет из описания."></textarea>
+<div class="row" id="tools"><button id="point">Указать место</button><button id="omit">Исключить</button><button id="clear">Сбросить точки</button></div>
+<p class="hint" id="tip">Без точки Fix сам ищет объект по тексту. Только текущая страница и выбранная версия.</p>
+<label class="row hint">Сила<input id="strength" type="range" min="15" max="100" value="100" step="5"><span id="pct">100%</span></label>
+<button id="go" class="primary">Показать правку</button>
+<progress id="busy" hidden></progress><div id="msg" role="status"></div>
+<div id="draft" hidden><div id="info"><i id="chip"></i><span id="reason"></span><div id="method" class="hint"></div></div>
+<div class="row stretch" id="inspect"><button id="before">До</button><button id="after">После</button><button id="mask">Маска</button><button id="detail">К детали</button></div>
+<button id="apply" class="primary">Сохранить копию</button><button id="discard" style="width:100%;margin-top:8px">Отбросить</button></div>
+<div class="row stretch"><button id="saved" hidden style="margin-top:11px">Сравнить с базой</button><button id="restore" hidden>Отменить правку</button></div>
+<p class="hint" id="saveHint">Базовые файлы останутся без изменений. После сохранения копия появится в папке Fixed.</p></div>
+<hr><div class="kicker">Контекст страницы</div><p id="summary"></p><details id="plan"><summary>Цветовой план</summary><p id="palette"></p></details>
+<details id="near" style="margin-top:8px"><summary>Соседние страницы</summary><p id="previous"></p><p id="following"></p></details>
+<p class="hint" id="note"></p>
+</aside></main>
+<script>
+'use strict'
+const data=/*BOOK_DATA*/null
+const $=id=>document.getElementById(id), online=location.protocol==='http:'
+const [wanted,initial]=location.hash.slice(1).split('/')
+let index=Math.max(0,data.pages.findIndex(p=>p.name===decodeURIComponent(wanted||'')))
+let view=initial==='Remake'?'Remake':'Original',split=false,zoom=0,mode='after',point=null,exclude=null,tool='',draft=null,state=null,working=false
+const row=()=>data.pages[index], item=()=>({index,view,before:state?.key})
+const pressed=(id,flag)=>$(id).setAttribute('aria-pressed',String(!!flag))
+function msg(m='',bad=false){$('msg').textContent=m;$('msg').classList.toggle('bad',bad)}
+async function api(url,body){
+ const res=await fetch(url,body===undefined?{}:{method:'POST',headers:{'X-Moss':'1','Content-Type':'application/json'},body:JSON.stringify(body)})
+ const value=await res.json()
+ if(!res.ok)throw Error(value.error||'Обновите страницу приложения.')
+ return value
+}
+function lock(on){
+ working=on
+ for(const el of document.querySelectorAll('button,textarea,select,#strength'))el.disabled=on
+ $('busy').hidden=!on
+ if(!on)controls()
+}
+function controls(){
+ $('prev').disabled=!index;$('next').disabled=index===data.pages.length-1
+ $('go').disabled=!state||row().cover||!$('text').value.trim()
+ $('saved').hidden=$('restore').hidden=!state?.undo||!!draft
+ $('clear').disabled=!point&&!exclude
+ $('omit').disabled=!draft&&!exclude
+ $('draft').hidden=!draft
+ $('tip').textContent=tool==='point'?'Нажмите внутри объекта. Подсказка заменит автоматический поиск.':tool==='omit'?'Нажмите на лишнюю деталь внутри зелёной маски.':point?'Точка задана. Укажите материал или желаемый цвет.':'Без точки Fix сам ищет объект по тексту. Правка относится к одной версии.'
+ $('sheet').style.cursor=tool?'crosshair':split?'ew-resize':'default'
+ pressed('point',tool==='point');pressed('omit',tool==='omit')
+ for(const [el,p] of [['pin',point],['minus',exclude]]){
+  $(el).hidden=!p||!!draft
+  if(p){$(el).style.left=(100*p[0]/row().size[0])+'%';$(el).style.top=(100*p[1]/row().size[1])+'%'}
+ }
+}
+function resize(){
+ let [w,h]=row().size
+ const scale=zoom||Math.min(($('desk').clientWidth-32)/w,($('desk').clientHeight-3)/h)
+ $('sheet').style.width=Math.max(1,w*scale)+'px';$('sheet').style.height=Math.max(1,h*scale)+'px'
+ $('size').textContent=row().name+'   ·   '+w+' × '+h+'   ·   '+Math.round(100*scale)+'%'+(row().translated?'   ·   Русский перевод':'')
+ pressed('zoom',zoom===1);pressed('fit',!zoom)
+}
+function seam(){
+ const v=$('slide').value
+ $('layer').style.clipPath='inset(0 '+(100-v)+'% 0 0)';$('split').style.left=v+'%'
+}
+function url(v){return online?'image/'+index+'/'+v:v+'/'+encodeURIComponent(row().name)+'.png'}
+function paint(){
+ const d=draft?'draft/'+draft.token+'/':''
+ const before=url(view),after=d?d+'after':before
+ const saved=mode==='saved'&&state?.undo
+ const first=split?(d||saved?after:url('Remake')):mode==='mask'&&d?d+'overlay':mode==='before'?before:after
+ if($('image').getAttribute('src')!==first)$('image').src=first
+ $('left').textContent=saved?'Базовая':d?'До':'Original';$('right').textContent=saved?'С правками':d?'После':'Remake'
+ $('layer').hidden=$('split').hidden=$('slideBox').hidden=!split
+ if(split){$('layer').src=saved?'base/'+index+'/'+view:d?before:url('Original');seam()}
+ pressed('saved',saved&&split)
+ for(const s of ['Original','Remake'])pressed(s,view===s&&(!split||draft))
+ for(const m of ['before','after','mask'])pressed(m,!split&&mode===m)
+ pressed('compare',split)
+ $('heading').textContent='Правка · '+view
+ resize();if(!working)controls()
+}
+function reset(clearPoints=true){
+ draft=null;mode='after';tool=''
+ if(clearPoints){point=null;exclude=null}
+ msg();paint()
+}
+async function load(clear=true){
+ if(working)return
+ state=null
+ if(clear){$('text').value='';$('strength').value=100;$('pct').textContent='100%';zoom=0}
+ $('page').value=index;$('count').textContent=(index+1)+' / '+data.pages.length
+ $('summary').textContent=row().summary||'Описание не приложено. В запросе можно явно указать желаемый цвет.'
+ $('palette').textContent=row().palette;$('plan').hidden=!row().palette
+ const neighbor=n=>data.pages[n]?.summary?data.pages[n].name+' · '+data.pages[n].summary:''
+ $('previous').textContent=neighbor(index-1);$('following').textContent=neighbor(index+1)
+ $('near').hidden=!neighbor(index-1)&&!neighbor(index+1)
+ $('note').textContent=row().cover?'Уже цветная страница. Варианты совпадают.':row().raw_size.join()!==row().size.join()?'Архивный RAW '+row().raw_size.join(' × ')+' приведён к размеру скана.':''
+ reset();$('desk').scrollTo(0,0)
+ if(!online)return
+ lock(true)
+ try{state=await api('state/'+index+'/'+view);if(state.undo)msg('Открыта сохранённая копия из Fixed.')}
+ catch(err){msg(err.message,true)}finally{lock(false)}
+}
+for(const v of ['Original','Remake'])$(v).onclick=()=>{split=false;if(view!==v){view=v;load(false)}else paint()}
+for(const m of ['before','after','mask'])$(m).onclick=()=>{split=false;mode=m;paint()}
+$('compare').onclick=()=>{split=mode==='saved'||!split;mode='after';tool='';paint()}
+$('saved').onclick=()=>{split=mode!=='saved';mode=split?'saved':'after';tool='';paint()}
+$('zoom').onclick=()=>{zoom=1;resize()};$('fit').onclick=()=>{zoom=0;resize()}
+$('slide').oninput=seam
+$('detail').onclick=()=>{
+ const [x,y,w,h]=draft.bbox,d=$('desk')
+ zoom=Math.min(5,Math.max(.15,.80*Math.min((d.clientWidth-32)/w,d.clientHeight/h)))
+ resize();d.scrollTo({left:16+(x+w/2)*zoom-d.clientWidth/2,top:(y+h/2)*zoom-d.clientHeight/2})
+}
+function move(i){if(!working&&i>=0&&i<data.pages.length){index=i;load()}}
+$('page').onchange=e=>move(+e.target.value)
+$('prev').onclick=()=>move(index-1);$('next').onclick=()=>move(index+1)
+$('point').onclick=()=>{tool=tool==='point'?'':'point';split=false;paint()}
+$('omit').onclick=()=>{tool=tool==='omit'?'':'omit';split=false;mode='mask';paint()}
+$('clear').onclick=()=>reset()
+$('discard').onclick=()=>reset()
+$('text').oninput=()=>{if(draft)reset(false);controls()}
+$('strength').oninput=()=>{$('pct').textContent=$('strength').value+'%';if(draft)reset(false)}
+$('sheet').onpointerdown=e=>{
+ if(working)return
+ const b=$('sheet').getBoundingClientRect()
+ if(split){$('sheet').setPointerCapture(e.pointerId);$('slide').value=100*(e.clientX-b.left)/b.width;seam();return}
+ if(!tool||!online)return
+ const p=[Math.floor(row().size[0]*(e.clientX-b.left)/b.width),Math.floor(row().size[1]*(e.clientY-b.top)/b.height)]
+ if(tool==='point'){point=p;exclude=null}else exclude=p
+ reset(false);$('text').focus({preventScroll:true})
+}
+$('sheet').onpointermove=e=>{if(split&&$('sheet').hasPointerCapture(e.pointerId)){const b=$('sheet').getBoundingClientRect();$('slide').value=100*(e.clientX-b.left)/b.width;seam()}}
+$('go').onclick=async()=>{
+ if(!state||working)return
+ const req={...item(),text:$('text').value.trim(),point,exclude,strength:+$('strength').value/100}
+ split=false;reset(false);lock(true);msg(point?'Уточняю границы…':'Ищу объект и сверяю палитру…')
+ try{
+  draft=await api('preview',req)
+  $('chip').style.background='#'+draft.color;$('reason').textContent=draft.reason+' · #'+draft.color
+  $('method').textContent=(point?'Подсказка':'Поиск по тексту')+' · '+draft.segmenter+' · '+draft.changed.toLocaleString('ru')+' пикс.'
+  const alert=draft.score<.78
+  msg(alert?'Граница неуверенная. Сверьте маску и соседние детали.':'Проверьте маску. Файлы пока не изменены.',alert)
+  if(alert)mode='mask'
+ }catch(err){msg(err.message,true)}finally{lock(false);paint()}
+}
+async function change(action){
+ if(working||!state)return
+ lock(true)
+ try{
+  state=await api(action,{...item(),token:draft?.token})
+  split=false;$('image').removeAttribute('src');reset()
+  msg(action==='undo'?'Правка отменена.':'Копия сохранена в Fixed / '+view+' / '+row().name+'.png')
+ }catch(err){msg(err.message,true)}finally{lock(false);paint()}
+}
+$('apply').onclick=()=>change('commit');$('restore').onclick=()=>change('undo')
+let holding=false
+document.addEventListener('keydown',e=>{
+ if(working||e.target.matches('input,textarea,select')||e.ctrlKey||e.altKey||e.metaKey)return
+ if(e.key==='ArrowRight')move(index+1)
+ if(e.key==='ArrowLeft')move(index-1)
+ if(e.code==='Space'&&!split){e.preventDefault();holding=true;$('image').src=draft?url(view):url(view==='Original'?'Remake':'Original')}
+})
+function restore(){if(holding){holding=false;paint()}}
+window.addEventListener('keyup',e=>{if(e.code==='Space')restore()})
+window.addEventListener('blur',restore);window.addEventListener('resize',resize)
+$('book').textContent=data.book;document.title=data.book+' · '+(online?'Fix 3.0':'Original + Remake')
+$('live').hidden=!online;$('offline').hidden=online
+data.pages.forEach((p,i)=>$('page').add(new Option(p.name,i)))
+load()
+</script></body></html>

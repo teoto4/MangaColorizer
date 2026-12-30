@@ -1,4 +1,4 @@
-"""One local book, a page selection and three independent exports. No cloud services."""
+"""One local book, two reading editions, optional legacy exports and Fix 3.0."""
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import io
@@ -16,12 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'engine'),str(ROOT/'tools')]
 from PIL import Image
 import moss_editions as editions
+import book_pairs as pairs
 from mip import cloth_book as bk
 from mip.cloth_book import child,ensure
 from mip.runtime import digest,local,fingerprint
 from moss_author_set import read
 
 MODES = editions.EDITIONS
+PAIRED = {'pair':'Original','remake':'Remake'}
 TEMPLATE = Path(__file__).with_name('moss_shelf.html')
 
 
@@ -44,6 +46,15 @@ def existing(book,rows):
         except (KeyError,ValueError,TypeError,OSError):
             continue
     versions = [{} for _ in rows]
+    base = pairs.folder(book)
+    if base.is_dir():
+        for i,row in enumerate(rows):
+            try:
+                stem = row['scan']['name']
+                pairs.read_page(base,stem,row['scan'])
+                versions[i].update({k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
+            except (TypeError,KeyError,ValueError,OSError):
+                continue
     if (job/'editions').is_dir():
         for path in sorted((job/'editions').glob('*.json'),key=lambda f:f.stat().st_mtime_ns):
             try:
@@ -78,6 +89,7 @@ class Session:
         self.task = dict(phase='idle')
         self.worker = None
         self.changing = False
+        self.editors = {}
 
     def snapshot(self):
         with self.lock:
@@ -116,6 +128,9 @@ class Session:
     def path(self,key,i,view):
         self.check(key)
         ensure(type(i) is int and 0<=i<len(self.rows),'Страница отсутствует.')
+        if view in PAIRED:
+            ensure(view in self.paths[i],'Сначала соберите обе версии.')
+            return local(child(pairs.folder(self.book),PAIRED[view]),self.paths[i][view])
         if view=='source':
             image = child(child(ROOT/'input',self.book),Path(self.rows[i]['scan']['file']).name)
             ensure(digest(image)==self.rows[i]['scan']['sha256'],'Исходник изменился. Обновите список.')
@@ -148,19 +163,29 @@ class Session:
     def reveal(self,key,i,view):
         with self.lock:
             path = self.path(key,i,view)
-            ensure(view in MODES,'Выберите готовую страницу.')
+            ensure(view in MODES or view in PAIRED,'Выберите готовую страницу.')
             os.startfile(path.parent)
+
+    def studio(self,key):
+        with self.lock:
+            if key not in self.editors:
+                self.check(key)
+                from fix_studio import Studio
+                if len(self.editors)>=4:
+                    self.editors.pop(next(iter(self.editors)))
+                self.editors[key] = Studio(pairs.folder(self.book))
+            return self.editors[key]
 
     def start(self,key,mode,ids):
         with self.lock:
             self.check(key)
             ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
-            ensure(mode in MODES and type(ids) is list and ids and len(ids)<=len(self.rows) and
+            ensure((mode in MODES or mode=='pair') and type(ids) is list and ids and len(ids)<=len(self.rows) and
                    all(type(i) is int and 0<=i<len(self.rows) and self.rows[i]['mode']!='oversize'
                        for i in ids) and len(ids)==len(set(ids)),'Неверный выбор страниц.')
-            if mode!='original':
+            if mode not in ('original','pair'):
                 ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
-                       'Сначала создайте Original для выбранных страниц.')
+                       'Нужен кэш MOSS + Fan для выбранных страниц.')
             self.stop.clear()
             self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,
                              message='Сверяю исходники',step=None,stopping=False)
@@ -170,7 +195,17 @@ class Session:
 
     def notify(self,event,value):
         with self.lock:
-            if event=='page':
+            if event=='paired':
+                i = value['index']
+                base = pairs.folder(self.book)
+                stem = self.rows[i]['scan']['name']
+                if 'pair' not in self.paths[i]:
+                    self.editors.pop(self.key,None)
+                self.paths[i].update({k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
+                if not value['cached'] and self.rows[i]['mode']=='native':
+                    self.ready.add(i)
+                self.task.update(count=self.task['count']+1,last=i,step=None)
+            elif event=='page':
                 i = value['index']
                 mode = self.task['mode']
                 folder = child(ROOT/'Result',self.book)
@@ -209,7 +244,7 @@ class Session:
         return self.snapshot()
 
 
-def server(session):
+def server(session,standalone=None):
     token = '/'+secrets.token_urlsafe(27)+'/'
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
@@ -232,6 +267,23 @@ def server(session):
             if self.headers.get('Host')!=host or not url.path.startswith(token):
                 return self.send({},404)
             route = url.path[len(token):]
+            if standalone is not None or route.startswith('studio/'):
+                req = None
+                if post:
+                    if self.headers.get('Origin')!=origin or self.headers.get('X-Moss')!='1':
+                        return self.send({},403)
+                    n = int(self.headers.get('Content-Length',0))
+                    if not 0<n<=8192:
+                        return self.send({},400)
+                    self.connection.settimeout(8)
+                    req = json.loads(self.rfile.read(n))
+                    ensure(isinstance(req,dict),'Неверный формат.')
+                studio = standalone
+                if studio is None:
+                    _,key,route = route.split('/',2)
+                    studio = session.studio(key)
+                value,kind = studio.handle(route,req)
+                return self.send(value,kind=kind)
             if not post:
                 if route=='':
                     return self.send(TEMPLATE.read_bytes(),kind='text/html; charset=utf-8')
@@ -273,6 +325,9 @@ def server(session):
                 return
             except (KeyError,ValueError,OSError,TypeError,IndexError) as exc:
                 self.send(dict(error=str(exc)),400)
+            except Exception:
+                traceback.print_exc()
+                self.send(dict(error='Локальный модуль не ответил. Проверьте окно приложения.'),500)
 
         def do_GET(self):
             self.dispatch(False)
@@ -289,7 +344,7 @@ def server(session):
 def main():
     session = Session()
     http,url = server(session)
-    print('MangaColorizer  ·  Original / Consistent / Pure MOSS\n'+url,flush=True)
+    print('MangaColorizer  ·  Original + Remake / Fix 3.0\n'+url,flush=True)
     print('Оставьте окно открытым во время работы. Для выхода нажмите Ctrl+C.')
     try:
         if '--no-browser' not in sys.argv:

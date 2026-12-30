@@ -114,6 +114,13 @@ def serve(folder,launch=True):
             if key.count('/')!=1:return self.send({},code=404)
             op,n=key.split('/')
             if write and not personal and op in ('anchor','graph-owner'):
+                # On Windows, closing over an unread request body can reset the
+                # connection before the client receives the 409. Discard only
+                # bounded local control messages. Never decode or store them.
+                length=int(self.headers.get('Content-Length','0'))
+                if 0<length<=4096:
+                    self.connection.settimeout(4)
+                    self.rfile.read(length)
                 return self.send({'error':'Память отключена. Можно сохранить отдельную копию.'},code=409)
             if not n.isdecimal() or int(n)>=len(files):return self.send({},code=404)
             file=files[int(n)]

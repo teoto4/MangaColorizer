@@ -1,4 +1,4 @@
-"""Production entry points for Original, Consistent 02.8 and the separate Pure MOSS pass."""
+"""One-pass reading pair and compatible legacy RAW, Consistent and Pure MOSS exports."""
 from pathlib import Path
 from contextlib import ExitStack,contextmanager
 import argparse
@@ -209,6 +209,10 @@ class Edition:
             info.update(origin=origin,scan=fan['scan'],fan=fan['raw'],fan_record=fan['record'],
                         profile=flow.profile,adapter=None if flow.mode=='pure' else flow.adapter,
                         result=image,proof=record['record'],details=extra)
+        if getattr(flow, 'pair_sink', None):
+            flow.pair_sink(i, None if cover else image)
+            self.outputs[i] = scan['name']
+            return
         out = publish(flow.book,flow.mode,scan['name'],image,scan['size'],cover=cover)
         info['file'] = entry(out)
         logs = child(flow.job,'editions')
@@ -306,6 +310,9 @@ class Edition:
 
 def run(book,rows,selected,mode='original',cached_only=False,resume=False,interactive=False,
         notify=lambda event,data: None,stop=lambda:False):
+    if mode=='pair':
+        from book_pairs import run_paired
+        return run_paired(book,rows,selected,cached_only,resume,interactive,notify,stop)
     ensure(mode in EDITIONS,'Неизвестный режим.')
     flow = EditionFlow(book,rows,mode,notify,stop)
     flow.controls = interactive
@@ -315,7 +322,8 @@ def run(book,rows,selected,mode='original',cached_only=False,resume=False,intera
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--book',required=True)
-    parser.add_argument('--mode',choices=EDITIONS,default='original')
+    parser.add_argument('--mode',choices=['pair',*EDITIONS],default='pair',
+                        help='pair = Original + Remake. original = historical RAW export only.')
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--pages',help='1,3-5 or *')
     group.add_argument('--files',nargs='+')

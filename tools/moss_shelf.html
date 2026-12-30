@@ -110,10 +110,11 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <div id="notice" role="alert" hidden></div>
 <div class="pair"><h2>Раскраска</h2><span class="muted" id="count"></span></div>
 <div id="progress" role="status" hidden><div class="pair"><strong id="phase"></strong><small id="score"></small></div><progress id="bar"></progress><p id="message"></p><button id="pause">Остановить после страницы</button><button id="results" hidden>Показать результат</button></div>
-<section class="card"><span class="smallcap">Основной режим</span><h2>Original</h2>
-<p>MOSS + Fan RAW. Цвет и свет сразу после генерации. Готовые RAW берутся из кэша.</p>
-<button class="primary" id="original">Раскрасить</button>
-<div id="receipt" hidden><button id="verify" type="button">Проверить Original</button>
+<section class="card"><span class="smallcap">Один проход · две версии</span><h2>Original + Remake</h2>
+<p><b>Original</b> сохраняет линии скана. <b>Remake</b> показывает рисунок и свет MOSS. Готовые пары используются повторно.</p>
+<button class="primary" id="pair">Раскрасить</button>
+<button id="studio" style="margin-top:9px" disabled>Сравнить и открыть Fix 3.0 ↗</button>
+<div id="receipt" hidden><button id="verify" type="button">Проверить архивный RAW</button>
 <p id="receiptText" role="status"></p></div></section>
 <section class="option"><div class="pair"><h3>Consistent</h3><small>Без генерации</small></div>
 <p>Обработка 02.8. Согласует оттенки между кадрами и сверяет текст по скану.</p>
@@ -125,8 +126,8 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 </aside></div>
 <script>
 const $=id=>document.getElementById(id)
-const labels={source:'Скан',original:'Original',consistent:'Consistent',pure:'Pure MOSS'}
-const modes=Object.keys(labels).slice(1)
+const labels={source:'Скан',pair:'Original',remake:'Remake',original:'RAW · архив',consistent:'Consistent',pure:'Pure MOSS'}
+const modes=['pair','consistent','pure']
 let data={pages:[],task:{phase:'idle'},groups:[]},picked=new Set(),at=0,view='source',loading=false,timer=0
 const running=()=>data.task.phase==='running'
 const busy=()=>loading||running()
@@ -153,10 +154,12 @@ function updateButtons(){
  const blocked=busy()||!n
  $('count').textContent='Выбрано '+n
  $('picked').textContent=n+' из '+data.pages.length
- $('original').disabled=blocked
- $('original').textContent=n&&!missing?'Сохранить Original':'Раскрасить'+(n>1?' · '+n:'')
+ const paired=list.filter(p=>p.views.includes('pair')).length
+ $('pair').disabled=blocked
+ $('pair').textContent=n&&n===paired?'Проверить готовые пары':'Собрать обе версии'+(n>1?' · '+n:'')
+ $('studio').disabled=busy()||!data.pages[at]?.views.includes('pair')
  $('consistent').disabled=$('pure').disabled=blocked||!!missing
- $('actionHint').textContent=!n?'Отметь нужные страницы.':missing?'Сначала создай Original. Страниц без RAW — '+missing+'.':list.every(p=>p.kind==='preserve')?'Уже цветные страницы сохраняются без изменения цвета.':'Все три версии сохраняются раздельно в папке манги.'
+ $('actionHint').textContent=!n?'Отметь нужные страницы.':n===paired?'Обе версии уже есть. Повторный запуск проверит файлы без генерации.':list.every(p=>p.kind==='preserve')?'Цветные страницы сохраняются без изменения цвета.':'Сохранение в Result / Books / '+data.book+'. У дополнительных режимов отдельный кэш.'
  for(const el of [$('refresh'),$('books'),$('range'),$('choose').querySelector('button'),$('all'),$('one'),$('ready')])el.disabled=busy()
  $('one').disabled=busy()||!data.pages[at]||!usable(data.pages[at])
  $('ready').disabled=busy()||!data.pages.some(p=>p.ready)
@@ -198,7 +201,7 @@ $('verify').onclick=async()=>{
  }catch(e){
   if(epoch!==receiptEpoch)return
   out.dataset.kind='error'
-  out.textContent='Не удалось подтвердить Original. '+e.message
+  out.textContent='Не удалось подтвердить архивный RAW. '+e.message
  }finally{if(epoch===receiptEpoch)$('verify').disabled=false}
 }
 function draw(){
@@ -221,6 +224,7 @@ function draw(){
  $('filename').textContent=p.name
  $('size').textContent=p.size.join(' × ')+' px  ·  '+(p.kind==='oversize'?'Размер вне диапазона':p.kind==='preserve'?'Цветной оригинал':labels[view])
  for(const [key,name] of Object.entries(labels)){
+  if(key==='original'&&!p.views.includes(key))continue
   const b=document.createElement('button')
   b.textContent=name
   b.setAttribute('aria-pressed',String(key===view))
@@ -314,13 +318,13 @@ function statusBar(){
  $('pause').textContent=task.stopping?'Останавливаю…':'Остановить после страницы'
  $('results').hidden=task.last===undefined
  const label={running:'В работе',done:'Готово',paused:'Пауза',error:'Ошибка'}
- $('phase').textContent=labels[task.mode]+' · '+label[task.phase]
+ $('phase').textContent=(task.mode==='pair'?'Original + Remake':labels[task.mode])+' · '+label[task.phase]
  $('bar').max=task.ids.length
  $('bar').value=task.count+(task.step?task.step.percent/100:0)
  if(running()&&!task.step&&!task.count)$('bar').removeAttribute('value')
  $('score').textContent=task.count+' / '+task.ids.length
  const step=task.step?' · '+data.pages[task.step.index].name+' · '+task.step.percent+'%':''
- $('message').textContent=task.phase==='done'?'Сохранено в Result / '+data.book+' / '+labels[task.mode]:
+ $('message').textContent=task.phase==='done'?(task.mode==='pair'?'Обе версии в Result / Books / '+data.book:'Сохранено в Result / '+data.book+' / '+labels[task.mode]):
  task.phase==='paused'?'Готовые страницы сохранены. Повтори запуск, чтобы продолжить.':
  task.stopping&&running()?'Сохраняю завершённые страницы.':task.message+step
  if(task.alternate)$('message').textContent+=' Предыдущие файлы сохранены. Новая копия в Versions.'
@@ -404,6 +408,7 @@ $('pause').onclick=async()=>{
  try{data=await api('pause',{});statusBar();schedule()}catch(err){failed(err)}
 }
 for(const mode of modes)$(mode).onclick=()=>run(mode)
+$('studio').onclick=()=>window.open('studio/'+data.key+'/#'+encodeURIComponent(data.pages[at].name.replace(/\.[^.]+$/,''))+'/'+(view==='remake'?'Remake':'Original'),'_blank','noopener')
 document.addEventListener('keydown',e=>{
  if(e.target.matches('input,select')||e.ctrlKey||e.altKey||e.metaKey)return
  if(e.key==='ArrowLeft')move(at-1)
