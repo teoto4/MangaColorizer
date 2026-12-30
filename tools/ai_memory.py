@@ -31,7 +31,8 @@ def _confirmed(base, page, view):
         loc=meta.get('location') or {}
         edits.append(dict(view=view,revision=key,owner=meta.get('owner',''),part=loc.get('part',''),
                           color=meta.get('color',''),kind=meta.get('kind','unknown'),strength=meta.get('strength'),
-                          provider=meta.get('provider','legacy'),region=info['bbox']))
+                          provider=meta.get('provider','legacy'),region=info['bbox'],
+                          pinned=meta.get('palette_lock') is True))
         key=info['before']
     return edits[::-1]
 
@@ -74,6 +75,17 @@ def remember(base):
         return 'Копия сохранена. Индекс Memory.json не обновился. Проверьте доступ и историю Fix.'
 
 
+def swatches(data):
+    """Only explicit choices on the active branches. A local fix alone is not a book rule."""
+    out=[]
+    for row in data['pages']:
+        for edit in row['accepted_fixes']:
+            if edit.get('pinned') and edit.get('strength')==1:
+                out.append(dict(number=row['number'],**{k:edit[k] for k in
+                                ('owner','part','kind','view','color')}))
+    return out
+
+
 def compact(data,number,*,view=None):
     """Bounded context for all transports, prioritising recent changes and the target."""
     rows=data['pages']
@@ -97,5 +109,9 @@ def compact(data,number,*,view=None):
             edits[key]=dict(number=p['number'],kind=e.get('kind','unknown'),region=e.get('region'),
                             **{k:e[k] for k in ('owner','part','view','color','strength')})
     summaries=list(dict.fromkeys(str(p['overview'])[:540] for p in nearby if p.get('overview')))
-    return dict(nearby=near,story=summaries[:3],base_tones=list(tones.values())[-36:],
+    result=dict(nearby=near,story=summaries[:3],base_tones=list(tones.values())[-36:],
                 approved_local_changes=list(edits.values())[-16:])
+    pins=sorted(swatches(data),key=lambda p:abs(p['number']-number))
+    if pins:
+        result['book_swatches']=pins[:40]
+    return result

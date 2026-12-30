@@ -2,6 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MangaColorizer · Просмотр</title>
+<!--FIX_ICON-->
 <style>
 :root{color-scheme:dark;--bg:#111214;--card:#1b1c21;--line:#34353b;--fg:#f3f2ef;--sub:#aaaab4;--hot:#ffbe97;--mint:#83dfbd}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 "Segoe UI",sans-serif}button,textarea,select{font:inherit;color:inherit}button,select{background:#24252c;border:1px solid var(--line);border-radius:9px;min-height:38px;padding:7px 13px;cursor:pointer}button:enabled:hover,select:hover{border-color:var(--hot)}button:disabled,textarea:disabled{opacity:.42;cursor:default}
@@ -26,6 +27,12 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:poi
 .engine{display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:4px;flex-wrap:wrap;margin:15px 0 7px}
 #provider{width:100%;padding:8px}#privacy{font-size:12px;line-height:1.45}
 #showAll{min-height:28px;padding:4px 9px;font-size:12px}
+#frame{position:absolute;z-index:3;pointer-events:none;border:2px solid #6affdb;outline:1px solid #12433d;box-shadow:0 0 0 1px #1119 inset;background:#26ffd909}
+#sheet.drawing{touch-action:none;user-select:none}
+#patchOpts{padding:10px 12px;border:1px solid #344e49;border-radius:10px;background:#152421;margin-top:8px}
+#patchOpts .row{flex-wrap:nowrap}#patchOpts button{flex:1;font-size:13px;padding:7px 4px}
+#patchHint{margin:8px 0 0;color:#b8d5ce;font-size:12px}
+#tools{gap:5px}#tools button{padding:5px 7px;flex:auto}#swatchBox{display:flex;align-items:flex-start;gap:6px;margin:12px 0 4px;color:#c1dfd8;font-size:13px;overflow-wrap:anywhere}#swatchBox input{margin-top:4px}
 </style></head>
 <body>
 <header><div class="mark">MangaColorizer</div><div id="book"></div><nav><button id="prev" title="Предыдущая страница" aria-label="Назад">←</button><select id="page" aria-label="Страница"></select><span id="count"></span><button id="next" title="Следующая страница" aria-label="Вперёд">→</button></nav></header>
@@ -40,7 +47,8 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:poi
 <button id="showAll" hidden>Показать все страницы</button>
 <p class="hint">Опишите одну деталь и кадр. Если в плане сцены есть цвет, Fix предложит его. Можно указать свой.</p>
 <textarea id="text" maxlength="560" placeholder="Например, у героини в нижнем кадре волосы стали рыжими. Верни цвет из описания."></textarea>
-<div class="row" id="tools"><button id="point">Указать место</button><button id="omit">Исключить</button><button id="clear">Сбросить точки</button></div>
+<div class="row" id="tools"><button id="point">Точка</button><button id="draw" hidden>Рамка</button><button id="omit">Исключить</button><button id="clear">Сбросить</button></div>
+<div id="patchOpts" hidden><div class="row"><button id="tone" aria-pressed="true">Только цвет</button><button id="moss" aria-pressed="false">Цвет + MOSS</button></div><p id="patchHint"></p></div>
 <p class="hint" id="tip">Без точки Fix сам ищет объект по тексту. Только текущая страница и выбранная версия.</p>
 <label class="row hint">Сила<input id="strength" type="range" min="15" max="100" value="100" step="5"><span id="pct">100%</span></label>
 <label for="provider" class="engine">Кто анализирует <span id="providerStatus" class="hint">Проверяю доступ…</span></label>
@@ -50,6 +58,7 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:poi
 <progress id="busy" hidden></progress><div id="msg" role="status"></div>
 <div id="draft" hidden><div id="info"><i id="chip"></i><span id="reason"></span><div id="method" class="hint"></div></div>
 <div class="row stretch" id="inspect"><button id="before">До</button><button id="after">После</button><button id="mask">Маска</button><button id="detail">К детали</button></div>
+<label id="swatchBox" hidden><input type="checkbox" id="pinColor"><span id="keepLabel"></span></label>
 <button id="apply" class="primary">Сохранить копию</button><button id="discard" style="width:100%;margin-top:8px">Отбросить</button></div>
 <div class="row stretch"><button id="saved" hidden style="margin-top:11px">Сравнить с базой</button><button id="restore" hidden>Отменить правку</button></div>
 <p class="hint" id="saveHint">Базовые файлы останутся без изменений. После сохранения копия появится в папке Fixed.</p></div>
@@ -60,6 +69,7 @@ hr{border:none;border-top:1px solid var(--line);margin:18px 0}summary{cursor:poi
 <script>
 'use strict'
 const data=/*BOOK_DATA*/null
+const patches=/*PATCH_SERVER*/false
 const $=id=>document.getElementById(id), online=location.protocol==='http:'
 const [wanted,initial]=location.hash.slice(1).split('/')
 let index=Math.max(0,data.pages.findIndex(p=>p.name===decodeURIComponent(wanted||'')))
@@ -71,6 +81,37 @@ if(!queue.includes(index))index=queue[0]
 let view=initial==='Remake'?'Remake':'Original',split=false,zoom=0,mode='after',point=null,exclude=null,tool='',draft=null,state=null,working=false
 const row=()=>data.pages[index], item=()=>({index,view,before:state?.key})
 const pressed=(id,flag)=>$(id).setAttribute('aria-pressed',String(!!flag))
+let rectangle=null,drag=null,patchMode='tone'
+const frame=document.createElement('div')
+frame.hidden=true;frame.id='frame';$('sheet').append(frame)
+$('draw').hidden=!online||!patches
+function showFrame(){
+ frame.hidden=!rectangle||!!draft||split
+ if(frame.hidden)return
+ const [x,y,r,b]=rectangle,[w,h]=row().size
+ Object.assign(frame.style,{left:100*x/w+'%',top:100*y/h+'%',width:100*(r-x)/w+'%',height:100*(b-y)/h+'%'})
+}
+function corners(e){
+ const box=$('sheet').getBoundingClientRect(),[w,h]=row().size
+ const x=Math.min(w,Math.max(0,Math.round((e.clientX-box.left)*w/box.width)))
+ const y=Math.min(h,Math.max(0,Math.round((e.clientY-box.top)*h/box.height)))
+ const [l,t]=drag.start
+ return [Math.min(l,x),Math.min(t,y),Math.max(l,x),Math.max(t,y)]
+}
+function patchControls(){
+ const editing=tool==='draw'||!!rectangle
+ $('patchOpts').hidden=!editing
+ $('sheet').classList.toggle('drawing',tool==='draw')
+ pressed('draw',editing);pressed('tone',patchMode==='tone');pressed('moss',patchMode==='moss')
+ $('patchHint').textContent=patchMode==='moss'?'Опытный режим. MOSS создаст свет и фактуру на вашем ПК. Обычно 1–2 минуты на фрагмент.':'Наложить выбранный оттенок на прежние тени. Без запуска MOSS.'
+ if(editing){
+  $('tip').textContent=rectangle?'Рамка '+(rectangle[2]-rectangle[0])+' × '+(rectangle[3]-rectangle[1])+' · вне неё ничего не изменится. Сверьте края маски.':'Протяните рамку вокруг одной вещи с небольшим запасом. Можно указать цвет в тексте или сослаться на соседний кадр.'
+  $('clear').disabled=false
+  $('omit').disabled=true
+  if(!rectangle||drag)$('go').disabled=true
+ }
+ showFrame()
+}
 function msg(m='',bad=false){$('msg').textContent=m;$('msg').classList.toggle('bad',bad)}
 async function api(url,body){
  const res=await fetch(url,body===undefined?{}:{method:'POST',headers:{'X-Moss':'1','Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -80,6 +121,7 @@ async function api(url,body){
 }
 function lock(on){
  working=on
+ $('pinColor').disabled=on
  for(const el of document.querySelectorAll('button,textarea,select,#strength'))el.disabled=on
  $('busy').hidden=!on
  if(!on)controls()
@@ -94,6 +136,7 @@ function controls(){
  $('tip').textContent=tool==='point'?'Нажмите внутри объекта. Модель учтёт и точку, и описание.':tool==='omit'?'Нажмите на лишнюю деталь внутри зелёной маски.':point?'Точка задана. Укажите материал или желаемый цвет.':'Без точки Fix сам ищет объект по тексту. Правка относится к одной версии.'
  $('sheet').style.cursor=tool?'crosshair':split?'ew-resize':'default'
  pressed('point',tool==='point');pressed('omit',tool==='omit')
+ patchControls()
  for(const [el,p] of [['pin',point],['minus',exclude]]){
   $(el).hidden=!p||!!draft
   if(p){$(el).style.left=(100*p[0]/row().size[0])+'%';$(el).style.top=(100*p[1]/row().size[1])+'%'}
@@ -129,7 +172,8 @@ function paint(){
 }
 function reset(clearPoints=true){
  draft=null;mode='after';tool=''
- if(clearPoints){point=null;exclude=null}
+ $('pinColor').checked=false;$('swatchBox').hidden=true
+ if(clearPoints){point=null;exclude=null;rectangle=null;drag=null;patchMode='tone'}
  msg();paint()
 }
 async function load(clear=true){
@@ -164,7 +208,12 @@ function move(i){if(!working&&i>=0&&i<data.pages.length){index=i;load()}}
 $('page').onchange=e=>move(+e.target.value)
 function step(offset){move(queue[queue.indexOf(index)+offset])}
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1)
-$('point').onclick=()=>{tool=tool==='point'?'':'point';split=false;paint()}
+$('point').onclick=()=>{if(rectangle||tool==='draw')reset();tool=tool==='point'?'':'point';split=false;paint()}
+$('draw').onclick=()=>{
+ const cancel=tool==='draw'
+ reset();split=false;tool=cancel?'':'draw';paint()
+}
+for(const m of ['tone','moss'])$(m).onclick=()=>{patchMode=m;if(draft)reset(false);controls()}
 $('omit').onclick=()=>{tool=tool==='omit'?'':'omit';split=false;mode='mask';paint()}
 $('clear').onclick=()=>reset()
 $('discard').onclick=()=>reset()
@@ -175,20 +224,46 @@ $('sheet').onpointerdown=e=>{
  const b=$('sheet').getBoundingClientRect()
  if(split){$('sheet').setPointerCapture(e.pointerId);$('slide').value=100*(e.clientX-b.left)/b.width;seam();return}
  if(!tool||!online)return
+ if(tool==='draw'){
+  if(e.button!==0||drag)return
+  e.preventDefault();$('sheet').setPointerCapture(e.pointerId)
+  drag={id:e.pointerId,start:[0,0]}
+  drag.start=corners(e).slice(2)
+  rectangle=null;controls();return
+ }
  const p=[Math.floor(row().size[0]*(e.clientX-b.left)/b.width),Math.floor(row().size[1]*(e.clientY-b.top)/b.height)]
  if(tool==='point'){point=p;exclude=null}else exclude=p
  reset(false);$('text').focus({preventScroll:true})
 }
-$('sheet').onpointermove=e=>{if(split&&$('sheet').hasPointerCapture(e.pointerId)){const b=$('sheet').getBoundingClientRect();$('slide').value=100*(e.clientX-b.left)/b.width;seam()}}
+$('sheet').onpointermove=e=>{
+ if(drag?.id===e.pointerId){rectangle=corners(e);showFrame();return}
+ if(split&&$('sheet').hasPointerCapture(e.pointerId)){const b=$('sheet').getBoundingClientRect();$('slide').value=100*(e.clientX-b.left)/b.width;seam()}
+}
+$('sheet').onpointerup=e=>{
+ if(drag?.id!==e.pointerId)return
+ const [x,y,r,b]=rectangle=corners(e);drag=null
+ if(Math.min(r-x,b-y)<16){rectangle=null;msg('Обведите деталь с небольшим запасом.',true)}
+ else{tool='';msg();$('text').focus({preventScroll:true})}
+ controls()
+}
+$('sheet').onlostpointercapture=e=>{if(drag?.id===e.pointerId){rectangle=null;drag=null;controls()}}
 $('go').onclick=async()=>{
- if(!state||working)return
+ if(!state||working||drag||tool==='draw'&&!rectangle)return
  const req={...item(),text:$('text').value.trim(),point,exclude,strength:+$('strength').value/100,provider:$('provider').value}
- split=false;reset(false);lock(true);msg(point?'Уточняю границы…':'Ищу объект и сверяю палитру…')
+ if(rectangle)Object.assign(req,{rectangle,patch_mode:patchMode})
+ split=false;reset(false);lock(true)
+ msg(rectangle?(patchMode==='moss'?'Сверяю страницу и палитру. Затем MOSS обработает фрагмент…':'Сверяю рамку с полной страницей и памятью книги…'):point?'Уточняю границы…':'Ищу объект и сверяю палитру…')
  try{
   draft=await api('preview',req)
+  if(draft.rectangle){
+   const sources={pinned:'Закреплён в книге',confirmed:'Прежняя правка',user:'Из запроса',visible:'Образец на рисунке',plan:'Из плана',inferred:'Предположение'}
+   draft.evidence=[sources[draft.palette_basis],draft.evidence].filter(Boolean).join(' · ')
+   $('swatchBox').hidden=draft.strength!==1||['scene','unknown',''].includes(draft.owner.trim().toLowerCase())||draft.palette_basis==='pinned'
+   $('keepLabel').textContent='Закрепить #'+draft.color+' для '+draft.owner+' · '+draft.part+' в этой книге'
+  }
   $('chip').style.background='#'+draft.color;$('reason').textContent=draft.reason+' · #'+draft.color
   $('method').textContent=[$('provider').selectedOptions[0].text,draft.evidence,draft.segmenter,draft.changed.toLocaleString('ru')+' пикс.'].filter(Boolean).join(' · ')
-  const alert=draft.score<.78
+  const alert=draft.score<.78||draft.segmentation?.agreement<.5
   msg(alert?'Граница неуверенная. Сверьте маску и соседние детали.':'Проверьте маску. Файлы пока не изменены.',alert)
   if(alert)mode='mask'
  }catch(err){msg(err.message,true)}finally{lock(false);paint()}
@@ -197,7 +272,8 @@ async function change(action){
  if(working||!state)return
  lock(true)
  try{
-  state=await api(action,{...item(),token:draft?.token})
+  const pin=action==='commit'&&!$('swatchBox').hidden&&$('pinColor').checked
+  state=await api(action,{...item(),token:draft?.token,pin_color:pin})
   split=false;$('image').removeAttribute('src');reset()
   msg(action==='undo'?'Правка отменена.':'Копия сохранена в Fixed / '+view+' / '+row().name+'.png')
   if(state.warning)msg(state.warning,true)

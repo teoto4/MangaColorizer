@@ -108,7 +108,10 @@ class Studio:
         rgb = bp.pixels(data,'RGB',item['scan']['size'])
         protected = self.protection(item)
         contexts = self.contexts(i)
-        if prepared is None:
+        if prepared is None and ('rectangle' in req or 'patch_mode' in req):
+            from ai_patch import preview as patch_preview
+            out,mask,meta=patch_preview(self,item,req,rgb,protected)
+        elif prepared is None:
             options = {}
             if 'provider' in req:
                 from ai_fix import advice
@@ -156,6 +159,23 @@ class Studio:
             current,data,_ = self.current(item,v)
             ensure(current==info['before'],'Устаревший предпросмотр. Сравните с последней версией.')
             self.protection(item)
+            pin=req.get('pin_color',False)
+            ensure(type(pin) is bool,'Выберите, закрепить ли цвет.')
+            meta=info['meta']
+            if 'swatch_revision' in meta:
+                from mip.runtime import fingerprint
+                from mip.fix_patch import pinned_colors
+                pins=ai_memory.swatches(ai_memory.snapshot(self.base,self.pages))
+                ensure(fingerprint(pins)==meta['swatch_revision'],
+                       'Палитра книги изменилась. Обновите предпросмотр.')
+                if pin:
+                    ensure(meta['strength']==1 and meta['owner'].strip().casefold() not in ('scene','unknown','')
+                           and meta['part'].strip(),'Нужны герой, деталь и полная сила цвета.')
+                    ensure(not pinned_colors(meta,pins)-{meta['color']},
+                           'Для этой вещи закреплён другой цвет. Сохраните локально без галочки.')
+                info=dict(info,meta=dict(meta,palette_lock=pin))
+            else:
+                ensure(not pin,'Закрепление доступно при правке рамкой.')
             key = info['after']
             ensure(key==bp.sha(png) and bp.sha(mask)==info['mask'],'Изменились данные черновика.')
             exclusive(child(store,key+'.png'),png)
@@ -163,6 +183,8 @@ class Studio:
             path = child(store,key+'.json')
             if path.exists():
                 existing = json.loads(path.read_bytes())
+                ensure(existing['meta'].get('palette_lock',False)==pin,
+                       'У этой копии уже есть другое решение по палитре. Выберите другой оттенок или прежний режим.')
                 ensure(existing['before']==current and existing['base']==info['base']
                        and existing['mask']==info['mask'], 'Такая версия уже есть в другой ветке.')
             else:
@@ -200,8 +222,15 @@ class Studio:
             return ai.status(),'application/json'
         if route=='memory':
             return ai_memory.snapshot(self.base,self.pages),'application/json'
+        if route=='icon.svg':
+            return (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+                    b'<rect width="32" height="32" rx="8" fill="#242d34"/>'
+                    b'<path d="M6 24V8l10 11 10-11v16" fill="none" stroke="#70ebc8" stroke-width="4"/>'
+                    b'</svg>','image/svg+xml')
         if not route:
-            return bp.reader_html(self.base,self.pages),'text/html; charset=utf-8'
+            html=bp.reader_html(self.base,self.pages)
+            html=html.replace(b'<!--FIX_ICON-->',b'<link rel="icon" href="icon.svg">',1)
+            return html.replace(b'/*PATCH_SERVER*/false',b'true',1),'text/html; charset=utf-8'
         if route.startswith('draft/'):
             _,token,which = route.split('/')
             ensure(token in self.pending and which in ('after','overlay'), 'Эскиз устарел.')
