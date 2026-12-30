@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Линии и свет · MangaColorizer</title>
+<style>
+:root{color-scheme:dark;--bg:#101216;--card:#181b21;--line:#30353d;--quiet:#adb4c1;--amber:#ffbf78;--soft:#30271f;--txt:#f5f4f3}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+main{width:min(96%,1660px);margin:auto;padding:21px 8px 26px}
+header,nav,.row,.tools,.group,.stats,.labels,.tab,#modes,#zoom,footer,.status{display:flex;align-items:center}
+header,.row,.tools,.labels,footer{justify-content:space-between}
+button,select,a{font:inherit;color:inherit;background:transparent;cursor:pointer;transition:background .13s,border .13s;text-decoration:none}
+button,select,.btn{border-radius:8px;border:1px solid transparent;padding:8px 13px;font-size:14px;font-weight:600;white-space:nowrap;line-height:20px}
+a:hover,button:hover,select:hover{background:#282d37}button:focus-visible,select:focus-visible,a:focus-visible,canvas:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+button:disabled{opacity:.42;cursor:default}select{border:1px solid #39404a;min-width:118px;background:var(--card);padding-right:7px}
+.btn{display:inline-flex;align-items:center;gap:7px;border-color:#404650}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;vertical-align:-3px}
+#brand{border-radius:13px;width:47px;height:47px;background:var(--amber);color:#171717;padding:9px}
+.group{gap:12px}.tab,#modes,nav{gap:4px;padding:4px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
+header{gap:14px;margin-bottom:19px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,2vw,29px);letter-spacing:-.7px;font-weight:670;line-height:1.15}
+.over{font-size:11px;font-weight:650;letter-spacing:1.75px;color:var(--quiet);text-transform:uppercase}
+nav button{font:650 15px/22px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;padding:6px 17px;color:var(--quiet)}
+nav button.on{background:var(--amber);color:#201910}
+.dim,.status{color:var(--quiet);font-size:13px}
+.tools{flex-wrap:wrap;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line)}
+#swap{padding:7px;color:var(--quiet)}
+.panel{border-radius:16px;border:1px solid var(--line);overflow:hidden;background:var(--card)}
+#modes{background:#101216;gap:2px;padding:3px}
+#modes button{padding:6px 13px;display:flex;align-items:center;gap:7px;color:var(--quiet)}
+#modes button.on{color:var(--txt);background:#333944}
+.stage{position:relative;background:#0b0c10}
+canvas{display:block;width:100%;height:clamp(325px,51vh,855px);touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}#stage[data-display="wipe"] canvas{cursor:ew-resize}
+#loading{position:absolute;inset:0;display:grid;place-items:center;background:rgba(12,14,18,.92);color:var(--quiet);pointer-events:none}
+[hidden]{display:none!important}
+.labels{position:absolute;left:13px;right:13px;top:13px;pointer-events:none;gap:8px;align-items:start}
+.labels b{padding:6px 11px;background:rgba(18,19,23,.9);border-radius:6px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:9px;box-shadow:0 1px 5px #0002}
+.labels b:before{content:'';width:7px;height:7px;display:inline-block;border-radius:50%;background:#c9d1da}.labels #lblR:before{background:var(--amber)}
+#below{padding:9px 13px;gap:6px;border-top:1px solid var(--line);flex-wrap:wrap}
+#areas{gap:5px;flex-wrap:wrap}
+#areas button{font-size:14px;font-weight:500;padding:6px 11px;color:#c7cdd7}
+#areas button.on{background:var(--soft);border-color:#795938;color:var(--amber)}
+#areas button:first-child{color:#f5f4f3}
+#zoom{gap:4px;font-variant-numeric:tabular-nums}
+#zoom button,#swap{border:1px solid var(--line);padding:6px 10px}
+#pct{font-size:13px;width:50px;text-align:center}#zoom button svg{width:16px}
+#modes + #split{min-width:0}#hold{touch-action:none;user-select:none}#hold.on{color:var(--amber);background:var(--soft)}
+.notes{display:grid;grid-template-columns:1.55fr 1fr;gap:15px;margin-top:16px;align-items:stretch}
+.info,.numbers{padding:16px 21px}
+h2{font-size:18px;letter-spacing:-.2px;font-weight:650;margin-bottom:6px}
+.info p{font-size:15px;color:#c8cdd5;max-width:84ch;line-height:1.5}
+#code{color:var(--amber);margin-right:10px;font-variant-numeric:tabular-nums}
+.stats{gap:0;align-items:stretch;justify-content:space-between;margin-top:9px}
+.stats div{border-left:1px solid var(--line);padding:0 15px;flex:1}
+.stats div:first-child{padding-left:0;border-left:none}
+.stats div:last-child{padding-right:0}
+.stats strong{display:block;font-size:clamp(19px,1.8vw,26px);font-weight:620;letter-spacing:-.6px;font-variant-numeric:tabular-nums}
+.stats small{color:var(--quiet);font-size:13px;white-space:nowrap}
+footer{color:#a7afbb;font-size:13px;gap:10px;flex-wrap:wrap;padding-top:13px}
+footer a{color:var(--amber);padding:3px;border-radius:4px}
+#split{width:115px;accent-color:var(--amber)}
+kbd{font:inherit;font-weight:500;color:#e0e5ef;border:1px solid #373e49;border-radius:5px;padding:1px 6px}
+.status{gap:8px}#version{color:var(--amber)}
+@media(max-width:1060px){.status{display:none}.notes{grid-template-columns:1.2fr 1fr}.stats div{padding:0 10px}.tools{gap:8px}.group{gap:8px}#open{padding:8px}.group select{min-width:98px}}
+@media(max-width:900px){.notes{grid-template-columns:1fr}#open{display:none}header{justify-content:center}#below{justify-content:center}#areas{justify-content:center}.tools{justify-content:center}}
+@media(max-width:650px){main{width:100%;padding:14px 9px}header{margin-bottom:13px;gap:11px}nav{width:100%;justify-content:space-between;gap:0}nav button{flex:1;padding:5px 3px}nav span{display:contents}select{width:40vw;max-width:200px;font-size:13px;padding:6px}.tools{padding:8px;gap:8px}#modes button{font-size:13px;padding:6px 10px}#split{width:85px}
+canvas{height:clamp(370px,59svh,575px)}.labels{left:8px;right:8px;top:8px}.labels b{font-size:12px;padding:4px 8px}
+#stage[data-display="pair"] #lblR{position:absolute;top:calc(clamp(370px,59svh,575px)*.5);left:0}
+#below{padding:8px 5px}#areas{gap:2px}#areas button{font-size:13px;padding:5px 7px}.notes{gap:10px;margin-top:10px}.info,.numbers{padding:13px}.stats div{padding:0 8px}.stats small{font-size:12px}footer{justify-content:center;text-align:center}footer .keys{display:none}}
+@media(max-width:470px){.tools>.group{width:100%;justify-content:center;flex-wrap:wrap}.tools select{width:calc(50% - 31px)}.tools select,.tools .group{min-width:0}#split{width:88%}#modes button{padding:5px 8px;gap:4px}#zoom button{padding:5px 8px}}
+@media(max-width:359px){#modes svg{display:none}.numbers .stats{flex-wrap:wrap;row-gap:7px}.stats div{padding:0 6px}.stats small{white-space:normal}nav button{padding:4px 2px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="group">
+ <svg viewBox="0 0 32 32" id="brand" aria-hidden="true"><path d="M3 29l5-16L25 3l4 4-10 17-16 5Zm0 0 9-9m8-14 6 6" stroke-width="2.1"/><circle cx="14" cy="18" r="3" stroke-width="2"/></svg>
+ <div><div class="over">MangaColorizer &nbsp; / &nbsp; MOSS</div><h1>Линии и свет</h1></div>
+ </div>
+ <nav id="pages" aria-label="Страницы"></nav>
+ <div class="status"><span id="dims"></span><a id="open" class="btn" target="_blank" rel="noopener">Итог PNG <svg viewBox="0 0 24 24"><path d="M8 16 19 5M9 5h10v10M17 20H4V7"/></svg></a></div>
+</header>
+<section class="panel">
+ <div class="tools">
+  <div class="group">
+    <select id="left" aria-label="Первое изображение"></select>
+    <button id="swap" title="Поменять местами" aria-label="Поменять местами"><svg viewBox="0 0 24 24"><path d="M3 8h18l-4-4M21 16H3l4 4"/></svg></button>
+    <select id="right" aria-label="Второе изображение"></select>
+  </div>
+  <div class="group">
+   <div id="modes">
+    <button data-mode="pair"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="14" rx="1"/><rect x="14" y="5" width="7" height="14" rx="1"/></svg>Рядом</button>
+    <button data-mode="wipe"><svg viewBox="0 0 24 24"><path d="M12 2v20M8 6H3v12h5m8-12h5v12h-5"/></svg>Шторка</button>
+    <button data-mode="map"><svg viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5"/></svg>Правки</button>
+   </div>
+   <input type="range" min="0" max="100" value="50" id="split" aria-label="Положение шторки" hidden>
+  </div>
+ </div>
+ <div class="stage" id="stage" data-display="pair">
+   <canvas id="view" aria-label="Синхронное сравнение. Для перемещения тяните за рисунок." tabindex="0"></canvas>
+   <div class="labels"><b id="lblL"></b><b id="lblR"></b></div>
+   <div id="loading" role="status">Открываю лист…</div>
+ </div>
+ <div class="row" id="below">
+   <div class="group" id="areas"></div>
+   <div id="zoom">
+    <button id="minus" aria-label="Уменьшить"><svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg></button>
+    <output id="pct"></output>
+    <button id="plus" aria-label="Увеличить"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg></button>
+    <button id="natural" title="Один пиксель файла на один экранный пиксель">1:1</button>
+    <button id="hold" title="Удерживайте, чтобы показать MOSS RAW">Показать RAW</button>
+   </div>
+ </div>
+</section>
+<div class="notes">
+ <section class="panel info"><h2><span id="code"></span><span id="title"></span></h2><p id="note"></p></section>
+ <section class="panel numbers"><div class="over" id="version">Итог к MOSS RAW</div>
+ <div class="stats"><div><strong id="changed"></strong><small>Пикселей изменено</small></div>
+ <div><strong id="color"></strong><small>Размах RGB</small></div>
+ <div><strong id="light"></strong><small>Падение яркости</small></div></div></section>
+</div>
+<footer>
+ <span class="keys"><kbd>←</kbd> <kbd>→</kbd> страницы &nbsp; <kbd>Пробел</kbd> удерживать RAW &nbsp; Колесо меняет масштаб, мышь двигает лист.</span>
+ <div class="group"><a id="paper" target="_blank" rel="noopener">Открыть итог</a><a href="Review.txt" target="_blank" rel="noopener">Отчёт и методика</a></div>
+</footer>
+</main>
+<script>
+'use strict';
+const data=/*REVIEW_DATA*/;
+const $=id=>document.getElementById(id);
+const variants={scan:['Скан','scan.png'],raw:['MOSS RAW','raw.png'],trial:['Прямой перенос','trial.png'],
+  first:['До проверки','page.png'],final:['Итог','checked/page.png'],map:['Правки к RAW','map.png']};
+const view=$('view'), pen=view.getContext('2d',{alpha:false}), left=$('left'),right=$('right');
+const mobile=matchMedia('(max-width:650px)');
+const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
+let row,index=0,mode='pair',spot=0,scale=1,cx=0,cy=0,cut=.5,token=0,ready=false,holding=false;
+let panes=[],images={},width,height,dpr,px,py,drag=null;
+const buttons=Object.keys(variants).filter(k=>k!=='map');
+for(const k of buttons)for(const menu of [left,right])menu.add(new Option(variants[k][0],k));
+left.value='raw';right.value='final';
+const nav=$('pages');
+function button(container,label,title,fn) {
+ const b=document.createElement('button');b.textContent=label;b.title=title;
+ b.setAttribute('aria-label',title);b.onclick=fn;container.appendChild(b);return b;
+}
+button(nav,'‹','Предыдущая страница',()=>openPage(index-1));
+const navs=data.map((p,i)=>button(nav,p.key,'Страница '+p.key,()=>openPage(i)));
+button(nav,'›','Следующая страница',()=>openPage(index+1));
+function active(b,val){b.classList.toggle('on',val);b.setAttribute('aria-pressed',String(val))}
+function layout() {
+ dpr=devicePixelRatio||1;
+ width=view.clientWidth;height=view.clientHeight;
+ view.width=Math.round(width*dpr);view.height=Math.round(height*dpr);
+ pen.setTransform(dpr,0,0,dpr,0,0);
+ const vertical=mobile.matches&&mode==='pair';
+ const gap=3;
+ px=mode==='pair'&&!vertical?(width-gap)/2:width;
+ py=vertical?(height-gap)/2:height;
+ panes=[[0,0],[width-px,height-py]];
+ if(spot===null)paint();else focusArea(spot);
+}
+function focusArea(n){
+ spot=n;
+ const [w,h]=row.size;
+ const [a,b,c,d]=n===-1?[0,0,w,h]:row.areas[n][1];
+ cx=(a+c)*.5;cy=(b+d)*.5;
+ scale=Math.min(6,(px-16)/(c-a),(py-16)/(d-b))*(n===-1?1:.92);
+ paint();
+}
+function stats() {
+ const name=mode==='map'?'final':right.value==='scan'||right.value==='raw'?left.value:right.value;
+ const kind=name==='scan'||name==='raw'?'final':name;
+ const s=row.values[kind],fmt=n=>n.toFixed(2).replace('.',',');
+ $('version').textContent=variants[kind][0]+' к MOSS RAW  ·  весь лист';
+ $('changed').textContent=fmt(s.share)+' %';
+ $('color').textContent=s.color===null?'—':fmt(s.color)+' %';
+ $('light').textContent=fmt(s.light)+' / 255';
+}
+function paint(){
+ if(!row||!width)return;
+ const [w,h]=row.size,dx=px/(2*scale),dy=py/(2*scale);
+ cx=dx>=w/2?w/2:clamp(cx,dx,w-dx);cy=dy>=h/2?h/2:clamp(cy,dy,h-dy);
+ $('pct').textContent=Math.round(100*scale*dpr)+'%';
+ $('plus').disabled=scale*dpr>=10-.01;
+ $('minus').disabled=scale<=Math.min(px/w,py/h)*.93;
+ Array.from($('areas').children).forEach((b,i)=>active(b,spot===i-1));
+ if(!ready)return;
+ pen.fillStyle='#0a0c10';pen.fillRect(0,0,width,height);
+ pen.imageSmoothingEnabled=scale*dpr<3.1;pen.imageSmoothingQuality='high';
+ const l=holding?'raw':left.value,r=holding?'raw':right.value;
+ function draw(key,org,start=0,end=px){
+   const [x,y]=org;
+   pen.save();pen.beginPath();pen.rect(x+start,y,Math.max(0,end-start),py);pen.clip();
+   pen.drawImage(images[key],Math.round((x+px/2-cx*scale)*dpr)/dpr,
+     Math.round((y+py/2-cy*scale)*dpr)/dpr,scale*w,scale*h);
+   pen.restore();
+ }
+ $('lblL').textContent=variants[l][0];$('lblR').textContent=variants[r][0];$('lblR').hidden=false;
+ if(mode==='pair'){draw(l,panes[0]);draw(r,panes[1])}
+ if(mode==='map'){
+   draw(holding?'raw':'map',panes[0]);
+   $('lblL').textContent=holding?'MOSS RAW':'Жёлтым отмечены правки итогового PNG';$('lblR').hidden=true;
+ }
+ if(mode==='wipe'){
+   const at=width*cut;
+   draw(l,panes[0],0,at);draw(r,panes[0],at);
+   if(!holding){
+     pen.fillStyle='#ffbf78';pen.fillRect(at-1,0,2,height);
+     pen.beginPath();pen.arc(at,height/2,18,0,Math.PI*2);pen.fill();
+     pen.beginPath();pen.strokeStyle='#211c17';pen.lineWidth=2;
+     for(const side of [-1,1]){
+       pen.moveTo(at+side*4,height/2-5);pen.lineTo(at+side*9,height/2);pen.lineTo(at+side*4,height/2+5);
+     }
+     pen.stroke();
+   }
+ }
+}
+async function openPage(i){
+ const load=++token;
+ index=(i+data.length)%data.length;row=data[index];ready=false;holding=false;drag=null;
+ const prefix=row.key+'/';
+ $('loading').textContent='Открываю лист '+row.key+'…';$('loading').hidden=false;
+ navs.forEach((b,j)=>active(b,j===index));
+ $('code').textContent=row.key;$('title').textContent=row.title;$('note').textContent=row.note;
+ $('dims').textContent=row.size.join(' × ')+' px';
+ $('open').href=$('paper').href=prefix+variants.final[1];
+ $('areas').replaceChildren();
+ button($('areas'),'Целиком','Показать страницу целиком',()=>focusArea(-1));
+ row.areas.forEach(([label],k)=>button($('areas'),label,'Увеличить · '+label,()=>focusArea(k)));
+ spot=row.focus;stats();layout();
+ try{
+   const next={};
+   await Promise.all(Object.entries(variants).map(async([k,entry])=>{
+     const image=new Image();next[k]=image;image.src=prefix+entry[1];await image.decode();
+   }));
+   if(token!==load)return;
+   if(Object.values(next).some(im=>im.naturalWidth!==row.size[0]||im.naturalHeight!==row.size[1]))throw Error('Размеры не совпали');
+   images=next;ready=true;$('loading').hidden=true;paint();
+ }catch(e){if(token===load)$('loading').textContent='Не удалось открыть файлы листа '+row.key+'. Проверьте папку.'}
+}
+function display(v) {
+ mode=v;$('stage').dataset.display=mode;
+ document.querySelectorAll('[data-mode]').forEach(b=>active(b,b.dataset.mode===mode));
+ $('split').hidden=mode!=='wipe';
+ stats();layout()
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>display(b.dataset.mode));
+function switchPair(e){
+ if(left.value===right.value){
+   const alt=e&&e.target===left?right:left;
+   alt.value=left.value==='raw'?'final':'raw';
+ }
+ if(e)e.target.blur();
+ if(mode==='map')display('pair');stats();paint();
+}
+left.onchange=right.onchange=switchPair;
+$('swap').onclick=()=>{const l=left.value;left.value=right.value;right.value=l;switchPair()};
+function wipe(f){cut=clamp(f,0,1);$('split').value=cut*100;paint()}
+$('split').oninput=e=>wipe(Number(e.target.value)/100);
+function zoom(value,x=px/2,y=py/2){
+ const z=clamp(value,Math.min(px/row.size[0],py/row.size[1])*.92,10/dpr);
+ cx+=(x-px/2)*(1/scale-1/z);cy+=(y-py/2)*(1/scale-1/z);scale=z;spot=null;paint();
+}
+$('minus').onclick=()=>zoom(scale/1.35);$('plus').onclick=()=>zoom(scale*1.35);
+$('natural').onclick=()=>zoom(1/dpr);
+view.onwheel=e=>{
+ e.preventDefault();
+ const b=view.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;
+ const p=panes[(x>px||y>py)?1:0];
+ zoom(scale*Math.exp(clamp(-e.deltaY*.002,-.5,.5)),x-p[0],y-p[1]);
+};
+function hold(on){holding=on;active($('hold'),on);paint()}
+$('hold').onpointerdown=e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);hold(true)};
+$('hold').onpointerup=$('hold').onlostpointercapture=$('hold').onpointercancel=()=>hold(false);
+window.onblur=()=>{hold(false);drag=null};
+view.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return;
+ view.setPointerCapture(e.pointerId);
+ const x=e.clientX-view.getBoundingClientRect().left;
+ const split=mode==='wipe'&&Math.abs(x-width*cut)<=38;
+ drag={split,x:e.clientX,y:e.clientY,cx,cy};if(split)wipe(x/width);
+};
+view.onpointermove=e=>{
+ if(!drag||!e.isPrimary)return;
+ if(drag.split){wipe((e.clientX-view.getBoundingClientRect().left)/width);return}
+ spot=null;cx=drag.cx-(e.clientX-drag.x)/scale;cy=drag.cy-(e.clientY-drag.y)/scale;paint();
+};
+view.onpointerup=view.onlostpointercapture=view.onpointercancel=()=>{drag=null};
+view.ondblclick=()=>focusArea(spot===-1?row.focus:-1);
+window.onkeydown=e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||['SELECT','INPUT'].includes(e.target.tagName))return;
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)hold(true)}
+ if(e.key==='ArrowRight')openPage(index+1);if(e.key==='ArrowLeft')openPage(index-1);
+ if(e.key==='0')focusArea(-1);if(e.key==='+'||e.key==='=')zoom(scale*1.3);if(e.key==='-')zoom(scale/1.3);
+};
+window.onkeyup=e=>{if(e.code==='Space')hold(false)};
+const selected=data.findIndex(r=>r.key===location.hash.slice(1));
+openPage(Math.max(0,selected));display('pair');new ResizeObserver(layout).observe(view);
+</script>
+</body>
+</html>
