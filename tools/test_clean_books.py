@@ -48,6 +48,7 @@ class CleanBatch(unittest.TestCase):
         if task=='overview':
             return dict(status='ok',reason='',summary='A walk.',cast=[],continuity='daytime')
         self.assertEqual(task,'page')
+        self.assertIn('zone=accessory',data['zone_guide'])
         return answer(surface())
 
     def load(self):
@@ -100,6 +101,16 @@ class CleanBatch(unittest.TestCase):
         self.assertEqual(bp.catalog(args[0]),[])
         self.plan()
         self.assertEqual(len(self.requests),4)
+
+    def test_accessory_keeps_bare_area_and_does_not_authorise_a_shirt(self):
+        state={('now','A','upper'):'bare'}
+        memory=dict(base_tones=[])
+        item=surface(part='arm band',zone='accessory',evidence='cuff around the forearm')
+        ctx,state=batch.ai_plan.compile_page(answer(item),memory,state,False)
+        self.assertIn('arm band',ctx['prompt'])
+        self.assertEqual(state[('now','A','upper')],'bare')
+        with self.assertRaisesRegex(ValueError,'wardrobe transition'):
+            batch.ai_plan.compile_page(answer(surface()),memory,state,False)
 
     def test_refusal_prevents_resume_under_different_provider(self):
         args=self.load()

@@ -13,6 +13,26 @@ import story_release as release
 from mip.cloth_book import ensure
 from mip.runtime import digest, fingerprint, local
 
+ZONE_NOTE = (
+    'Зона обозначает покрытие торса или таза одеждой. Узкие самостоятельные аксессуары, '
+    'например браслеты, наручи, чокер, ошейник, подвязки, повязки на запястье и ремешки '
+    'на предплечье, описывай с zone=accessory, если они не прикрывают торс или таз. '
+    'То же верно для обуви, перчаток, отдельных чулок и самостоятельных рукавов без лифа. '
+    'При этом втачной рукав рубашки относится к самой рубашке. Отдельная видимая деталь на '
+    'руке или ноге не свидетельствует, что человек надел рубашку или брюки. '
+    'Сверяй видимую форму и крепление по скану. Не меняй имя предмета при смене ракурса. '
+    'Не помечай обычный верх или низ аксессуаром. Для настоящего возврата одежды всё так же '
+    'нужны видимый край, шов или событие и точные change и return_basis.'
+)
+
+
+def describe(rows, index, selected, overview, record, provider, ask=None):
+    transport=ask or ai.ask
+    def guided(name,task,data,images):
+        return transport(name,task,dict(data,zone_guide=ZONE_NOTE),images)
+    ctx=ai_plan.analyze(rows,index,selected,overview,record,provider,ask=guided)
+    return dict(ctx,zone_guide=ZONE_NOTE)
+
 
 def missing_runtime(root):
     """Cheap desktop preflight only. The worker verifies weights before inference."""
@@ -65,7 +85,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
         ensure(digest(local(bp.ROOT/'input',Path(row['scan']['file'])))==row['scan']['sha256'],
                'Изменился исходник. Обновите список.')
     key=fingerprint(dict(book=base.name,provider=provider,rows=[rows[j] for j in selected],
-                         total=len(rows),policy=ai.contract('page'),overview=ai.contract('overview'),
+                         total=len(rows),policy=ai.contract('page'),overview=ai.contract('overview'),zones=ZONE_NOTE,
                          implementation=[digest(Path(m.__file__)) for m in (ai_plan,ai_memory,ai_plan.direction)]))
     job=local(release.ROOT/'Logs',Path('manga-ai',key))
     job.mkdir(exist_ok=True,parents=True)
@@ -111,7 +131,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
             rec.pop('palette_index',None)
             plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
             try:
-                ctx=cached(plan,lambda:ai_plan.analyze(rows,i,eligible,overviews,rec,provider))
+                ctx=cached(plan,lambda:describe(rows,i,eligible,overviews,rec,provider))
             except ai.AnalysisRefused:
                 item=bp.note_refusal(base,rows,i)
                 eligible.remove(i)

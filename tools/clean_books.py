@@ -138,7 +138,7 @@ def plan_book(base, job, rows, *, provider, reader_notes='', notify=print, stop=
             record.pop('palette_index',None)
             stamp=fingerprint(record)
             def generate():
-                ctx=ai_plan.analyze(rows,i,selected,sections,record,provider,ask=ask)
+                ctx=ai_color.describe(rows,i,selected,sections,record,provider,ask=ask)
                 return dict(page=scan, previous=stamp, context=ctx)
             value=ai_color.cached(job/'plans'/f'{i+1:03}.json',generate)
             ensure(value['previous']==stamp and value['page']==scan,'Изменилась история перед страницей.')
