@@ -52,6 +52,7 @@ def best(base,*,rows=None,selected=(),records=()):
     required=set(i+1 for i in selected)
     expected=sources(rows) if rows is not None else None
     active_policy=policy() if expected is not None else None
+    skipped={i+1 for i in bp.attention(base)}
     valid=[]
     for path in child(base,'.context').glob('*.json'):
         if not re.fullmatch('[a-f0-9]{64}',path.stem):
@@ -59,6 +60,8 @@ def best(base,*,rows=None,selected=(),records=()):
         doc=json.loads(child(path.parent,path.name).read_bytes())
         ensure(fingerprint(doc)==path.stem,'Контрольная сумма обзора книги не совпала.')
         validate(doc,base)
+        if skipped.intersection(doc['selected']):
+            continue
         if expected is not None and (expected!=doc['sources'] or doc['policy']!=active_policy):
             continue
         if not required.issubset(doc['selected']):

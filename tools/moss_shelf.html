@@ -125,7 +125,15 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <label class="engine" for="provider">Разбор и палитра <span id="providerStatus" class="muted"></span></label>
 <select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok Build · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
 <p id="privacy"></p>
+<label class="engine" for="quality">После раскраски</label>
+<select id="quality" style="width:100%;padding:8px">
+ <option value="print">Проверить поля текста на ПК</option>
+ <option value="visual">Поля, материалы и цвет · с помощником</option>
+ <option value="off">Без дополнительной проверки</option>
+</select>
+<p id="auditHint"></p>
 <button class="primary" id="pair">Раскрасить</button>
+<button id="auditOpen" style="margin-top:9px" hidden>Открыть контроль цвета ↗</button>
 <button id="studio" style="margin-top:9px" disabled>Сравнить и открыть Fix 3.0 ↗</button>
 <div id="receipt" hidden><button id="verify" type="button">Проверить архивный RAW</button>
 <p id="receiptText" role="status"></p></div></section>
@@ -141,7 +149,7 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <h2 id="finishTitle">Какие страницы проверить?</h2>
 <p>Обе версии сохранены. Отметьте страницы для Fix или продолжайте чтение. Открытие редактора ничего не отправляет.</p>
 <div id="checkPages"></div>
-<div class="pair"><button id="later">Позже</button><button class="primary" id="toFix" disabled>Открыть Fix</button></div>
+<div class="pair"><button id="later">Позже</button><button id="finishAudit" hidden>Контроль цвета ↗</button><button class="primary" id="toFix" disabled>Открыть Fix</button></div>
 </dialog>
 <script src="provider-ui.js"></script>
 <script>
@@ -179,7 +187,12 @@ function updateButtons(){
  const paired=list.filter(p=>p.views.includes('pair')).length
  $('pair').disabled=blocked
  $('provider').disabled=busy()
+ $('quality').disabled=busy()
+ $('auditOpen').hidden=!data.has_audit&&!data.task.audit
+ $('auditHint').textContent=$('quality').value==='visual'?'Помощник получит выбранные сканы, обе версии, соседей из выбора и выдержку из памяти книги. В том числе при проверке готовых пар. Правки сохраняются отдельно.':
+ $('quality').value==='print'?'Проверка локальная. Копии с правками сохраняются отдельно.':''
  $('pair').textContent=n&&n===paired?'Проверить готовые пары':'Собрать обе версии'+(n>1?' · '+n:'')
+ if(n===paired&&n&&$('quality').value==='visual')$('pair').textContent='Проверить с помощником · '+n
  $('studio').disabled=busy()||!data.pages[at]?.views.includes('pair')
  $('consistent').disabled=$('pure').disabled=blocked||!!missing
  $('actionHint').textContent=!n?'Отметь нужные страницы.':n===paired?'Обе версии уже есть. Повторный запуск проверит файлы без генерации.':list.every(p=>p.kind==='preserve')?'Цветные страницы сохраняются без изменения цвета.':'Сохранение в Result / Books / '+folder+'. У дополнительных режимов отдельный кэш.'
@@ -355,6 +368,7 @@ function statusBar(){
  task.stopping&&running()?'Сохраняю завершённые страницы.':task.message+step
  if(task.alternate)$('message').textContent+=' Предыдущие файлы сохранены. Новая копия в Versions.'
  if(task.skipped?.length)$('message').textContent='Готово '+task.count+' из '+task.ids.length+'. Пропущено '+task.skipped.join(', ')+'. Открой лист с отметкой, чтобы узнать причину.'
+ if(task.audit)$('message').textContent+=' Проверено '+task.audit.checked+', листов с правками '+task.audit.adjusted+'. '+(task.warning||'')
 }
 function schedule(){
  clearTimeout(timer)
@@ -384,6 +398,8 @@ function offerFix(){
  const done=t.ids.filter(i=>data.pages[i].kind!=='preserve'&&data.pages[i].views.includes('pair'))
  if(!done.length)return
  const box=$('checkPages')
+ $('finishAudit').hidden=!t.audit
+ $('finishAudit').onclick=()=>{$('finish').close();$('auditOpen').click()}
  box.replaceChildren()
  const pickedPages=()=>Array.from(box.querySelectorAll('input:checked'),el=>el.value)
  function changed(){
@@ -435,9 +451,11 @@ async function run(mode){
  resetReceipt('')
  loading=true
  updateButtons()
- try{data=await api('start',{mode,ids:Array.from(picked),provider:$('provider').value})}catch(err){failed(err)}
+ try{data=await api('start',{mode,ids:Array.from(picked),provider:$('provider').value,quality:mode==='pair'?$('quality').value:'off'})}catch(err){failed(err)}
  finally{loading=false;draw();statusBar();updateButtons();schedule()}
 }
+$('quality').onchange=updateButtons
+$('auditOpen').onclick=async()=>{try{await api('quality',{})}catch(e){notice(e.message)}}
 $('choose').onsubmit=e=>{
  e.preventDefault()
  if(busy())return

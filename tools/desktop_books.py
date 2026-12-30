@@ -33,6 +33,9 @@ def shortcuts(desktop,base,book,edition):
     out=directory(desktop,book,edition)
     targets=[('Original','Original'),('Remake','Remake'),('Сравнить','Review.html'),
              ('Fix 3.0','Fix 3.0.cmd'),('Папка книги',None)]
+    for label,filename in (('Предыдущая и новая','Compare.html'),('Контроль цвета','Quality.html')):
+        if child(base,filename).is_file():
+            targets.append((label,filename))
     jobs=[]
     for label,filename in targets:
         target=child(base,filename) if filename else base

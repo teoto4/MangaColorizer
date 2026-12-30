@@ -1,0 +1,217 @@
+"""Book QA unit and publication tests with no real provider or GPU."""
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import book_quality as q
+import book_pairs as bp
+import manga_ai as ai
+import ai_memory
+from mip import ink_guard,quality_patch
+
+
+class Print(unittest.TestCase):
+    def test_open_background_not_text(self):
+        scan = np.full((220,230),205,'uint8')
+        # A hollow white glyph, a period and a hard polygon intersect a gray box.
+        scan[91:123,95:117]=0
+        scan[95:119,98:114]=255
+        scan[119:123,124:128]=52
+        guard = np.zeros_like(scan,bool)
+        guard[70:142,80:150]=True
+        lock = np.zeros_like(guard)
+        lock[75:82,89:134]=True
+        donor = np.full((*scan.shape,3),(211,130,80),dtype='uint8')
+        current = donor.copy()
+        current[guard]=scan[guard,None]
+        result,diff,proof = ink_guard.restore(scan,current,donor,guard,lock)
+        self.assertTrue(diff[130,138])
+        self.assertFalse(diff[91:123,95:117].any())
+        self.assertEqual(proof['changed'],int(diff.sum()))
+        self.assertFalse((diff & ((scan<=122)|lock|~guard)).any())
+        np.testing.assert_array_equal(result[~diff],current[~diff])
+        # An isolated coloured hallucination inside a white balloon cannot seed a patch.
+        blank = current.copy()
+        blank[~guard]=255
+        self.assertFalse(ink_guard.restore(scan,blank,donor,guard,lock)[1].any())
+        self.assertFalse(ink_guard.restore(scan,current,donor,guard,guard)[1].any())
+        lock[1,2]=True
+        with self.assertRaises(ValueError):
+            ink_guard.restore(scan,current,donor,guard,lock)
+
+    def test_small_coloured_corner_of_large_ocr_box(self):
+        scan=np.full((330,370),255,dtype='uint8')
+        # A thin dark outline cuts a tiny coloured corner off a white page.
+        scan[164:167,175:235]=0
+        scan[164:220,175:178]=0
+        guard=np.zeros_like(scan,bool)
+        guard[70:180,60:200]=True
+        lock=np.zeros_like(guard)
+        donor=np.stack([scan]*3,axis=-1)
+        donor[167:220,178:235]=[255,199,90]
+        current=donor.copy()
+        current[guard]=np.stack([scan]*3,axis=-1)[guard]
+        result,mask,proof=ink_guard.restore(scan,current,donor,guard,lock)
+        self.assertTrue(proof['regions'][0]['corner'])
+        self.assertTrue(mask[174,187])
+        self.assertFalse((mask & ((scan==0)|~guard)).any())
+        self.assertTrue(np.all(result[80,61]==255))
+        donor[~guard]=255
+        self.assertFalse(ink_guard.restore(scan,current,donor,guard,lock)[1].any())
+
+    def test_prompt_audit(self):
+        o=dict(owner='Anne',part='hat',tone='red',at='on the head',panel=1)
+        def result(s):
+            return q.coverage(dict(observations=[o],prompt=s))[0]['status']
+        self.assertEqual(result('Anna red hat on the head'),'present')
+        self.assertEqual(result('Anne red hat'),'short_address')
+        self.assertEqual(result('Anne red hatband'),'part_absent')
+        self.assertEqual(result('Anne red shawl. Green hat.'),'check_binding')
+        self.assertEqual(result('Anne blue hat'),'tone_absent')
+
+
+class Patches(unittest.TestCase):
+    def setUp(self):
+        self.rgb=np.full((200,200,3),(211,140,111),'uint8')
+        self.rgb[90:130,90:130]=244
+        self.scan=np.full((200,200),243,'uint8')
+        self.scan[103:105,91:105]=10
+        self.guard=np.zeros((200,200),bool)
+        self.guard[116:118,91:105]=True
+        self.note=dict(panel=1,owner='Anne',part='skin',view='both',issue='missed',kind='skin',
+                       color='#d38c6f',certainty='high',evidence='visible arm',target='wrist',location='near cuff',
+                       point_2d=[535,535],bbox_2d=[450,450,650,650],sample_2d=[250,250])
+        self.item=dict(context=dict(observations=[dict(panel=1,owner='Anne',kind='body',part='skin')]))
+
+    def test_anchors_and_consensus(self):
+        def segmentation(im,pt,box):
+            l,t,r,b=box
+            mask=np.zeros(im.shape[:2],bool)
+            mask[t:b,l:r]=True
+            return mask,dict(score=.91,agreement=.88)
+        result,mask,proof=quality_patch.propose('Original',self.rgb,self.scan,self.guard,
+                                                self.note,segment=segmentation)
+        self.assertTrue(mask[107,107])
+        self.assertFalse((mask & (self.guard|(self.scan<=32))).any())
+        np.testing.assert_array_equal(result[~mask],self.rgb[~mask])
+        self.assertLess(proof['after_distance'],proof['before_distance'])
+        def bad(im,pt,box):
+            m,a=segmentation(im,pt,box)
+            if im.ndim==2:
+                m[:]=False
+            return m,a
+        with self.assertRaises(ValueError):
+            quality_patch.propose('Original',self.rgb,self.scan,self.guard,self.note,segment=bad)
+        for update in (dict(sample_2d=[]),dict(sample_2d=[540,535]),dict(color='#000099'),
+                       dict(certainty='review'),dict(issue='composition')):
+            with self.assertRaises(ValueError):
+                quality_patch.anchor(dict(self.note,**update),self.rgb,self.guard)
+
+    def test_identity(self):
+        with self.assertRaises(ValueError):
+            q.consistent(dict(self.note,owner='Bob'),self.item,dict(pages=[]))
+        with self.assertRaises(ValueError):
+            q.consistent(dict(self.note,issue='wardrobe'),self.item,dict(pages=[]))
+        self.assertFalse(q.consistent(self.note,self.item,dict(pages=[])))
+        other=dict(self.note,kind='object',part='water',issue='material',sample_2d=[])
+        with self.assertRaises(ValueError):
+            q.consistent(other,self.item,dict(pages=[]))
+        self.item['context']['observations'][0].update(kind='fluid',part='liquid')
+        self.assertTrue(q.consistent(other,self.item,dict(pages=[])))
+        with self.assertRaises(ValueError):
+            q.consistent(dict(other,part='coat'),self.item,dict(pages=[]))
+
+    def test_second_check_can_veto(self):
+        proposal=self.rgb.copy()
+        proposal[108,108]=0
+        patch_mask=(proposal!=self.rgb).any(axis=2)
+        answer=dict(status='ok',reason='edge',decision='accept',bounds='spill',material='same')
+        with patch.object(quality_patch,'propose',return_value=(proposal,patch_mask,{})),\
+             patch.object(q,'verify_patch',return_value=answer):
+            new,decisions,_=q.review_materials(self.item,dict(pages=[]),self.scan,
+                dict(Original=self.rgb,Remake=self.rgb),self.guard,[self.note],'codex',None)
+        self.assertEqual([x['state'] for x in decisions],['review','review'])
+        np.testing.assert_array_equal(new['Original'],self.rgb)
+        self.assertTrue(q.accepted(dict(answer,bounds='clean')))
+
+
+class Audit(unittest.TestCase):
+    def setUp(self):
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root=Path(temp.name).resolve()
+        self.enterContext(patch.object(bp,'ROOT',root))
+        self.enterContext(patch.object(bp,'detector',return_value=None))
+        self.enterContext(patch.object(bp.layout,'layout',return_value=([[]],[(16,25,55,48)])))
+        f=root/'input/Test/01.png'
+        f.parent.mkdir(parents=True)
+        scan=np.random.default_rng(42).integers(50,218,(350,320),dtype='uint8')
+        Image.fromarray(scan).save(f)
+        self.scan=dict(book='Test',name='01',position=0,size=[320,350],
+                       file='Test/01.png',sha256=bp.digest(f))
+        path=root/'Logs/raw.png'
+        path.parent.mkdir()
+        Image.fromarray(np.stack([scan+20,scan,scan-15],axis=2)).save(path)
+        self.base=bp.folder('Test')
+        self.page=bp.publish(self.scan,dict(file='Logs/raw.png',sha256=bp.digest(path)))
+
+    def test_replay_and_integrity(self):
+        before=bp.catalog(self.base,verify=True)
+        with patch.object(ai,'ask',side_effect=AssertionError('online')):
+            result=q.review(self.base,[0])
+            self.assertEqual(result['checked'],1)
+            with patch.object(q,'review_page',side_effect=AssertionError('repeat')):
+                self.assertEqual(result,q.review(self.base,[0]))
+        self.assertEqual(bp.catalog(self.base,verify=True),before)
+        self.assertFalse((self.base/'Fixed').exists())
+        self.assertIn('Контроль цвета',(self.base/'Quality.html').read_text('utf8'))
+        dest=self.base/'Quality'/result['run']
+        self.assertIn('<base href="../../">',(dest/'Report.html').read_text('utf8'))
+        self.assertNotIn('<base href="../../">',(self.base/'Quality.html').read_text('utf8'))
+        (dest/'Remake/01.png').write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            q.review(self.base,[0])
+        self.assertTrue(q.review(self.base,[0],stop=lambda:True)['paused'])
+
+    def test_scope_and_refusal(self):
+        self.assertEqual(q.neighbours([self.page],self.page),[])
+        with patch.object(ai,'ask',side_effect=ai.AnalysisRefused('no')) as call:
+            data=q.review(self.base,[0],provider='codex')
+            self.assertEqual(data['uncertain'],1)
+            self.assertEqual(data['adjusted'],0)
+            self.assertEqual(call.call_count,1)
+            self.assertEqual(call.call_args.args[0],'codex')
+            self.assertEqual(len(call.call_args.args[-1]),3)
+            self.assertEqual(q.review(self.base,[0],provider='codex'),data)
+            self.assertEqual(call.call_count,1)
+
+    def test_user_report_is_preserved(self):
+        path=self.base/'Quality.html'
+        path.write_text('personal','utf8')
+        with self.assertRaises(ValueError):
+            q.review(self.base,[0])
+        self.assertEqual(path.read_text('utf8'),'personal')
+
+    def test_archive_survives_subsequent_checks(self):
+        run=q.review(self.base,[0])
+        report=self.base/'Quality'/run['run']/'Report.html'
+        original=report.read_bytes()
+        with patch.object(ai,'ask',side_effect=ai.AnalysisRefused('no')):
+            again=q.review(self.base,[0],provider='codex')
+        self.assertNotEqual(run['run'],again['run'])
+        self.assertEqual(original,report.read_bytes())
+        self.assertIn(again['run'],(self.base/'Quality.html').read_text('utf8'))
+
+    def test_saved_report_access_after_reopening_the_book(self):
+        import moss_shelf
+        self.assertFalse(moss_shelf.has_quality_report(self.base))
+        q.review(self.base,[0])
+        self.assertTrue(moss_shelf.has_quality_report(self.base))
+        self.assertFalse(moss_shelf.has_quality_report(bp.edition_folder('Test','B')))

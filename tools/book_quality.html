@@ -1,0 +1,135 @@
+<!doctype html><!-- reading-audit/1 -->
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Контроль цвета · MangaColorizer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f5efea;background:#101115;font:15px/1.5 system-ui,sans-serif;color-scheme:dark}
+header,nav,.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{background:#1b1c22;justify-content:space-between;padding:15px 3vw;border-bottom:1px solid #33353b}
+header strong{display:block;color:#ffbb92;font-size:13px;letter-spacing:1px}
+main{display:grid;grid-template-columns:minmax(0,1fr) min(26vw,420px);gap:22px;padding:20px 3vw}
+button,select,a{border-radius:8px;background:#282a32;color:#fff;text-decoration:none;padding:8px 13px;font:inherit;border:1px solid #393b42;cursor:pointer}
+button:hover,a:hover{border-color:#ffbb92}button:disabled{opacity:.38;cursor:default}
+button[aria-pressed=true]{color:#24140b;background:#ffbc91}
+nav{margin-bottom:13px}#slides{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+figure{margin:0;min-width:0}figure a{display:block;padding:0;background:#0b0c0f;overflow:hidden}
+img{display:block;width:100%;height:auto;max-height:calc(100vh - 225px);object-fit:contain}
+#slides.detail a{position:relative;height:min(50vh,450px)}
+#slides.detail img{position:absolute;max-height:none;max-width:none;transform-origin:top left}
+article button,.jump{padding:5px 10px;margin:6px 6px 0 0;font-size:13px}
+aside{overflow-wrap:anywhere}
+figcaption,small,summary{color:#c5c4cc}figcaption{margin-bottom:6px}
+aside{background:#1c1e24;border:1px solid #30333b;border-radius:12px;padding:18px;max-height:calc(100vh - 126px);overflow:auto}
+h1{font-size:21px;margin:0 0 6px}h2{font-size:16px;margin:18px 0 3px}p{margin:6px 0 10px}
+.ok{color:#85d9bd}.check{color:#ffc480}article{padding:10px 0;border-top:1px solid #393c44}
+summary{cursor:pointer}details small{display:block;margin:4px 0}#status{margin:14px 0}
+@media(max-width:950px){main{grid-template-columns:1fr}aside{max-height:none}}@media(max-width:600px){#slides{grid-template-columns:1fr}}
+</style>
+<header><div><strong>КОНТРОЛЬ ЦВЕТА</strong><span id="book"></span></div>
+<div class="line"><button id="prev" aria-label="Предыдущий лист">←</button><select id="page" aria-label="Лист"></select><button id="next" aria-label="Следующий лист">→</button><span id="count"></span></div></header>
+<main><section><nav><button id="Original">Original</button><button id="Remake">Remake</button><button id="mask">Маска изменений</button><button id="nextEdit">К следующей правке</button><button id="fit" hidden>Вся страница</button><a href="Review.html">Открыть книгу</a></nav>
+<div id="slides"><figure><figcaption>До проверки</figcaption><a id="openA" target="_blank" rel="noopener"><img id="a" alt="Исходная раскраска"></a></figure>
+<figure><figcaption id="caption">После проверки</figcaption><a id="openB" target="_blank" rel="noopener"><img id="b" alt="Результат проверки"></a></figure></div>
+<p id="status"></p><small>Нажми на страницу, чтобы рассмотреть её в полном размере. Стрелки переключают листы. Обе исходные версии сохранены.</small></section>
+<aside><h1 id="summary"></h1><div id="info"></div></aside></main>
+<script>
+const data=/*RESULT*/null, rows=data.results, el=id=>document.getElementById(id)
+const add=(parent,tag,text,kind='')=>{let node=document.createElement(tag);node.textContent=text;node.className=kind;parent.append(node);return node}
+const lang={missed:'Пропуск',wrong_tone:'Оттенок',material:'Материал',wardrobe:'Одежда',text:'Текст',composition:'Контур'}
+const why={no_prompt:'Нет запроса',part_absent:'Нет названия',tone_absent:'Нет оттенка',check_binding:'Проверить привязку',short_address:'Сокращено место'}
+let view='Original',mask=false,at=Math.max(0,rows.findIndex(r=>encodeURIComponent(r.name)===location.hash.slice(1)))
+let focusBox=null
+function zoom(box,normalised=false){
+ focusBox=box?{box,normalised}:null
+ el('fit').hidden=!focusBox
+ el('slides').classList.toggle('detail',!!focusBox)
+ frame()
+}
+function frame(){
+ for(const name of ['a','b']){
+  const im=el(name), pane=im.parentElement
+  if(!focusBox){im.removeAttribute('style');continue}
+  const w=im.naturalWidth,h=im.naturalHeight
+  if(!w||!h)continue
+  const [l,t,r,b]=focusBox.box.map((v,i)=>focusBox.normalised?v*(i%2?h:w)/1000:v)
+  const W=pane.clientWidth,H=pane.clientHeight
+  const scale=Math.max(W/w,H/h,Math.min(3,W/(r-l+64),H/(b-t+64)))
+  const offset=(v,s,P)=>Math.min(0,Math.max(P-s*scale,P/2-v*scale))
+  im.style.width=w+'px'
+  im.style.transform='translate('+offset((l+r)/2,w,W)+'px,'+offset((t+b)/2,h,H)+'px) scale('+scale+')'
+ }
+}
+function zoomLink(parent,label,box,normalised){
+ if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite)||
+    box[0]>=box[2]||box[1]>=box[3]||box.some(x=>x<0||normalised&&x>1000))return
+ add(parent,'button',label,'jump').onclick=()=>zoom(box,normalised)
+}
+el('a').onload=el('b').onload=frame
+window.addEventListener('resize',frame)
+el('fit').onclick=()=>zoom(null)
+el('book').textContent=data.book
+for(const [i,row] of rows.entries()){
+ const opt=add(el('page'),'option',row.name+(Object.values(row.receipts).some(v=>v.changed)?'  ·  есть правки':''))
+ opt.value=i
+}
+function redraw(keepZoom=false){
+ if(!keepZoom)zoom(null)
+ const row=rows[at], r=row.receipts[view], filename=encodeURIComponent(row.name)+'.png'
+ const another=rows.findIndex((v,i)=>i!==at&&v.receipts[view].changed)
+ el('nextEdit').disabled=another<0
+ el('nextEdit').onclick=()=>{
+  const next=rows.findIndex((v,i)=>i>at&&v.receipts[view].changed)
+  move(next>=0?next:another)
+ }
+ const dir='Quality/'+data.run+'/', rel=view+'/'+filename, right=dir+(mask?'Masks/':'')+rel
+ el('page').value=at;el('count').textContent=(at+1)+' / '+rows.length
+ el('prev').disabled=!at;el('next').disabled=at===rows.length-1
+ for(const v of ['Original','Remake'])el(v).setAttribute('aria-pressed',String(v===view))
+ el('mask').setAttribute('aria-pressed',String(mask))
+ el('openA').href=el('a').src=rel;el('openB').href=el('b').src=right
+ el('caption').textContent=mask?'Белым отмечены изменённые пиксели':r.changed?'После проверки':'Без изменений'
+ el('status').textContent='Проверено '+rows.length+' из '+data.total+' выбранных листов. '+(data.withheld.length?'Пропущены листы '+data.withheld.join(', ')+'. ':'')+'Папка копий — '+dir+view
+ el('summary').textContent='Лист '+row.name+' · '+view
+ const info=el('info');info.replaceChildren()
+ add(info,'p',r.changed?'Изменено '+r.changed.toLocaleString('ru')+' пикс.':'Изменений нет.','ok')
+ add(info,'small','Вне маски — '+r.outside+'. На защищённых полосах и переводе — '+r.locked+'.')
+ if(view==='Original'){
+  add(info,'p','Возврат цвета под рамками текста — '+row.printing.regions.length+' обл.')
+  row.printing.regions.forEach((g,i)=>zoomLink(info,'Поле '+(i+1),g.box,false))
+  if(row.edge_pixels)add(info,'p','После визуальной проверки по контуру восстановлено ещё '+row.edge_pixels+' пикс. у краёв текста. Замечания помощника относятся к первой проверке.')
+ }
+ const v=row.vision
+ add(info,'h2','Проверка по рисунку')
+ if(v.status==='ok'){
+  add(info,'p',v.provider+' · просмотрено кадров '+v.checked_panels)
+  if(v.reason)add(info,'small',v.reason)
+  for(const [j,f] of v.findings.entries()){
+   if(f.view!=='both'&&f.view!==view)continue
+   const decision=row.decisions.find(x=>x.finding===j&&(!x.view||x.view===view))
+   const done=decision?.state==='accepted', entry=add(info,'article','')
+   add(entry,'strong',(done?'Исправлено':'Проверить')+' · '+lang[f.issue],done?'ok':'check')
+   add(entry,'p',f.location);add(entry,'small',f.evidence)
+   add(entry,'p',f.target)
+   const ref=decision?.reference, neighbour=ref&&rows.find(p=>p.page===ref.number)
+   if(neighbour){
+    const text='Образец · лист '+neighbour.name+' · '+ref.measured
+    const sample=add(entry,'a',text,'jump')
+    sample.href='Original/'+encodeURIComponent(neighbour.name)+'.png'
+    sample.target='_blank';sample.rel='noopener'
+    add(entry,'small',ref.reply.reason)
+   }
+   if(decision?.why)add(entry,'small',decision.why)
+   zoomLink(entry,'Показать деталь',decision?.proof?.box||f.bbox_2d,!decision?.proof?.box)
+  }
+ }else add(info,'p',({off:'Только локальная проверка печати и плана.',refused:'Отказ помощника. Копии без изменений.',uncertain:'Требуется уточнение.'})[v.status]+' '+(v.reason||''))
+ const cuts=row.prompt.filter(x=>x.status!=='present')
+ const details=add(info,'details','');add(details,'summary','Риски сокращения запроса · '+cuts.length)
+ add(details,'small','Сокращение не доказывает ошибку в рисунке.')
+ for(const c of cuts)add(details,'small',(c.where||c.panel)+' · '+c.owner+' / '+c.part+' · '+why[c.status])
+}
+function move(i){if(i>=0&&i<rows.length){at=i;location.hash=encodeURIComponent(rows[i].name);redraw()}}
+el('prev').onclick=()=>move(at-1);el('next').onclick=()=>move(at+1);el('page').onchange=e=>move(+e.target.value)
+for(const v of ['Original','Remake'])el(v).onclick=()=>{view=v;redraw()}
+el('mask').onclick=()=>{mask=!mask;redraw(true)}
+onkeydown=e=>{if(e.target.tagName!=='SELECT'&&['ArrowLeft','ArrowRight'].includes(e.key))move(at+(e.key==='ArrowRight'?1:-1))}
+redraw()
+</script></html>

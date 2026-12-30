@@ -230,6 +230,23 @@ class Contracts(unittest.TestCase):
         self.assertIn('forest green trees',text)
         self.assertEqual(len(ctx['observations']),3)
 
+    def test_crowded_panels_keep_exposed_state_and_displaced_cloth_scoped(self):
+        body=surface(part='skin',tone='warm ivory',kind='body',zone='',bare='upper',
+                     state='visible',at='exposed shoulder')
+        edge=surface(state='pulled_aside',at='behind left arm')
+        doc=answer(body,edge)
+        for n in range(1,9):
+            doc['frames'].append(dict(where='panel '+str(n),timeline='now',action='walk',
+                objects=[body,edge,surface(part='hair',kind='body',tone='auburn',
+                    state='visible',zone='',at='curl near the ear')]))
+        ctx,_=ai_plan.compile_page(doc,dict(base_tones=[]),{},False)
+        text=ctx['prompt']
+        self.assertLessEqual(len(text),1024)
+        self.assertEqual(text.count('bare'),9)
+        self.assertEqual(text.count('pulled aside behind left arm'),9)
+        self.assertIn('panel 8',text)
+        self.assertEqual(len(ctx['observations']),26)
+
     def test_strip_of_fabric_reconnects_but_ink_protection_and_edge_hold(self):
         image=np.full((50,64,3),[196,68,72],dtype=np.uint8)
         silhouette=np.zeros(image.shape[:2],bool)
@@ -365,6 +382,9 @@ class Workflow(unittest.TestCase):
                 raise ai.AnalysisRefused('refusal')
             if data['number']==3:
                 self.assertEqual(data['images'],['current original'])
+                self.assertEqual(data['story'],[])
+                self.assertEqual(data['memory']['story'],[])
+                self.assertEqual(len(data['memory']['nearby']),1)
             return answer(surface())
         with patch.object(ai,'ask',side_effect=ask),patch.object(ai_color,'render',return_value=self.raw) as render:
             out=moss_editions.run(self.book,self.rows,[0,1,2],'pair',advisor='codex',edition='v2')
@@ -373,6 +393,8 @@ class Workflow(unittest.TestCase):
         base=bp.edition_folder(self.book,'v2')
         self.assertFalse((base/'Original/2.png').exists())
         self.assertEqual(ai_memory.snapshot(base)['attention'][0]['name'],'2')
+        self.assertIsNone(book_context.best(base,rows=self.rows,selected=[0,2]))
+        self.assertNotIn('outline',ai_memory.snapshot(base))
         with self.assertRaises(ValueError):
             bp.activate(self.book,'v2')
         self.assertEqual(bp.activate(self.book,'v2',acknowledge_skips=True),base)

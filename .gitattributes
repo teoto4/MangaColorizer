@@ -37,3 +37,10 @@ tools/huihui_*.py text eol=lf
 tools/huihui_review.html text eol=lf
 engine/mip/translation_models.py text eol=lf
 Config/scene-models.json text eol=lf
+# Match the batch plan fingerprint to a fresh Windows checkout.
+tools/ai_plan.py text eol=crlf
+tools/ai_memory.py text eol=crlf
+tools/book_context.py text eol=lf
+tools/large_native.py text eol=lf
+tools/detail_study.py text eol=lf
+tools/moss_detail_worker.py text eol=lf

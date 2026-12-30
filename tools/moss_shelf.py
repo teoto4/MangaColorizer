@@ -77,6 +77,15 @@ def existing(book,rows,*,edition=None):
     return {i for i,j in refs.items() if j in cached},versions
 
 
+def has_quality_report(base):
+    marker = b'<!doctype html><!-- reading-audit/1 -->'
+    try:
+        with child(base,'Quality.html').open('rb') as stream:
+            return stream.read(len(marker))==marker
+    except (OSError,ValueError):
+        return False
+
+
 class Session:
     def __init__(self):
         self.lock = threading.RLock()
@@ -97,7 +106,9 @@ class Session:
 
     def snapshot(self):
         with self.lock:
+            report=bool(self.book and has_quality_report(pairs.edition_folder(self.book,self.edition)))
             return dict(groups=self.groups,book=self.book,key=self.key,task=dict(self.task),edition=self.edition,
+                        has_audit=report,
                         pages=[dict(name=Path(item['scan']['file']).name,size=item['scan']['size'],
                                     attention=self.withheld.get(i,{}).get('reason',''),
                                     kind=item['mode'],ready=i in self.ready,views=list(self.paths[i]))
@@ -186,9 +197,14 @@ class Session:
                 self.editors[key] = Studio(pairs.edition_folder(self.book,self.edition))
             return self.editors[key]
 
-    def start(self,key,mode,ids,provider=None):
+    def start(self,key,mode,ids,provider=None,quality='off'):
         with self.lock:
             self.check(key)
+            ensure(quality in ('off','print','visual') and (quality=='off' or mode=='pair'),
+                   'Неверный режим контроля цвета.')
+            if quality=='visual':
+                import manga_ai
+                manga_ai.check_provider(provider)
             ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
             ensure((mode in MODES or mode=='pair') and type(ids) is list and ids and len(ids)<=len(self.rows) and
                    all(type(i) is int and 0<=i<len(self.rows) and self.rows[i]['mode']!='oversize'
@@ -198,7 +214,7 @@ class Session:
                 ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
                        'Нужен кэш MOSS + Fan для выбранных страниц.')
             self.stop.clear()
-            self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,provider=provider,
+            self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,provider=provider,quality=quality,
                              message='Сверяю исходники',step=None,stopping=False)
             self.worker = threading.Thread(target=self.process,args=(mode,sorted(ids)),daemon=False)
             self.worker.start()
@@ -249,6 +265,20 @@ class Session:
             result = editions.run(self.book,current,ids,mode,resume=True,
                                   notify=self.notify,stop=self.stop.is_set,advisor=self.task.get('provider'),
                                   edition=self.edition if mode=='pair' else None)
+            quality = self.task.get('quality','off')
+            available = [i for i in ids if i not in result['skipped']]
+            if quality!='off' and not result['paused'] and available and not self.stop.is_set():
+                import book_quality
+                from desktop_books import link_if_enabled
+                base = pairs.edition_folder(self.book,self.edition)
+                report = book_quality.review(base,available,
+                    provider=self.task['provider'] if quality=='visual' else None,
+                    notify=self.notify,stop=self.stop.is_set)
+                result['paused'] = report['paused']
+                if report['checked']:
+                    warning = link_if_enabled(ROOT,base,self.book,self.edition)
+                    with self.lock:
+                        self.task.update(audit=report,warning=warning)
             with self.lock:
                 self.task.update(phase='paused' if result['paused'] else 'done',step=None,
                                  skipped=[self.rows[i]['scan']['name'] for i in result['skipped']])
@@ -341,12 +371,19 @@ def server(session,standalone=None):
                     if req['mode']=='pair':
                         import manga_ai
                         provider=manga_ai.check_provider(req.get('provider'))
-                        return self.send(session.start(req['key'],'pair',req['ids'],provider))
+                        return self.send(session.start(req['key'],'pair',req['ids'],provider,req.get('quality','off')))
                     return self.send(session.start(req['key'],req['mode'],req['ids']))
                 if route=='pause':
                     return self.send(session.pause(req['key']))
                 if route=='folder':
                     session.reveal(req['key'],req['index'],req['view'])
+                    return self.send({'ok':True})
+                if route=='quality':
+                    with session.lock:
+                        session.check(req['key'])
+                        base=pairs.edition_folder(session.book,session.edition)
+                        ensure(has_quality_report(base),'Сначала выполните проверку цвета.')
+                        os.startfile(child(base,'Quality.html'))
                     return self.send({'ok':True})
             self.send({},404)
 

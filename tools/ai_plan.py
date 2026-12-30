@@ -47,7 +47,7 @@ def subject(text):
     return ' '.join(direction.wording(text).replace('_',' ').split())
 
 
-def compact_prompt(page,swatches):
+def compact_prompt(page,swatches,*,budget=1024):
     # Include every visible material and address. Full observations remain in the receipt.
     lines=[]
     for frame in page['frames']:
@@ -59,6 +59,8 @@ def compact_prompt(page,swatches):
             owner=spec['owner']
             who='' if owner=='scene' or o['state']=='detached' else owner+' '
             mode=direction.LABELS.get(o['state'],'')
+            if o.get('bare'):
+                mode='bare'
             items.append(' '.join(t for t in (who+spec['name'],spec['tone'],mode,o['at'].rstrip('.')) if t))
         if items:
             lines.append(frame['where']+', '+', '.join(items)+'.')
@@ -66,10 +68,10 @@ def compact_prompt(page,swatches):
     try:
         return instruction(text,'C')[0]
     except ValueError:
-        return grouped_prompt(page,swatches)
+        return grouped_prompt(page,swatches,budget=budget)
 
 
-def panel_prompt(page,swatches):
+def panel_prompt(page,swatches,*,budget=1024):
     """Keep the palette inside its panel. Budget boundary hints before decorative detail."""
     blocks=[]
     options=[]
@@ -108,7 +110,7 @@ def panel_prompt(page,swatches):
             phrases=[' '.join(filter(None,(owner,', '.join(terms)))) for owner,terms in groups.items()]
             parts.append(place+', '+'. '.join(phrases)+'.')
         return ' '.join(parts)
-    left=1024-len(sentence())
+    left=budget-len(sentence())
     if left<0:
         return None
     action=' '+page['scene']
@@ -121,11 +123,9 @@ def panel_prompt(page,swatches):
     return sentence()+tail[0]
 
 
-def grouped_prompt(page,swatches):
+def grouped_prompt(page,swatches,*,budget=1024):
     """Keep entire directives, never cut a colour or address in the middle."""
-    scoped=panel_prompt(page,swatches)
-    if scoped is not None:
-        return scoped
+    scoped=panel_prompt(page,swatches,budget=budget)
     palette={}
     addresses=[]
     places={}
@@ -136,50 +136,125 @@ def grouped_prompt(page,swatches):
             if obj['state'] not in direction.HIDDEN:
                 places.setdefault(ref,[]).append(frame['where'])
                 states.setdefault(ref,set()).add(obj['state'])
-    for frame in page['frames']:
-        who=[]
+    for frame_number,frame in enumerate(page['frames']):
         for obj in frame['objects']:
             if obj['state'] in direction.HIDDEN:
                 continue
             spec=swatches[obj['ref']]
             owner=spec['owner']
-            if owner not in who:
-                who.append(owner)
             mode=direction.LABELS.get(obj['state'],'')
+            if obj.get('bare'):
+                mode='bare'
             ref=obj['ref']
             separate=obj['state']=='detached'
-            scoped=spec.get('temporary') or (owner=='scene' and spec.get('located')) or (
+            specific=spec.get('temporary') or (owner=='scene' and spec.get('located')) or (
                 spec['kind']=='garment' and (separate or len(places[ref])<len(page['frames'])
                                           or len(states[ref])>1))
-            scope=', '.join(places[ref])+' ' if scoped else ''
+            scope=', '.join(places[ref])+' ' if specific else ''
             if separate:
                 scope=frame['where']+' loose '
             palette.setdefault(scope+('item' if separate else owner),{}).setdefault(
                 spec['tone'],{})[spec['name']]=None
-            name=(owner+' ' if owner!='scene' and not separate else '')+spec['name']
-            important=mode not in ('','worn')
-            phrase=' '.join(s for s in (name,mode,obj['at'].rstrip('.')) if s)
-            rank=(0 if important else .25 if spec.get('temporary') or spec['kind']=='intimate'
-                  else 2 if spec['kind']=='prop' else 1)
-            addresses.append((rank,
-                              frame['where']+' '+phrase+'.'))
-        if who:
-            addresses.append((3,frame['where']+' '+', '.join(who)+'.'))
-    groups=[]
+            who=owner if owner!='scene' and not separate else ''
+            at=obj['at'].rstrip('.')
+            # A bare area still needs an address after the long-form fallback.
+            # Keep moves and off-body pieces scoped even on especially busy pages.
+            rank=(0 if mode not in ('','worn','bare') else
+                  1 if mode=='bare' or spec['kind']=='intimate' else
+                  1.5 if spec['kind']=='fluid' or spec.get('temporary') else
+                  2 if spec['name'].casefold()=='skin' else
+                  3 if spec['kind']=='garment' else
+                  4 if spec['kind']=='body' else 5)
+            addresses.append((rank,frame_number,who,spec['name'],mode,at))
+    groups={}
     for owner,tones in palette.items():
         parts=[color+' '+' and '.join(names) for color,names in tones.items()]
-        groups.append(owner+' '+', '.join(parts))
-    result='comic. Preserve ink and text. '+'. '.join(groups)+'.'
-    ensure(len(result)<=1024,'Палитра слишком длинная. Сократи формулировки.')
-    for rank,phrase in sorted([(.5,page['scene']),*addresses],key=lambda item:item[0]):
-        if len(result)+len(phrase)+1<=1024:
-            result+=' '+phrase
-        elif rank==0:
+        groups[owner]=', '.join(parts)
+    def format_header():
+        return 'comic. Preserve ink and text. '+'. '.join(k+' '+v for k,v in groups.items())+'.'
+    header=format_header()
+    if len(header)>budget:
+        if scoped is not None:
+            return scoped
+        raise ValueError('Палитра слишком длинная. Сократи формулировки.')
+    sites={}
+    remaining=budget-len(header)
+    def add(j,who,phrase):
+        nonlocal remaining
+        label=page['frames'][j]['where']
+        cost=len(phrase)+2
+        if j not in sites:
+            cost+=len(label)+2
+        if who and who not in sites.get(j,{}):
+            cost+=len(who)+1
+        if cost>remaining:
+            return False
+        sites.setdefault(j,{}).setdefault(who,[]).append(phrase)
+        remaining-=cost
+        return True
+    scene=''
+    bare=[]
+    # Reuse an existing panel/owner label for the exposed area when the text
+    # is otherwise too long. Do not globalise an outfit across a page.
+    def inline_state(j,who,name):
+        nonlocal remaining
+        prefix=page['frames'][j]['where']+' '+who
+        extra='bare '+name+', '
+        if not who or prefix not in groups or len(extra)>remaining:
+            return False
+        groups[prefix]=extra+groups[prefix]
+        remaining-=len(extra)
+        return True
+    # Reserve the state for every visible panel before allocating optional addresses.
+    for rank,j,who,name,mode,at in addresses:
+        if mode=='bare':
+            if scoped is None and inline_state(j,who,name):
+                continue
+            if not add(j,who,name+' bare'):
+                if scoped is not None:
+                    return scoped
+                raise ValueError('Сократи названия. Не поместились состояния одежды.')
+            bare.append((sites[j][who],len(sites[j][who])-1,at))
+    for rank,j,who,name,mode,at in sorted(addresses,key=lambda a:a[0]):
+        if rank and bare:
+            for terms,k,hint in bare:
+                if len(hint)+1<=remaining:
+                    terms[k]+=' '+hint
+                    remaining-=len(hint)+1
+            bare.clear()
+        if mode=='bare':
+            continue
+        if rank>=3 and not scene and len(page['scene'])+1<=remaining:
+            scene=' '+page['scene']
+            remaining-=len(scene)
+        phrase=' '.join(s for s in (name,mode,at) if s)
+        if not add(j,who,phrase) and rank==0:
+            if scoped is not None:
+                return scoped
             raise ValueError('Сократи адреса смены одежды в кадре.')
+    if not scene and len(page['scene'])+1<=remaining:
+        scene=' '+page['scene']
+    lines=[]
+    for j in sorted(sites):
+        detail=[' '.join(filter(None,(who,', '.join(parts)))) for who,parts in sites[j].items()]
+        lines.append(page['frames'][j]['where']+', '+'. '.join(detail)+'.')
+    header=format_header()
+    result=header+' '+' '.join(lines) if lines else header
+    result+=scene
+    ensure(len(result)<=budget,'Превышен размер текстовой инструкции.')
+    if scoped is not None:
+        # A panel-first form already binds each occurrence to its own frame.
+        # Only trade it for a shorter shared palette if it recovers actual sites.
+        def score(text):
+            return sum(1 for rank,_,_,_,_,at in addresses if rank<=3 and at and at in text)
+        if score(result)<=score(scoped) or any(mode=='bare' and at in scoped and at not in result
+                                                for _,_,_,_,mode,at in addresses):
+            return scoped
     return result
 
 
-def compile_page(answer,memory,last,cover_present):
+def compile_page(answer,memory,last,cover_present,*,budget=1024):
+    ensure(type(budget) is int and 1024<=budget<=1780,'Недопустимый размер инструкции.')
     frames=[]
     tokens={}
     swatches={}
@@ -273,12 +348,12 @@ def compile_page(answer,memory,last,cover_present):
         for spec in swatches.values():
             if spec['owner']=='scene':
                 spec['located']=True
-        prompt=compact_prompt(page,swatches)
+        prompt=compact_prompt(page,swatches,budget=budget)
     else:
         try:
             prompt=instruction(compiled,'C')[0]
         except ValueError:
-            prompt=compact_prompt(page,swatches)
+            prompt=compact_prompt(page,swatches,budget=budget)
     return dict(synopsis=direction.wording(answer['synopsis']),panels='\n'.join(summaries),
                 story=compiled['story'],palette=compiled['palette'],observations=observations,
                 uncertain=answer['uncertain'],prompt=prompt,format=direction.VERSION,

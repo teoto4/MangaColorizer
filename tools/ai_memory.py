@@ -123,7 +123,10 @@ def compact(data,number,*,view=None):
             edits.pop(key,None)
             edits[key]=dict(number=p['number'],kind=e.get('kind','unknown'),region=e.get('region'),
                             **{k:e[k] for k in ('owner','part','view','color','strength')})
-    summaries=list(dict.fromkeys(str(p['overview'])[:540] for p in nearby if p.get('overview')))
+    # Legacy summaries saved in page receipts have no source range. Once a page
+    # has been excluded, only an outline checked against that exclusion is safe.
+    summaries=[] if data.get('attention') else list(dict.fromkeys(
+        str(p['overview'])[:540] for p in nearby if p.get('overview')))
     sections=data.get('outline',{}).get('sections',[])
     if sections:
         ordered=sorted(sections,key=lambda s:min(abs(n-number) for n in s['numbers']))

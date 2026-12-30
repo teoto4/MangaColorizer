@@ -104,7 +104,10 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
             rec=ai_memory.snapshot(base)
             rec['pages']=[p for p in rec['pages'] if 1<=p['number']<=len(rows)
                           and rows[p['number']-1]['scan']['sha256']==p['scan']]
-            rec['outline']=outline
+            if outline:
+                rec['outline']=outline
+            else:
+                rec.pop('outline',None)
             rec.pop('palette_index',None)
             plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
             try:
@@ -112,6 +115,10 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
             except ai.AnalysisRefused:
                 item=bp.note_refusal(base,rows,i)
                 eligible.remove(i)
+                # The joint overview may have incorporated the withheld scan, even
+                # in later sections. Continue from verified per-page facts only.
+                overviews=[]
+                outline=None
                 ai_memory.rebuild(base)
                 notify('withheld',item)
                 continue
