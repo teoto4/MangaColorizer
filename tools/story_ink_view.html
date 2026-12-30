@@ -132,8 +132,21 @@ canvas{height:clamp(370px,59svh,575px)}.labels{left:8px;right:8px;top:8px}.label
 'use strict';
 const data=/*REVIEW_DATA*/;
 const $=id=>document.getElementById(id);
-const variants={scan:['Скан','scan.png'],raw:['MOSS RAW','raw.png'],trial:['Прямой перенос','trial.png'],
+const adapterStudy=data[0].adapterStudy;
+const variants=adapterStudy?{
+  scan:['Скан','scan.png'],raw:['MOSS RAW','raw.png'],ink:['Штрихи','ink.png'],
+  fan:['Fan '+adapterStudy.gain,'fan.png'],final:['Цвет на скане','color.png'],map:['Разница','map.png']
+}:{scan:['Скан','scan.png'],raw:['MOSS RAW','raw.png'],trial:['Прямой перенос','trial.png'],
   first:['До проверки','page.png'],final:['Итог','checked/page.png'],map:['Правки к RAW','map.png']};
+if(adapterStudy){
+ document.title='Fan и цвет на скане · MangaColorizer';
+ document.querySelector('h1').textContent='Fan и цвет на скане';
+ $('open').firstChild.textContent='Открыть PNG ';
+ $('changed').nextElementSibling.textContent='Контраст линий';
+ $('light').nextElementSibling.textContent='Сдвиг яркости';
+ $('paper').textContent='Версия справа';
+ document.querySelector('[data-mode="map"]').lastChild.textContent='Разница';
+}
 const view=$('view'), pen=view.getContext('2d',{alpha:false}), left=$('left'),right=$('right');
 const mobile=matchMedia('(max-width:650px)');
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
@@ -141,7 +154,7 @@ let row,index=0,mode='pair',spot=0,scale=1,cx=0,cy=0,cut=.5,token=0,ready=false,
 let panes=[],images={},width,height,dpr,px,py,drag=null;
 const buttons=Object.keys(variants).filter(k=>k!=='map');
 for(const k of buttons)for(const menu of [left,right])menu.add(new Option(variants[k][0],k));
-left.value='raw';right.value='final';
+left.value=adapterStudy?'fan':'raw';right.value='final';
 const nav=$('pages');
 function button(container,label,title,fn) {
  const b=document.createElement('button');b.textContent=label;b.title=title;
@@ -173,12 +186,20 @@ function focusArea(n){
 }
 function stats() {
  const name=mode==='map'?'final':right.value==='scan'||right.value==='raw'?left.value:right.value;
- const kind=name==='scan'||name==='raw'?'final':name;
+ const kind=adapterStudy?(name==='scan'?'raw':name):(name==='scan'||name==='raw'?'final':name);
  const s=row.values[kind],fmt=n=>n.toFixed(2).replace('.',',');
  $('version').textContent=variants[kind][0]+' к MOSS RAW  ·  весь лист';
  $('changed').textContent=fmt(s.share)+' %';
  $('color').textContent=s.color===null?'—':fmt(s.color)+' %';
  $('light').textContent=fmt(s.light)+' / 255';
+ if(adapterStudy){
+   $('version').textContent=variants[kind][0]+' · линии в деталях, цвет и свет по листу';
+   $('changed').textContent=fmt(s.contrast)+' %';
+   $('light').textContent=(s.light<0?'+':'')+fmt(-s.light)+' / 255';
+   const chosen=mode==='map'?'map':right.value;
+   $('open').href=$('paper').href=row.key+'/'+variants[chosen][1];
+   $('paper').textContent='PNG · '+variants[chosen][0];
+ }
 }
 function paint(){
  if(!row||!width)return;
@@ -204,6 +225,7 @@ function paint(){
  if(mode==='map'){
    draw(holding?'raw':'map',panes[0]);
    $('lblL').textContent=holding?'MOSS RAW':'Жёлтым отмечены правки итогового PNG';$('lblR').hidden=true;
+   if(adapterStudy&&!holding)$('lblL').textContent='Жёлтым показаны отличия переноса от RAW';
  }
  if(mode==='wipe'){
    const at=width*cut;
