@@ -167,7 +167,16 @@ def explicit(text):
 
 
 def noun(text, loc):
-    words = re.findall(r'[а-яa-z]+', norm(text))
+    normalized = norm(text)
+    # With a click, an explicit material correction overrides nearby landmarks.
+    # "Под краем платья должна быть кожа" refers to skin, not the garment.
+    statement = re.search(r'\bдолж(?:ен|на|но|ны)\s+быть\s+([а-я]+)\b', normalized)
+    if statement and not loc.get('part') and not re.search(r'\bне\s*$',normalized[:statement.start()]):
+        subject = statement[1]
+        if subject in ('кожа', 'кожей', 'рука', 'нога', 'плечо', 'лицо',
+                       'юбка', 'платье', 'футболка', 'майка', 'рубашка', 'плащ', 'волосы'):
+            normalized = subject
+    words = re.findall(r'[а-яa-z]+', normalized)
     found = next((word for token in words for start,word in NOUNS.items()
                   if token.startswith(start) and not token.startswith(('рукав','кожан','ногт'))), '')
     part = norm(loc.get('part','')).split(' ')[-1]
@@ -521,6 +530,82 @@ def select(rgb, protected, loc, kind, panels, exclude=None, reference=None, face
     return out, dict(segmenter=method, score=round(score,4), crop=[u,v,right,bottom])
 
 
+def _clipped_edge(rgb, mask, crop, point):
+    """Look for a wide, continuous selection truncated by a lone estimated panel."""
+    h,w = mask.shape
+    l,t,r,b = crop
+    if (r-l)*(b-t) < .34*w*h:
+        return None
+    x,y = point
+    for side, transposed, stop, start, end, click, step in (
+            ('bottom',False,b-1,l,r,y,1), ('top',False,t,l,r,y,-1),
+            ('right',True,r-1,t,b,x,1), ('left',True,l,t,b,x,-1)):
+        plane = mask.T if transposed else mask
+        extent = plane.shape[0]
+        if abs(click-stop)>max(10, .025*extent) or not 10 <= stop < extent-10:
+            continue
+        rim = plane[stop,start:end]
+        if rim.sum() < max(14,.05*(end-start)):
+            continue
+        im = rgb.transpose(1,0,2) if transposed else rgb
+        strip = cv2.cvtColor(im[stop-7:stop+8,start:end],cv2.COLOR_RGB2GRAY)
+        if (strip>235).mean(axis=1).max()>.74 or (strip<36).mean(axis=1).max()>.74:
+            continue
+        # A local rule or gutter need not span the whole page.
+        if np.max(((strip[:,rim]<36)|(strip[:,rim]>241)).mean(axis=1))>.78:
+            continue
+        return side, transposed, stop, step
+    return None
+
+
+def _recover_edge(rgb, protected, loc, kind, panels, mask, details):
+    """Optional second proposal. Only extend a continuous, same-colour surface."""
+    if len(panels)!=1 or kind!='skin' or loc.get('box'):
+        return mask, details
+    edge = _clipped_edge(rgb,mask,details['crop'],loc['point'])
+    if edge is None:
+        return mask, details
+    side, transpose, stop, step = edge
+    try:
+        other,_ = select(rgb,protected,loc,kind,[])
+    except ValueError:
+        return mask, details
+    original = int(mask.sum())
+    if (mask & other).sum()<.60*original:
+        return mask, details
+    plane = mask.T if transpose else mask
+    proposal = other.T if transpose else other
+    if (plane[stop]&proposal[stop+step]).sum() < .5*plane[stop].sum():
+        return mask, details
+    continuation = (np.arange(plane.shape[0])-stop)*step > 0
+    extra = proposal & continuation[:,None]
+    extra = extra.T if transpose else extra
+    if not .10*original < extra.sum() < 1.65*original:
+        return mask, details
+    ab = cv2.cvtColor(rgb,cv2.COLOR_RGB2LAB)[:,:,1:].astype('f')
+    center = np.median(ab[mask],axis=0)
+    if np.linalg.norm(center-128)<8:
+        return mask, details
+    similar = np.linalg.norm(ab-center,axis=2)<11
+    if similar[extra].mean()<.90:
+        return mask, details
+    joined = mask | (extra & similar & ~protected)
+    # Ink often splits one surface into strips. Each strip must cross the
+    # inferred edge itself, without jumping over ink or a protected pixel.
+    count, labels = cv2.connectedComponents(joined.astype('uint8'))
+    support = np.bincount(labels[mask], minlength=count)
+    seam = labels.T if transpose else labels
+    here, there = seam[stop], seam[stop+step]
+    bridges = np.bincount(here[(here!=0)&(here==there)], minlength=count)
+    attached = (support>=36) & (bridges>=3)
+    joined = mask | (joined & attached[labels])
+    added = int(joined.sum())-original
+    if added<.08*original or joined.sum()>.34*mask.size:
+        return mask, details
+    return joined, dict(details, recovered_side=side, added=added,
+                        segmenter=details['segmenter']+' + проверка края')
+
+
 def recolor(rgb, mask, color, strength=1.0, skin=False):
     """Change chroma, retaining light, local shading, ink pressure and white reflections."""
     from .ink_color import _gamut
@@ -577,6 +662,8 @@ def propose(rgb, protected, panels, contexts, text, point=None, strength=1.0, ex
             pass
     face = bool(re.search(r'\bлиц(?:е|о|а|у|ом)\b|\bface\b',norm(text)))
     mask, details = select(rgb,protected,loc,kind,panels,exclude,reference,face)
+    if point is not None and exclude is None and not face:
+        mask, details = _recover_edge(rgb,protected,loc,kind,panels,mask,details)
     out = recolor(rgb,mask,color,strength,kind=='skin')
     changed = np.any(out!=rgb,axis=2)
     if not changed.any() or np.any(changed & (~mask | protected)):

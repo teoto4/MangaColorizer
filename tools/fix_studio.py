@@ -83,6 +83,21 @@ class Studio:
         return bp.pixels(data,'L',item['scan']['size'])>0
 
     def preview(self, req):
+        return self._preview(req, None)
+
+    def preview_local(self, req, pixels, mask):
+        """Preview a reviewed local patch using the editor's normal checks and undo.
+
+        Python only. The HTTP handler accepts neither caller-supplied pixels nor masks.
+        """
+        ensure(isinstance(pixels, np.ndarray) and isinstance(mask, np.ndarray),
+               'Нужны изображение и маска.')
+        note = req.get('text')
+        ensure(isinstance(note, str) and 0 < len(note.strip()) <= 560,
+               'Опишите локальную правку.')
+        return self._preview(req, (pixels.copy(), mask.copy()))
+
+    def _preview(self, req, prepared):
         i,v = req['index'],req['view']
         item = self.page(i,v)
         ensure(not item['cover'], 'Цветной исходник сохранён. Правки к обложке отключены.')
@@ -91,12 +106,21 @@ class Studio:
         rgb = bp.pixels(data,'RGB',item['scan']['size'])
         protected = self.protection(item)
         contexts = self.contexts(i)
-        out,mask,meta = fix_local.propose(rgb,protected,item['panels'],contexts,req['text'],
-                                         req.get('point'),req.get('strength',1),req.get('exclude'))
+        if prepared is None:
+            out,mask,meta = fix_local.propose(rgb,protected,item['panels'],contexts,req['text'],
+                                             req.get('point'),req.get('strength',1),req.get('exclude'))
+        else:
+            out,mask = prepared
+            meta = dict(version=fix_local.VERSION, request=req['text'], kind='reviewed-local',
+                        mask_pixels=int(mask.sum()) if mask.dtype == np.bool_ else 0)
         ensure(out.shape == rgb.shape and out.dtype == rgb.dtype and mask.shape == protected.shape and
                mask.dtype==np.bool_ and not np.any(mask&protected),'Некорректная маска.')
         changed = (out!=rgb).any(axis=2)
         ensure(changed.any() and not (changed&~mask).any(), 'Изменение вышло за границу маски.')
+        if prepared is not None:
+            ink = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY) <= 36
+            ensure(not (changed & ink).any(), 'Локальная правка затрагивает тёмный штрих.')
+            meta['changed'] = int(changed.sum())
         overlay = rgb.copy()
         overlay[mask] = np.rint(.34*rgb[mask]+[15,150,108]).astype('uint8')
         token = secrets.token_hex(18)

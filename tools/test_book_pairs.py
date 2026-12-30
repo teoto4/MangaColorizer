@@ -173,6 +173,36 @@ class ReadingPair(unittest.TestCase):
         self.assertRaises(ValueError,studio.current,item,'Original')
         self.assertEqual(work.read_bytes(),b'manual edit')
 
+    def test_local_preview_uses_normal_history_and_rejects_bad_masks(self):
+        self.rgb[77,58] = [23,21,32]
+        self.raw = self.asset('source-with-ink.png',self.rgb)
+        item = bp.publish(self.scan, self.raw)
+        studio = fix_studio.Studio(self.base)
+        req = dict(index=0, view='Remake', before=item['Remake'], text='проверка цвета ткани')
+        mask = np.zeros(self.gray.shape, bool)
+        mask[70:125, 45:105] = True
+        edited = fx.recolor(self.rgb, mask, '67418a')
+        protected = studio.protection(item)
+        self.assertTrue(protected.any())
+        with patch.object(fx, 'propose', side_effect=AssertionError('unexpected model call')):
+            damaged = edited.copy()
+            damaged[77,58] = [71,65,41]
+            self.assertRaisesRegex(ValueError,'штрих',studio.preview_local,req,damaged,mask)
+            for pixels, bad in [(edited, mask | protected), (edited, ~mask & ~protected),
+                                (edited, mask[:-1]), (edited, mask.astype('uint8')),
+                                (self.rgb, mask), (edited[::-1], mask)]:
+                self.assertRaises(ValueError, studio.preview_local, req, pixels, bad)
+            self.assertRaises(ValueError, studio.handle, 'preview_local', req)
+            self.assertFalse(studio.pending)
+            draft = studio.preview_local(req, edited, mask)
+            self.assertEqual(draft['changed'], int((edited != self.rgb).any(axis=2).sum()))
+            self.assertEqual(draft['mask_pixels'], int(mask.sum()))
+            self.assertFalse((self.base/'Fixed').exists())
+            applied = studio.commit(dict(req, token=draft['token']))
+            self.assertTrue(np.array_equal(edited, bp.pixels(studio.current(item,'Remake')[1], 'RGB')))
+            self.assertRaises(ValueError, studio.preview_local, req, edited, mask)
+            self.assertEqual(studio.undo(dict(req, before=applied['key']))['key'], item['Remake'])
+
     def test_refuse_leak_and_text(self):
         item=bp.publish(self.scan,self.raw)
         studio=fix_studio.Studio(self.base)
@@ -188,6 +218,94 @@ class ReadingPair(unittest.TestCase):
 
 
 class Understanding(unittest.TestCase):
+    def test_explicit_material_over_landmark(self):
+        phrase = 'Под краем платья должна быть кожа.'
+        self.assertEqual(fx.material(phrase, {'point':[40,55]}), 'skin')
+        self.assertEqual(fx.material(phrase, {'part':'dress'}), 'clothing')
+        self.assertEqual(fx.material('На плече должна быть майка.', {}), 'clothing')
+        self.assertEqual(fx.material('У юбки не должна быть кожа.', {}), 'clothing')
+        self.assertEqual(fx.material('На рукаве должны быть волосы.', {}), 'hair')
+        self.assertEqual(fx.material('Рядом с ногой должно быть платье.', {}), 'clothing')
+
+    def test_interrupted_edge_reconnects_only_attached_strips(self):
+        rgb = np.full((260,240,3),[95,128,165],'uint8')
+        mask = np.zeros(rgb.shape[:2],bool)
+        mask[128:150,42:208] = True
+        mask[:,85:115] = False
+        guard = np.zeros_like(mask)
+        guard[157:163,146:160] = True
+        wider = mask.copy()
+        wider[150:172] = mask[149]
+        wider[180:184,60:140] = True  # detached object of the same colour
+        meta = dict(crop=[0,0,240,150],segmenter='test')
+        with patch.object(fx,'select',return_value=(wider,{})) as again:
+            result, info = fx._recover_edge(rgb,guard,dict(point=[119,145]),'skin',
+                                            [meta['crop']],mask,meta)
+        again.assert_called_once()
+        self.assertTrue(result[166,53] and result[166,184])
+        self.assertFalse(result[181].any() or result[guard].any())
+        self.assertEqual(info['added'], (result&~mask).sum())
+        self.assertEqual(info['recovered_side'], 'bottom')
+        self.assertFalse((mask&~result).any())
+
+    def test_uncertain_edges_retain_first_proposal(self):
+        rgb = np.full((260,240,3),[95,128,165],'uint8')
+        mask = np.zeros(rgb.shape[:2],bool)
+        mask[128:150,42:208] = True
+        guard = np.zeros_like(mask)
+        wider = mask.copy()
+        wider[150:172] = mask[149]
+        meta = dict(crop=[0,0,240,150],segmenter='test')
+        def verify(panels=1,kind='skin',y=145):
+            result, info = fx._recover_edge(rgb,guard,dict(point=[119,y]),kind,
+                                            [meta['crop']]*panels,mask,meta)
+            self.assertIs(result,mask)
+            self.assertNotIn('added',info)
+        with patch.object(fx,'select') as again:
+            verify(panels=0)
+            verify(panels=2)
+            verify(kind='clothing')
+            verify(y=130)
+            for value in (0,255):
+                rgb[151,42:208] = value
+                verify()
+            again.assert_not_called()
+        rgb[150:] = [202,103,84]
+        with patch.object(fx,'select',return_value=(wider,{})):
+            verify()
+        rgb[:] = [95,128,165]
+        for invalid in (~mask, ~guard, np.roll(wider,19,axis=0)):
+            with patch.object(fx,'select',return_value=(invalid,{})):
+                verify()
+        with patch.object(fx,'select',side_effect=ValueError('no alternate')):
+            verify()
+
+    def test_edge_orientation_and_stop_on_protected_divider(self):
+        rgb = np.full((220,220,3),[119,134,193],'uint8')
+        mask = np.zeros(rgb.shape[:2],bool)
+        mask[110:130,55:175] = True
+        wider = mask.copy()
+        wider[130:150] = mask[129]
+        guard = np.zeros_like(mask)
+        guard[138] = True
+        expected = wider.copy()
+        expected[138:] = False
+        locations = [
+            ('bottom',[0,0,220,130],[110,126]),
+            ('right',[0,0,130,220],[126,109]),
+            ('top',[0,90,220,220],[109,93]),
+            ('left',[90,0,220,220],[93,110]),
+        ]
+        for i,(side,crop,point) in enumerate(locations):
+            def rotate(a):
+                return np.ascontiguousarray(np.rot90(a,i))
+            meta = dict(crop=crop,segmenter='test')
+            with self.subTest(side=side), patch.object(fx,'select',return_value=(rotate(wider),{})):
+                result, info = fx._recover_edge(rgb,rotate(guard),dict(point=point),'skin',
+                                                [crop],rotate(mask),meta)
+                self.assertEqual(info['recovered_side'],side)
+                self.assertTrue(np.array_equal(result,rotate(expected)))
+
     def test_book_hypothesis_requires_repeat_agreement_and_owner(self):
         pages = [dict(name=str(i),context=dict(palette="Ida's hair brown. Ida's cape blue. "
                     "Man's hair brown. Ida's skin "+color+'.')) for i,color in enumerate(
