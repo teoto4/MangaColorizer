@@ -53,11 +53,19 @@ def wardrobe_window(record, number, cast, review='', limit=28):
 
 def describe(rows, index, selected, overview, record, provider, ask=None):
     transport=ask or ai.ask
+    hints=[]
     def guided(name,task,data,images):
-        history=wardrobe_window(record,index+1,data['cast'],data.get('review',''))
-        return transport(name,task,dict(data,zone_guide=ZONE_NOTE,wardrobe=history),images)
+        review=data.get('review','')
+        history=wardrobe_window(record,index+1,data['cast'],review)
+        if review and any(s in review.lower() for s in ('не поместил','сократи адреса','сократи названия')):
+            hints.append('В английских at и where оставь по 1–3 слова, например left wrist, '
+                         'right floor, upper right. При совпадении состояния и владельца '
+                         'группируй парные детали одной вещи в кадре. Не сокращай ID и не '
+                         'объединяй персонажей. Оставь все панели, границы и перемещения. '
+                         'Подробности сохрани в evidence и в описании действия.')
+        return transport(name,task,dict(data,zone_guide=' '.join([ZONE_NOTE,*hints]),wardrobe=history),images)
     ctx=ai_plan.analyze(rows,index,selected,overview,record,provider,ask=guided)
-    return dict(ctx,zone_guide=ZONE_NOTE)
+    return dict(ctx,zone_guide=' '.join([ZONE_NOTE,*hints]))
 
 
 def missing_runtime(root):

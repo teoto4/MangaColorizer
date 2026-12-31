@@ -114,6 +114,51 @@ class Patches(unittest.TestCase):
             with self.assertRaises(ValueError):
                 quality_patch.anchor(dict(self.note,**update),self.rgb,self.guard)
 
+    def test_contained_screentone_under_type(self):
+        guard=np.zeros_like(self.guard)
+        guard[83:135,83:135]=True
+        scan=self.scan.copy()
+        scan[40:61,40:61]=175
+        scan[91:124,91:124]=15
+        scan[96:120,96:120]=175
+        current=self.rgb.copy()
+        current[guard]=scan[guard,None]
+        locked=np.zeros_like(guard)
+        note=dict(self.note,view='Original',bbox_2d=[465,465,615,615])
+        def segment(im,pt,box):
+            l,t,r,b=box
+            mask=np.zeros(im.shape[:2],bool)
+            mask[t+4:b-4,l+4:r-4]=True
+            return mask,dict(score=.96,agreement=.89)
+        def trial():
+            return quality_patch.printed_island(current,scan,guard,locked,note,segment)
+        result,mask,proof=trial()
+        self.assertTrue(mask[107,107])
+        self.assertFalse((mask & (~guard|locked|(scan!=175))).any())
+        np.testing.assert_array_equal(result[~mask],current[~mask])
+        self.assertGreaterEqual(mask.sum(),proof['print_island']*.88)
+        verdict=dict(status='ok',reason='ok',decision='accept',bounds='clean',material='same')
+        with patch.object(quality_patch,'printed_island',return_value=(result,mask,proof)) as island,\
+             patch.object(q,'verify_patch',return_value=verdict):
+            views,rows,diffs=q.review_materials(self.item,dict(pages=[]),scan,
+                dict(Original=current,Remake=current),guard,[dict(note,view='both')],'codex',None,locked=locked)
+            island.assert_called_once()
+            self.assertEqual([row['state'] for row in rows],['accepted','review'])
+            self.assertFalse(diffs['Remake'].any())
+            np.testing.assert_array_equal(views['Original'],result)
+            np.testing.assert_array_equal(views['Remake'],current)
+        locked[106:110,106:110]=True
+        with self.assertRaises(ValueError):
+            trial()
+        locked[:]=False
+        scan[40:61,40:61]=212
+        with self.assertRaises(ValueError):
+            trial()
+        scan[40:61,40:61]=175
+        note['bbox_2d']=[490,490,580,580]
+        with self.assertRaises(ValueError):
+            trial()
+
     def test_identity(self):
         with self.assertRaises(ValueError):
             q.consistent(dict(self.note,owner='Bob'),self.item,dict(pages=[]))

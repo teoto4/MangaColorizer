@@ -14,7 +14,7 @@ import ai_memory
 import book_context
 import manga_ai as ai
 import peer_color
-from mip import ink_color, ink_guard, quality_patch
+from mip import fix_patch, ink_color, ink_guard, quality_patch
 from mip.cloth_book import child, ensure
 from mip.runtime import fingerprint
 
@@ -302,7 +302,7 @@ def consistent(note,item,memory,*,peer=None):
     return reclassified
 
 
-def review_materials(item,memory,gray,views,guard,findings,provider,cache,*,peer_lookup=None):
+def review_materials(item,memory,gray,views,guard,findings,provider,cache,*,peer_lookup=None,locked=None):
     out = dict(views)
     decisions = []
     taken = {v:np.zeros_like(guard) for v in bp.VIEWS}
@@ -328,9 +328,18 @@ def review_materials(item,memory,gray,views,guard,findings,provider,cache,*,peer
                 if reference:
                     row['reference']=reference
                 reclassified = consistent(note,item,memory,peer=reference)
-                proposal,diff,proof = quality_patch.propose(view,views[view],gray,guard,note,
-                                                            reclassified=reclassified,peer=reference)
-                ensure(not (diff & (taken[view] | guard)).any(),'Пересечение с принятой правкой или текстом.')
+                under_print=False
+                if (locked is not None and view=='Original' and note['issue']=='missed'
+                        and not (reference or reclassified) and note['sample_2d']):
+                    (x,y),_=fix_patch.anchors(note,gray.shape)
+                    under_print=guard[y,x]
+                if under_print:
+                    proposal,diff,proof=quality_patch.printed_island(views[view],gray,guard,locked,note)
+                else:
+                    proposal,diff,proof = quality_patch.propose(view,views[view],gray,guard,note,
+                                                                reclassified=reclassified,peer=reference)
+                    ensure(not (diff & guard).any(),'Пересечение с текстом.')
+                ensure(not (diff & taken[view]).any(),'Пересечение с принятой правкой.')
                 row['proof'] = proof
                 if reclassified:
                     row['identity'] = identify(provider,cache,gray,note,proof)
@@ -366,7 +375,7 @@ def review_page(base,item,pages,memory,provider,cache):
                 return peer_color.compare(item,neighbours(pages,item),note,gray,
                                           lambda other:layers(base,other),provider,cache)
             target,record['decisions'],changes = review_materials(
-                item,memory,gray,target,guard,answer['findings'],provider,cache,peer_lookup=lookup)
+                item,memory,gray,target,guard,answer['findings'],provider,cache,peer_lookup=lookup,locked=locked)
         except ai.AnalysisRefused:
             # Do not publish a repair or retry with a different provider.
             record.update(vision=dict(status='refused'),printing=dict(changed=0,regions=[]))

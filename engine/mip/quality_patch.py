@@ -2,9 +2,9 @@
 import re
 import cv2
 import numpy as np
-from . import fix_patch as fx
+from . import fix_patch as fx, ink_guard
 
-VERSION = 'reading-patch/4'
+VERSION = 'reading-patch/5'
 
 
 def require(ok, reason):
@@ -77,6 +77,57 @@ def anchor(note, current, guard, *, reclassified=False, peer=None):
 
 def _segment(image,point,box):
     return fx.pick(fx.proposals(image,point,box),point)
+
+
+def printed_island(current,scan,guard,locked,note,segment=_segment):
+    """A closed patch of uncoloured screentone behind a title, never the glyphs.
+
+    The printed rectangle may contain real line art. Require matching screentone
+    on an unobstructed part of the same object and agreement of both object masks.
+    """
+    require(note['issue']=='missed' and note['sample_2d'] and note['kind'] in
+            ('skin','hair','clothing','object'),'Нужен образец того же материала вне печати.')
+    frozen=ink_guard.permanent(scan,guard,locked)
+    (x,y),box,_,sample,_=anchor(note,current,frozen)
+    l,t,r,b=box
+    sx,sy=sample
+    require(guard[y,x] and 0<l<r<scan.shape[1] and 0<t<b<scan.shape[0]
+            and (r-l)*(b-t)<=.025*scan.size,'Нужен небольшой участок под печатью.')
+    require(4<=sx<scan.shape[1]-4 and 4<=sy<scan.shape[0]-4,'Образец у края.')
+    ref=np.s_[sy-4:sy+5,sx-4:sx+5]
+    require(not guard[ref].any() and np.ptp(scan[ref])<=28 and
+            np.ptp(np.median(current[ref],axis=(0,1)))>=25,'Неустойчивый образец под печатью.')
+    sl=np.s_[t:b,l:r]
+    mid=(scan[sl]>122)&(scan[sl]<=215)&guard[sl]&~frozen[sl]
+    mid &= (np.ptp(current[sl],axis=2)<=1)&(current[sl][:,:,0]==scan[sl])
+    _,labels,stats,_=cv2.connectedComponentsWithStats(mid.astype('uint8'),connectivity=4)
+    idx=labels[y-t,x-l]
+    u,v,w,h,area=stats[idx]
+    require(idx and u>0 and v>0 and u+w<r-l and v+h<b-t and area>=96 and
+            area>=.20*w*h,'Область уходит за границу или похожа на тонкий штрих.')
+    island=labels==idx
+    rim=cv2.dilate(island.astype('uint8'),np.ones((3,3),'uint8'))>0
+    require(guard[sl][rim].all() and not locked[sl][rim].any() and
+            abs(float(np.median(scan[sl][island]))-float(np.median(scan[ref])))<=10,
+            'Не совпадает растр образца или область задевает перевод.')
+    # Keep everything except the one evidenced component protected.
+    protect=guard.copy()
+    protect[sl]&=~island
+    out,diff,proof=propose('Original',current,scan,protect,note,segment=segment)
+    require(proof['overlap']>=.90 and min(proof[k]['score'] for k in ('scan','print'))>=.85
+            and diff.sum()>=.88*area and not (diff & (protect|~guard|frozen)).any(),
+            'Неполное совпадение контура под печатью.')
+    # A hard on/off switch at the ink threshold leaves isolated grey dots
+    # in screened shadows. Ease in pigment from the protected luminance.
+    weight=np.clip((scan[diff].astype('f')-122)/21,0,1)[:,None]
+    out[diff]=np.rint((1-weight)*current[diff]+weight*out[diff]).astype('uint8')
+    diff=np.any(out!=current,axis=2)
+    require(diff.sum()>=.88*area,'Слишком много чернил в тени.')
+    measured=np.float32(list(bytes.fromhex(proof['measured'][1:])))
+    distance=_distance(np.median(out[diff],axis=0),measured)
+    require(distance+12<proof['before_distance'],'Недостаточное подтверждение оттенка.')
+    proof.update(print_island=int(area),changed=int(diff.sum()),after_distance=round(distance,2))
+    return out,diff,proof
 
 
 def propose(view,current,scan,guard,note,segment=_segment,*,reclassified=False,peer=None):

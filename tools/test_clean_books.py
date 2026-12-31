@@ -128,6 +128,19 @@ class CleanBatch(unittest.TestCase):
         self.assertEqual(retry,[bare,belt])
         self.assertEqual(len(past),38)
 
+    def test_short_addresses_only_after_length_error(self):
+        requests=[]
+        def fake_analyze(*_,ask):
+            for why in ('','Сократи адреса смены одежды в кадре.'):
+                ask('codex','page',dict(cast=[],review=why),[])
+            return dict(prompt='full')
+        with patch.object(batch.ai_plan,'analyze',side_effect=fake_analyze):
+            result=batch.ai_color.describe([],0,[],[],dict(pages=[]),'codex',
+                ask=lambda name,task,data,imgs:requests.append(data['zone_guide']))
+        self.assertNotIn('1–3',requests[0])
+        self.assertIn('1–3',requests[1])
+        self.assertEqual(result['zone_guide'],requests[1])
+
     def test_refusal_prevents_resume_under_different_provider(self):
         args=self.load()
         with patch.object(batch.ai,'ask',side_effect=batch.ai.AnalysisRefused('stop')):
