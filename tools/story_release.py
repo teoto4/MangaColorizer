@@ -92,7 +92,10 @@ def check_order(root, work, rows):
         text = item.get('prompt', '')
         if mode not in ('color','keep'):
             raise ValueError('Incomplete book or unresolved review hold')
-        if not isinstance(text,str) or len(text)>1024 or any(t in text for t in ('<|','|>','\0')):
+        if isinstance(text,str) and len(text)>1024:
+            from moss_hex import check
+            check(text)
+        if not isinstance(text,str) or any(t in text for t in ('<|','|>','\0')):
             raise ValueError('Invalid prompt')
         if mode == 'color' and (not text.startswith('comic. ') or len(text.strip()) < 50):
             raise ValueError('Specify visible subjects and materials before rendering')

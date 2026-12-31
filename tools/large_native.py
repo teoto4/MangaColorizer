@@ -153,7 +153,10 @@ def _piece(work, index, box, gray, prompt, script, create):
 def _run(job, row, ctx, generate):
     scan, prompt = row['scan'], ctx['prompt']
     ensure(row['mode'] == 'oversize' and supported(scan['size']), 'Размер не подходит для сборки.')
-    ensure(isinstance(prompt, str) and prompt.strip() and len(prompt) <= 1024
+    if isinstance(prompt,str) and len(prompt)>1024:
+        from moss_hex import check
+        check(prompt)
+    ensure(isinstance(prompt, str) and prompt.strip()
            and not any(s in prompt for s in ('<|', '|>', '\0')), 'Проверьте инструкцию MOSS.')
     job = local(bp.ROOT/'Logs', job.resolve())
     src = local(bp.ROOT/'input', Path(scan['file']))

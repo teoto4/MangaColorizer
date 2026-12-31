@@ -85,20 +85,23 @@ def load_zip(collection, filename, alias, edition):
 
 
 def signature(base, rows, provider, reader_notes):
-    return dict(version=VERSION, book=base.name, input=fingerprint(rows), provider=provider,reading=2,
+    return dict(version=VERSION, book=base.name, input=fingerprint(rows), provider=provider,reading=4,
                 profile=ai.grok_transport.profile() if provider=='grok' else {},
                 details=ai_color.dialogue_detail.available(bp.ROOT,provider),
                 instructions=reader_notes, policy=fingerprint(ai.contract('page')),
                 overview=fingerprint(ai.contract('overview')),check=fingerprint(ai.contract('check_plan')),
+                shorten=fingerprint(ai.contract('shorten')),
                 setting=fingerprint(ai.contract('source_scene')) if provider=='grok' else '',
                 code={Path(m.__file__).name:digest(Path(m.__file__)) for m in
-                      (ai_memory,ai_plan,ai_plan.direction,book_context,ai_color,ai_color.plan_check,
+                      (ai_memory,ai_plan,ai_plan.direction,ai_plan.priority,ai_plan.moss_hex,book_context,ai_color,ai_color.plan_check,
                        ai_color.dialogue_detail)})
 
 
 def verify_context(ctx, policy):
-    schema=ai.SCHEMAS['page'] if policy.get('reading')==2 else ai.ARCHIVE_PAGE
+    schema={4:ai.SCHEMAS['page'],3:ai.PAGE_V3,2:ai.PAGE_V2}.get(policy.get('reading'),ai.ARCHIVE_PAGE)
     ai.validate(ctx['analysis'],schema)
+    if policy.get('reading') in (3,4):
+        ai_plan.priority.verify(ctx)
     ensure(ctx['analysis']['status']=='ok' and ctx['policy']==policy['policy'] and
            ctx['provider']==policy['provider'] and ctx['prompt'].strip(), 'Непроверенный план.')
 

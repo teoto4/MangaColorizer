@@ -33,15 +33,42 @@ def description(key, msg):
         entries = tuple(head.encode_from_tokens_scheduled(head.tokenize(moss_prompts.TEMPLATE.format(s)))
                         for s in (msg, ""))
         blob = moss_prompts.pack(entries, torch)
-        return moss_prompts.unpack(blob, torch), dict(mode="experiment", key=key,
-                                                    sha256=hashlib.sha256(blob).hexdigest())
+        from moss_hex import MAX_TOKENS
+        tokens=entries[0][0][0].shape[1]
+        if tokens>MAX_TOKENS:
+            raise ValueError(f'MOSS encoder returned {tokens} tokens, limit {MAX_TOKENS}')
+        if tokens<=512 and len(blob)<=moss_prompts.LIMIT:
+            ready=moss_prompts.unpack(blob,torch)
+        else:
+            # Live conditioning only. Never increase the size accepted from
+            # an external cache file or write these private embeddings to it.
+            def cpu(t):
+                if t is None:
+                    return None
+                x=t.detach().to(device='cpu',copy=True).contiguous()
+                if not x.numel() or not torch.isfinite(x).all():
+                    raise ValueError('Invalid live conditioning')
+                return x
+            ready=[]
+            for branch in entries:
+                tensor,info=branch[0]
+                if (tensor.ndim!=3 or tensor.shape[0]!=1 or not tensor.is_floating_point()
+                        or not 1<=tensor.shape[1]<=MAX_TOKENS or not 128<=tensor.shape[2]<=16384):
+                    raise ValueError('Unexpected live MOSS text shape')
+                ready.append([[cpu(tensor),{k:cpu(v) for k,v in info.items()}]])
+            ready=tuple(ready)
+        return ready,dict(mode="experiment",key=key,tokens=tokens,
+                          sha256=hashlib.sha256(blob).hexdigest())
     return patch.object(moss_prompts, "conditioning", custom)
 
 
 def experiment(scan, hint, prompt, fan):
-    if (not 0 <= fan <= 1 or not prompt.strip() or len(prompt) > 1024
+    from moss_hex import check,MAX_CHARS
+    if (not 0 <= fan <= 1 or not prompt.strip() or len(prompt) > MAX_CHARS
             or any(t in prompt for t in ("<|", "|>", "\0"))):
         raise ValueError("Недопустимый текст или коэффициент")
+    if len(prompt)>1024:
+        check(prompt)
     from studio_anima import torch
     import moss_worker
     import moss_author_render

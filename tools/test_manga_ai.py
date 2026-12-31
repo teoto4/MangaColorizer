@@ -37,6 +37,8 @@ def surface(**kw):
     d={k:'' for k in ai.SURFACE['properties']}
     d.update(owner='A',part='jacket',tone='navy',kind='garment',zone='upper',state='worn',
              at='near sleeve',evidence='cuff')
+    d['rgb']={'blue':'#0000FF','red':'#FF0000','teal':'#008080','gray':'#808080',
+              'navy':'#000080'}.get(kw.get('tone','navy'),'#AC8862')
     return dict(d,**kw)
 
 
@@ -716,7 +718,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(ai_memory.snapshot(self.base)['pages'],[])
             self.assertEqual(len(moss_editions.run(self.book,self.rows,ids,'pair',advisor='grok')['files']),3)
             self.assertEqual((called.call_count,paint.call_count),(4,3))
-        self.assertIn('navy',bp.read_page(self.base,'3')['context']['prompt'])
+        self.assertIn('#000080',bp.read_page(self.base,'3')['context']['prompt'])
 
     def test_identity_change_rechecks_actions_and_materials_from_scan(self):
         preliminary=answer(surface(owner='Stranger',tone='red'))
@@ -747,8 +749,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(ctx['synopsis'],'Lead is waiting')
         self.assertEqual(ctx['plan_checks'][0]['original']['synopsis'],'passer-by')
         self.assertEqual(ctx['observations'][0]['tone'],'blue')
-        self.assertIn('blue',ctx['prompt'])
-        self.assertNotIn('red',ctx['prompt'])
+        self.assertIn('#0000FF',ctx['prompt'])
+        self.assertNotIn('#FF0000',ctx['prompt'])
         self.assertEqual(ctx['assistant_profile'],grok_transport.profile())
 
     def test_unknown_garment_in_valid_check_reopens_plan_once(self):
@@ -808,7 +810,7 @@ class Workflow(unittest.TestCase):
               patch.object(ai_color,'render',return_value=self.raw) as paint):
             moss_editions.run(self.book,rows,[0,1],'pair',advisor='codex')
             self.assertEqual((paint.call_count,called.call_count),(1,3))
-            self.assertIn('teal',bp.read_page(self.base,'2')['context']['prompt'])
+            self.assertIn('#008080',bp.read_page(self.base,'2')['context']['prompt'])
             for view in bp.VIEWS:
                 with Image.open(self.base/view/'1.png') as out, Image.open(src) as original:
                     self.assertTrue(np.array_equal(out,original))
@@ -900,4 +902,4 @@ class Workflow(unittest.TestCase):
         ask=Mock(side_effect=[answer(surface(tone='gray')),answer(surface(tone='teal'))])
         result=ai_plan.analyze(self.rows,0,[0],[],dict(pages=[]),'local',ask=ask)
         self.assertEqual(ask.call_count,2)
-        self.assertIn('teal',result['prompt'])
+        self.assertIn('#008080',result['prompt'])

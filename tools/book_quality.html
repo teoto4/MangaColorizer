@@ -35,7 +35,7 @@ summary{cursor:pointer}details small{display:block;margin:4px 0}#status{margin:1
 const data=/*RESULT*/null, rows=data.results, el=id=>document.getElementById(id)
 const add=(parent,tag,text,kind='')=>{let node=document.createElement(tag);node.textContent=text;node.className=kind;parent.append(node);return node}
 const lang={missed:'Пропуск',wrong_tone:'Оттенок',material:'Материал',wardrobe:'Одежда',text:'Текст',composition:'Контур'}
-const why={no_prompt:'Нет запроса',part_absent:'Нет названия',tone_absent:'Нет оттенка',check_binding:'Проверить привязку',short_address:'Сокращено место'}
+const why={no_prompt:'Нет запроса',part_absent:'Нет названия',tone_absent:'Нет оттенка',check_binding:'Проверить привязку',short_address:'Цвет без полного адреса',shared_tone:'Общий тон героя',memory_only:'Только в памяти',present:'Цвет и адрес'}
 let view='Original',mask=false,at=Math.max(0,rows.findIndex(r=>encodeURIComponent(r.name)===location.hash.slice(1)))
 let focusBox=null
 function zoom(box,normalised=false){
@@ -100,6 +100,39 @@ function redraw(keepZoom=false){
  const reading=row.reading
  if(reading){
   if(reading.event)add(info,'p',reading.event)
+  if(reading.moss&&reading.prompt_plan){
+   const log=reading.prompt_plan
+   const main=row.prompt.filter(x=>x.priority===1)
+   const missing=row.prompt.filter(x=>x.status==='memory_only')
+   const plan=add(info,'details','')
+   add(plan,'summary','Что получил MOSS · '+(log.variant==='B'?'B · HEX · '+log.tokens+' / '+log.token_limit+' токенов':log.used+' / '+log.budget))
+   if(log.variant==='B')add(plan,'small',log.used+' символов. Названия цветов сохранены в памяти книги.')
+   add(plan,'p',log.scene)
+   add(plan,'small','Критические детали с адресом · '+main.filter(x=>x.status==='present').length+' из '+main.length+' · Только в памяти · '+missing.length)
+   if(reading.panels){
+    const panels=add(plan,'details','')
+    add(panels,'summary','Разбор по кадрам · '+reading.provider)
+    for(const line of reading.panels.split('\n'))add(panels,'p',line)
+   }
+   const command=add(plan,'details','')
+   add(command,'summary','Точная команда')
+   add(command,'p',reading.moss)
+   for(const c of [...row.prompt].sort((a,b)=>a.priority-b.priority||a.panel-b.panel)){
+    const item=add(plan,'article','')
+    add(item,'strong','Уровень '+c.priority+' · '+(c.where||c.panel)+' · '+c.owner)
+    add(item,'p',c.part+' · '+c.tone+' · '+c.at)
+    if(c.rgb&&/^#[a-f0-9]{6}$/i.test(c.rgb)){
+     const sw=add(item,'span',c.rgb)
+     sw.style.borderLeft='18px solid '+c.rgb
+     sw.style.paddingLeft='6px'
+     if(c.requested_rgb)add(item,'small','Предложено · '+c.requested_rgb)
+    }
+    if(c.requested_tone!==undefined)add(item,'p','Ответ помощника · '+(c.requested_tone||'без оттенка')+' → в плане · '+c.tone)
+    if(c.moss_at)add(item,'p','Адрес для MOSS · '+c.moss_at)
+    add(item,'small',why[c.status])
+   }
+   add(plan,'small','Здесь указано, что попало в текст команды. Результат на рисунке проверяется отдельно.')
+  }
   if(reading.setting){
    const env=add(info,'details','')
    add(env,'summary','Обстановка по исходному скану')

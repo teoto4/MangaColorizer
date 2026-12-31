@@ -10,6 +10,8 @@ import manga_ai as ai
 VERSION = 'reading-outline/1'
 AMBIGUOUS_FLUIDS = {'fluid','liquid','moisture','discharge','droplets','drops','wetness','stain',
                     'splash','stream','traces','body fluid','body fluids','unknown fluid','spray'}
+NAMED_SUBSTANCES = frozenset({'urine','feces','faeces','excrement','semen','blood',
+                              'saliva','tears','sweat','breast milk','vomit'})
 
 
 def temporary(kind,part):
@@ -77,6 +79,17 @@ def key(text):
     return ' '.join(text.replace('_',' ').casefold().split())
 
 
+def substance_key(owner,part,kind,timeline):
+    """A colour sample only. Never infer that a previous mark is still visible."""
+    who,what,when=key(owner),key(part),key(timeline)
+    if (not who or who in {'scene','unknown','uncertain'} or not when
+            or when in {'unknown','uncertain'} or what not in NAMED_SUBSTANCES):
+        return None
+    if kind=='fluid' or (kind=='prop' and what in {'feces','faeces','excrement'}):
+        return who,what,kind,when
+    return None
+
+
 def place(frame):
     label=' '.join(frame.get('location','').split())
     basis=' '.join(frame.get('place_evidence','').split())
@@ -90,14 +103,26 @@ def place(frame):
 
 def palette(records,number):
     """Complete local index. Short model prompts need not carry an entire book."""
-    tones,locations={},{}
+    tones,locations,substances={},{},{}
     for row in sorted(records,key=lambda r:(-abs(r['number']-number),-r['number'])):
         for o in row['observations']:
             if temporary(o['kind'],o['part']):
+                trace=substance_key(o['owner'],o['part'],o['kind'],o.get('timeline',''))
+                if trace and row['number']<number and o.get('state') in ('visible','partial'):
+                    # Preserve an evidenced cover reference over later proposals.
+                    source=o.get('source','proposed')
+                    if substances.get(trace,{}).get('source')!='cover' or source=='cover':
+                        substances.pop(trace,None)
+                        substances[trace]=dict(owner=o['owner'],part=o['part'],kind=o['kind'],
+                            timeline=o['timeline'],tone=o['tone'],source=source,number=row['number'])
+                        if o.get('rgb'):
+                            substances[trace]['rgb']=o['rgb']
                 continue
             identity=(key(o['owner']),key(o['part']),o['kind'])
             tone=dict(owner=o['owner'],part=o['part'],kind=o['kind'],tone=o['tone'],
                       source=o.get('source','proposed'),number=row['number'])
+            if o.get('rgb'):
+                tone['rgb']=o['rgb']
             if identity[0]=='scene':
                 if not (o.get('fixed') and o.get('location') and o['kind']=='prop'):
                     continue
@@ -110,4 +135,7 @@ def palette(records,number):
                 continue
             table.pop(identity,None)
             table[identity]=tone
-    return dict(base_tones=list(tones.values()),locations=list(locations.values()))
+    result=dict(base_tones=list(tones.values()),locations=list(locations.values()))
+    if substances:
+        result['substance_tones']=list(substances.values())
+    return result

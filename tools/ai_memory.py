@@ -38,6 +38,21 @@ def _confirmed(base, page, view):
     return edits[::-1]
 
 
+def colour_cards(palette,people):
+    """Local view over the same resolved samples. Store references, not extra editable colours."""
+    names={context.key(p['owner']):p['name'] for p in people}
+    cards={}
+    for field in ('base_tones','substance_tones'):
+        for i,sample in enumerate(palette.get(field,[])):
+            who=context.key(sample['owner'])
+            if who=='scene':
+                continue
+            card=cards.setdefault(who,dict(owner=sample['owner'],name=names.get(who,''),
+                                           base_tones=[],substance_tones=[]))
+            card[field].append(i)
+    return list(cards.values())
+
+
 def snapshot(base, pages=None):
     records=[]
     for page in (bp.catalog(base) if pages is None else pages):
@@ -51,6 +66,8 @@ def snapshot(base, pages=None):
                             observations=ctx.get('observations',[]),uncertain=ctx.get('uncertain',''),
                             wardrobe=ctx.get('wardrobe',[]),overview=ctx.get('overview',''),
                             accepted_fixes=edits))
+        if ctx.get('prompt_plan'):
+            records[-1].update(prompt_plan=ctx['prompt_plan'],prompt=ctx['prompt'])
     outline=context.best(base,records=records)
     # Older books have only the summaries embedded in the individual receipts.
     result=dict(version=VERSION,book=base.name,rule_version=fingerprint(ai.rules()),pages=records)
@@ -66,6 +83,9 @@ def snapshot(base, pages=None):
         # index to the first reading of a page further back in the story.
         index=narrative(records,end,bounded=False)
         result['name_index']={k:index[k] for k in ('people','name_conflicts')}
+    if any('prompt_plan' in r for r in records):
+        result['palette_index']['cards']=colour_cards(
+            result['palette_index'],result.get('name_index',{}).get('people',[]))
     return result
 
 
@@ -103,7 +123,7 @@ def swatches(data):
     return out
 
 
-def narrative(rows,number,*,bounded=True):
+def narrative(rows,number,*,bounded=True,active=()):
     """Rebuild from the matched receipts, not from stale indices or this chat."""
     past=sorted((r for r in rows if r['number']<number),key=lambda r:r['number'])
     evidence={}
@@ -146,12 +166,58 @@ def narrative(rows,number,*,bounded=True):
     if len(events)>20:
         early=events[:-6]
         events=[early[round(i*(len(early)-1)/13)] for i in range(14)]+events[-6:]
+    # A name from the current overview only selects existing evidence.
+    # Never turn the thumbnail reader's guess into a new identity.
+    if active and len(people)>20:
+        people.sort(key=lambda p:context.key(p['owner']) not in active)
+    if active and len(conflicts)>8:
+        conflicts.sort(key=lambda p:context.key(p['owner']) not in active)
     return dict(events=events,people=people[:20],name_conflicts=conflicts[:8])
 
 
-def compact(data,number,*,view=None,review=False):
+def tone_window(rows,number,tones,limit=36,*,active=()):
+    """Leave a third for recent items even when older protagonists have many materials."""
+    if len(tones)<=limit:
+        return tones
+    importance={}
+    appearances={}
+    for row in rows:
+        n=row['number']
+        if n>=number:
+            continue
+        for o in row['observations']:
+            who=context.key(o['owner'])
+            if who=='scene':
+                continue
+            k=(who,context.key(o['part']),o['kind'])
+            importance[k]=min(importance.get(k,6),o.get('priority',6))
+            appearances.setdefault(k,set()).add(n)
+    def weight(i):
+        s=tones[i]
+        k=context.key(s['owner']),context.key(s['part']),s['kind']
+        count=len(appearances.get(k,()))
+        key_part=importance.get(k,6)<=2
+        relevant=k[0] in active
+        return (relevant and (key_part or count>1 or s['source']=='cover'),
+                key_part,relevant,s['source']=='cover',count>1,
+                -importance.get(k,6),count,i)
+    protected=sorted(range(len(tones)),key=weight,reverse=True)[:limit*2//3]
+    chosen=set(protected)
+    for i in reversed(range(len(tones))):
+        if len(chosen)>=limit:
+            break
+        chosen.add(i)
+    return [tones[i] for i in sorted(chosen)]
+
+
+def compact(data,number,*,view=None,review=False,cast=()):
     """Bounded context for all transports, prioritising recent changes and the target."""
     rows=data['pages']
+    active={context.key(c['owner']) for c in cast}
+    if view or review:
+        active.update(context.key(o['owner']) for r in rows if r['number']==number
+                      for o in r.get('observations',[]))
+    active.discard('scene')
     nearby=sorted(rows,key=lambda r:(abs(r['number']-number),r['number']))[:ai.settings()['recent_pages']+1]
     near=[dict(number=p['number'],synopsis=str(p['synopsis'])[:550],palette=str(p['palette'])[:750],
                panels=str(p['panels'])[:520]) for p in sorted(nearby,key=lambda p:p['number'])]
@@ -184,10 +250,13 @@ def compact(data,number,*,view=None,review=False):
     if sections:
         ordered=sorted(sections,key=lambda s:min(abs(n-number) for n in s['numbers']))
         summaries=list(dict.fromkeys([s['summary'][:540] for s in ordered[:3]]+summaries))
-    result=dict(**narrative(rows,number),nearby=near,story=summaries[:3],base_tones=palette['base_tones'][-36:],
+    result=dict(**narrative(rows,number,active=active),nearby=near,story=summaries[:3],
+                base_tones=tone_window(rows,number,palette['base_tones'],active=active),
                 locations=palette['locations'][-16:],
                 outfit_examples=list(outfits.values())[-8:],
                 approved_local_changes=list(edits.values())[-16:])
+    if palette.get('substance_tones'):
+        result['substance_tones']=palette['substance_tones'][-12:]
     if view or review:
         # During Fix or a finished-book audit, a later line can resolve an
         # earlier unnamed speaker. Keep the actual time of the reveal explicit.

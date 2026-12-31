@@ -39,6 +39,9 @@ def coverage(context):
     text = ' '+words(prompt)+' '
     phrases = [' '+words(p)+' ' for p in re.split(r'[.,;\n]',prompt)]
     frames = context.get('analysis',{}).get('frames',[])
+    plan=context.get('prompt_plan',{})
+    indexed=bool(plan and plan.get('digest')==fingerprint(
+        [plan.get('scene'),context.get('observations',[]),prompt]))
     rows = []
     for i,obs in enumerate(context.get('observations',[])):
         panel = obs['panel']
@@ -47,9 +50,13 @@ def coverage(context):
         where = frames[panel-1]['where'] if 0 < panel <= len(frames) else ''
         address = obs.get('at','')
         # A compact string can group several features under one tone.
-        has_pair = any(contains(p,part) and contains(p,tone) for p in phrases)
+        has_pair = indexed or any(contains(p,part) and contains(p,tone) for p in phrases)
         if not prompt:
             status = 'no_prompt'
+        elif indexed:
+            # Per-occurrence decisions distinguish two panels with the same
+            # words. A hit elsewhere must not hide an omitted assignment.
+            status = obs['delivery']
         elif not contains(text,part):
             status = 'part_absent'
         elif not contains(text,tone):
@@ -60,8 +67,18 @@ def coverage(context):
             status = 'short_address'
         else:
             status = 'present'
-        rows.append(dict(index=i,panel=panel,where=where,owner=obs['owner'],part=part,
-                         tone=tone,at=address,status=status))
+        row=dict(index=i,panel=panel,where=where,owner=obs['owner'],part=part,
+                 tone=tone,at=address,status=status)
+        if indexed:
+            row.update(priority=obs['priority'],required=obs['required'])
+            for key in ('rgb','requested_rgb'):
+                if key in obs:
+                    row[key]=obs[key]
+            if 'requested_tone' in obs:
+                row['requested_tone']=obs['requested_tone']
+            if 'moss_at' in obs:
+                row['moss_at']=obs['moss_at']
+        rows.append(row)
     return rows
 
 
@@ -131,13 +148,15 @@ def strip(base,peers):
 
 
 def description(item,memory,peers):
+    from ai_color import wardrobe_window
     ctx = item['context']
     num = item['scan']['position']+1
     observations = ctx.get('observations',[])
     present = coverage(ctx)
     objects = []
     for o,c in zip(observations,present):
-        d = {k:o[k] for k in ('owner','part','kind','tone','state','at','panel','timeline','prior_number') if k in o}
+        d = {k:o[k] for k in ('owner','part','kind','tone','state','at','panel','timeline',
+                                'prior_number','priority','focus','bare','moss_at','rgb') if k in o}
         d['evidence'] = o.get('evidence','')[:170]
         d['prompt'] = c['status']
         objects.append(d)
@@ -148,8 +167,7 @@ def description(item,memory,peers):
                 memory=ai_memory.compact(memory,num,review=True),observations=objects,
                 synopsis=ctx.get('synopsis',''),frames=ctx.get('panels',''),
                 uncertain=ctx.get('uncertain',''),moss=ctx.get('prompt',''),
-                prior_wardrobe=next((p['wardrobe'] for p in reversed(memory['pages'])
-                    if p['number']<num),[])[-30:])
+                prior_wardrobe=wardrobe_window(memory,num,observations,limit=30))
 
 
 def inspect(base,item,pages,memory,provider,cache,gray,rgb):
@@ -480,11 +498,13 @@ def colour_origins(observations,sources):
         if not n:
             continue
         signature=identity(obj)
-        matches=[o for o in sources.get(n,[]) if identity(o)==signature]
+        trace=book_context.substance_key(obj['owner'],obj['part'],obj['kind'],obj.get('timeline',''))
+        matches=[o for o in sources.get(n,[]) if identity(o)==signature and
+                 (not trace or book_context.key(o.get('timeline',''))==trace[-1])]
         if not matches:
             unresolved+=1
             continue
-        item=links.setdefault((n,signature),dict(number=n,owner=obj['owner'],part=obj['part'],
+        item=links.setdefault((n,signature,trace),dict(number=n,owner=obj['owner'],part=obj['part'],
             location=signature[1],tone=obj['tone'],panels=[],
             source_panels=sorted({m['panel'] for m in matches})))
         item['panels'].append(obj['panel'])
@@ -512,6 +532,9 @@ def report_readings(rows,pages):
             found=[p for p in index['people'] if book_context.key(p['owner']) in visible-mentioned]
             conflicts=[p for p in index['name_conflicts'] if p['owner'] in visible]
             row=dict(row,reading=dict(provider=ctx.get('provider',''),
+                moss=ctx.get('prompt','') if ctx.get('prompt_plan') and not page.get('cover') else '',
+                panels=ctx.get('panels','') if ctx.get('prompt_plan') else '',
+                prompt_plan=ctx.get('prompt_plan') if not page.get('cover') else None,
                 setting=ctx.get('setting_check',{}).get('reading'),
                 address=ctx.get('name_check'),
                 colours=colour_origins(ctx.get('observations',[]),observed),

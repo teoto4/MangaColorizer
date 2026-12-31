@@ -40,7 +40,7 @@ def wardrobe_window(record, number, cast, review='', limit=28):
     history=max(earlier,key=lambda p:p['number'],default={}).get('wardrobe',[])
     if len(history)<=limit:
         return history
-    owners={str(c['owner']).casefold() for c in cast}
+    owners={book_context.key(c['owner']) for c in cast}
     message=review.casefold()
     def priority(index):
         key,state=history[index]
@@ -48,7 +48,7 @@ def wardrobe_window(record, number, cast, review='', limit=28):
         owner=ref if len(key)==3 else ref.split('.',1)[0]
         exact=bool(message) and (ref in message if len(key)==2 else owner+'.' in message)
         guarded=state in ('bare','removed','detached')
-        return exact, guarded, owner in owners, index
+        return exact, guarded, book_context.key(owner) in owners, index
     chosen=sorted(range(len(history)),key=priority,reverse=True)[:limit]
     return [history[i] for i in sorted(chosen)]
 
@@ -75,16 +75,19 @@ def describe(rows, index, selected, overview, record, provider, ask=None):
             images=[*images,sheet]
         return transport(name,task,data,images)
     def guided(name,task,data,images):
+        if task=='shorten':
+            return transport(name,task,data,images)
         review=data.get('review','')
         history=wardrobe_window(record,index+1,data['cast'],review)
         if 'bare area needs' in review.lower():
             hints.append('Поле bare заполняй только у видимой части тела с kind=body, '
                          'известным владельцем и явно открытой зоной. Иначе оставь пустым.')
-        if review and any(s in review.lower() for s in ('не поместил','сократи адреса','сократи названия')):
+        if review and any(s in review.lower() for s in ('не поместил','сократи адреса','сократи названия','сократите названия')):
             hints.append('В английских at и where оставь по 1–3 слова, например left wrist, '
-                         'right floor, upper right. При совпадении состояния и владельца '
-                         'группируй парные детали одной вещи в кадре. Не сокращай ID и не '
+                         'right floor, upper right. Не сокращай уже известные ID и не '
                          'объединяй персонажей. Оставь все панели, границы и перемещения. '
+                         'В scene дай предельно короткое действие. Для action в at оставь '
+                         'форму и точную кромку. Сохрани все достоверные цвета и следы. '
                          'Подробности сохрани в evidence и в описании действия.')
         answer=read(name,task,dict(data,zone_guide=' '.join([ZONE_NOTE,*hints]),wardrobe=history),images)
         query=plan_check.questions(answer,data,section.get('cast'))
@@ -182,6 +185,8 @@ def render_planned(job,row,ctx):
     """One native recipe for the shelf and the ZIP batch."""
     if row['mode']=='preserve':
         return None
+    if 'prompt_plan' in ctx:
+        ai_plan.priority.verify(ctx)
     if row['mode']=='oversize':
         import large_native
         return large_native.render(job,row,ctx)
@@ -205,11 +210,13 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                'Изменился исходник. Обновите список.')
     key=fingerprint(dict(book=base.name,provider=provider,rows=[rows[j] for j in selected],
                          total=len(rows),policy=ai.contract('page'),overview=ai.contract('overview'),zones=ZONE_NOTE,
+                         shorten=ai.contract('shorten'),
                          check=ai.contract('check_plan'),profile=ai.grok_transport.profile() if provider=='grok' else {},
                          setting=ai.contract('source_scene') if provider=='grok' else {},
                          reader=digest(Path(__file__)),details=dialogue_detail.available(bp.ROOT,provider),
                          implementation=[digest(Path(m.__file__)) for m in
-                                         (ai_plan,ai_memory,ai_plan.direction,book_context,plan_check,dialogue_detail)]))
+                                         (ai_plan,ai_memory,ai_plan.direction,ai_plan.priority,ai_plan.moss_hex,
+                                          book_context,plan_check,dialogue_detail)]))
     job=local(release.ROOT/'Logs',Path('manga-ai',key))
     job.mkdir(exist_ok=True,parents=True)
     size=cfg['overview_group']
@@ -268,6 +275,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 notify('withheld',item)
                 continue
             ai.validate(ctx['analysis'],ai.SCHEMAS['page'])
+            ai_plan.priority.verify(ctx)
             ensure(ctx['provider']==provider and ctx['policy']==fingerprint(ai.contract('page'))
                    and ctx['analysis']['status']=='ok','План не соответствует выбранному помощнику или правилам.')
             if stop():
