@@ -102,9 +102,10 @@ function redraw(keepZoom=false){
  if(v.status==='ok'){
   add(info,'p',v.provider+' · просмотрено кадров '+v.checked_panels)
   if(v.reason)add(info,'small',v.reason)
-  for(const [j,f] of v.findings.entries()){
-   if(f.view!=='both'&&f.view!==view)continue
-   const decision=row.decisions.find(x=>x.finding===j&&(!x.view||x.view===view))
+   for(const [j,observed] of v.findings.entries()){
+    const decision=row.decisions.find(x=>x.finding===j&&(!x.view||x.view===view))
+    const f=decision?.correction||observed
+    if(f.view!=='both'&&f.view!==view)continue
    const done=decision?.state==='accepted', entry=add(info,'article','')
    add(entry,'strong',(done?'Исправлено':'Проверить')+' · '+lang[f.issue],done?'ok':'check')
    add(entry,'p',f.location);add(entry,'small',f.evidence)
