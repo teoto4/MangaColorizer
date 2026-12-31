@@ -78,8 +78,10 @@ class LargeNative(unittest.TestCase):
         return large.render(self.job, self.row, self.ctx)
 
     def test_native_size_exact_coordinates_common_instruction_and_gutter(self):
+        import ai_color
         self.page(1700, 2500)
-        result = self.render()
+        self.assertTrue(ai_color.supported(self.row))
+        result = ai_color.render_planned(self.job,self.row,self.ctx)
         self.assertEqual(self.calls, [(1, self.ctx['prompt']), (2, self.ctx['prompt'])])
         receipt = self.ctx['render']
         self.assertEqual(receipt['version'], large.VERSION)

@@ -38,6 +38,25 @@ def group_data(rows,selected,group,previous,record=None):
     data=dict(order=[i+1 for i in group],selected_count=len(selected),total=len(rows),
                 color_originals=[i+1 for i in group if rows[i]['mode']=='preserve'],
                 previous=previous[-2:])
+    if len(previous)>2:
+        # The opening can be many thumbnail sheets away. Keep it even before
+        # individual page readings exist, e.g. on a first desktop run.
+        early=previous[:-2]
+        cast={}
+        counts={}
+        for section in early:
+            for c in section['cast']:
+                who=context.key(c['owner'])
+                if not who or who=='scene':
+                    continue
+                counts[who]=counts.get(who,0)+1
+                cast.setdefault(who,dict(owner=c['owner'],first=section['numbers'][0],
+                                        traits=c['traits'][:140]))
+        if len(early)>12:
+            early=[early[round(i*(len(early)-1)/11)] for i in range(12)]
+        data['earlier']=dict(
+            sections=[dict(numbers=s['numbers'],summary=s['summary'][:220]) for s in early],
+            cast=[cast[k] for k in sorted(cast,key=lambda k:-counts[k])[:16]])
     if record and record['pages']:
         data['memory']=ai_memory.compact(record,group[0]+1)
     return data
@@ -367,6 +386,45 @@ def achromatic(observations):
                                       for o in observations)
 
 
+def page_reading(answer,observations):
+    """Keep only named people tied to a visible owner and a specific text panel."""
+    owners={context.key(o['owner']):o['owner'] for o in observations if o['owner']!='scene'}
+    names=[]
+    for rec in answer.get('names',[]):
+        owner=owners.get(context.key(rec['owner']))
+        name,quote,evidence=(' '.join(rec[k].split()) for k in ('name','quote','evidence'))
+        if (not owner or not 1<=rec['panel']<=len(answer['frames']) or
+                not name or not name[0].isalpha() or len(name)>70 or not quote or not evidence):
+            continue
+        names.append(dict(owner=owner,name=name,panel=rec['panel'],quote=quote[:160],
+                          evidence=evidence[:240]))
+    return dict(names=names,event=' '.join(answer.get('event','').split())[:240])
+
+
+def address_conflicts(names,people):
+    """A prior reading is evidence, not proof. Never move an owner or a colour by name."""
+    known={context.key(p['name']).replace('ё','е'):p for p in people}
+    out=[]
+    for r in names:
+        prior=known.get(context.key(r['name']).replace('ё','е'))
+        if prior and context.key(r['owner'])!=context.key(prior['owner']):
+            out.append(dict(name=r['name'],panel=r['panel'],candidate=r['owner'],
+                            earlier=prior['owner'],source=prior['number']))
+    return out
+
+
+ADDRESS_REVIEW=(
+    'В address_check указано расхождение имени с предыдущим чтением. Проверь каждое '
+    'обращение отдельно. Найди, кому в памяти уже принадлежит это имя, и сверь его '
+    'приметы с рисунком. Имя в обращении обычно обозначает адресата. По хвосту пузыря, '
+    'ответу и смене реплик установи говорящего и того, кому он говорит. Проверь их роли '
+    'ещё по одной реплике или другому кадру. Если чтение противоречит прежней записи, '
+    'укажи конкретное свидетельство или оставь спорную роль неопределённой в uncertain. '
+    'При сомнении пропусти спорное имя в names. Не объединяй тёзок. Согласуй вывод '
+    'о лицах с пересказом, event, действиями и владельцами предметов. Не переноси '
+    'палитру на другого человека по имени.')
+
+
 def analyze(rows,index,selected,overview,record,provider,ask=None):
     """The first image is always the target. Neighbour thumbnails never replace its scan."""
     ask=ask or ai.ask
@@ -416,6 +474,28 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
                 'Отсутствие обложки разрешает творческий выбор. В tone запиши цвет, а не яркость. '
                 'В scene укажи действие без названий цветов. Сохрани форму и детали.')
             continue
+        ctx.update(page_reading(answer,ctx['observations']))
+        disputes=address_conflicts(ctx['names'],memory['people'])
+        if disputes and not attempt:
+            # Share the existing retry budget with validation. Only re-read
+            # the plan, before any pixels have been rendered.
+            data['address_check']=disputes[:8]
+            data['review']=ADDRESS_REVIEW
+            continue
+        earlier=data.get('address_check',[])
+        if earlier or disputes:
+            resolved={(context.key(r['name']).replace('ё','е'),context.key(r['owner']))
+                      for r in ctx['names']}
+            pending=[r for r in earlier if
+                     (context.key(r['name']).replace('ё','е'),context.key(r['earlier'])) not in resolved]
+            ctx['name_check']=dict(rechecked=bool(earlier),initial=earlier,
+                                   unresolved=disputes+[r for r in pending if r not in disputes])
+        # An explicit trace to the original naming panel is separate from the
+        # model's prose. Reusing the ID is not a new independent observation.
+        visible={context.key(o['owner']) for o in ctx['observations']}
+        supplied={context.key(m['owner']) for m in ctx['names']}
+        ctx['linked_people']=[p for p in memory['people']
+                              if context.key(p['owner']) in visible-supplied]
         ctx.update(provider=provider,policy=fingerprint(ai.contract('page')),analysis=answer,
                    overview=group.get('summary',''))
         return ctx

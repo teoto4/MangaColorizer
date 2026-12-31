@@ -307,6 +307,11 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
     skipped=[i for i in indices if i in excluded]
     indices=[i for i in indices if i not in excluded]
     linked=False
+    # In a mixed selection the colour insert needs a palette record before
+    # the next scan. A covers-only export stays offline and pixel-identical.
+    read_colour=advisor is not None and not cached_only and any(
+        rows[i]['mode']!='preserve' and not child(child(base,'.pages'),rows[i]['scan']['name']+'.json').exists()
+        for i in indices)
 
     def done(index, item, cached=False):
         file = child(child(base, VIEWS[0]), item['name']+'.png')
@@ -338,7 +343,7 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         if child(child(base,'.pages'),scan['name']+'.json').exists():
             ensure(digest(local(ROOT/'input',Path(scan['file'])))==scan['sha256'],'Изменился исходник.')
             done(i,read_page(base,scan['name'],scan),True)
-        elif rows[i]['mode']=='preserve':
+        elif rows[i]['mode']=='preserve' and not read_colour:
             export(i,None)
         else:
             pending.append(i)

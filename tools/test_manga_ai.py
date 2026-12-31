@@ -16,6 +16,8 @@ import ai_color
 import ai_memory
 import book_context
 import ai_plan
+import plan_check
+import dialogue_detail
 import fix_studio
 import fix_library
 import grok_transport
@@ -39,12 +41,151 @@ def surface(**kw):
 
 
 def answer(*objects):
-    return dict(status='ok',reason='',synopsis='visit',uncertain='',scene='a visitor',
+    return dict(status='ok',reason='',names=[],event='visit',synopsis='visit',uncertain='',scene='a visitor',
                 frames=[dict(where='left',action='passing by',timeline='now',objects=list(objects),
                              location='',place_evidence='',fixtures=[])])
 
 
 class Contracts(unittest.TestCase):
+    def test_only_mixed_panel_scales_propose_an_independent_setting_read(self):
+        sizes=(1000,1200)
+        wide=(0,810,480,990)
+        large=(480,0,999,720)
+        inset=(20,700,140,1100)
+        self.assertEqual(plan_check.establishing_views([large,inset],sizes),[])
+        self.assertEqual(plan_check.establishing_views([inset,wide],sizes),[])
+        views=plan_check.establishing_views([inset,wide,large],sizes)
+        self.assertEqual(views,[[462,0,1000,738],[0,792,498,1008],[2,682,158,1118]])
+        self.assertEqual(plan_check.establishing_views([],sizes),[])
+
+    def test_long_reading_preserves_the_opening_without_filling_gaps_in_selection(self):
+        rows=[dict(mode='native') for i in range(50)]
+        groups=[dict(numbers=[i+1],summary='turn '+str(i),
+                     cast=[dict(owner='Lead' if i in (0,15) else 'person '+str(i),traits='earring')])
+                for i in range(0,40) if i!=6]
+        data=ai_plan.group_data(rows,[i for i in range(41) if i!=6],[40],groups)
+        self.assertEqual(data['previous'],groups[-2:])
+        older=data['earlier']
+        self.assertEqual(len(older['cast']),16)
+        self.assertEqual(older['cast'][0],dict(first=1,owner='Lead',traits='earring'))
+        self.assertEqual(len(older['sections']),12)
+        indices=[s['numbers'][0] for s in older['sections']]
+        self.assertEqual((indices[0],indices[-1]),(1,38))
+        self.assertNotIn(7,indices)
+        self.assertNotIn('earlier',ai_plan.group_data(rows,[0,1,2],[2],groups[:2]))
+        self.assertNotIn('earlier',ai_plan.group_data(rows,[40],[40],[]))
+
+    def test_closeups_compare_two_angles_on_the_same_scan_only(self):
+        img=Image.new('RGB',(140,200),'black')
+        img.putpixel((0,0),(255,0,0))
+        img.putpixel((0,199),(0,255,0))
+        ans=answer(surface(owner='guest',part='hair',at='top left'))
+        ans['frames'][0]['where']='upper wide'
+        ans['frames'].extend([dict(ans['frames'][0],where=loc,objects=[surface(owner=actor,part='eyes')])
+                              for loc,actor in [('center','guest'),('lower left','Lead')]])
+        data=dict(number=6,images=['current original'],memory=dict(base_tones=[],nearby=[],
+                  people=[dict(owner='Lead')]),cast=[])
+        query=plan_check.questions(ans,data)
+        self.assertEqual(query['corners'],[(0,0),(0,1)])
+        focus=plan_check.focus_images(query,[img])
+        self.assertEqual(len(query['images']),len(focus))
+        pair=focus[1]
+        self.assertEqual(pair.size,(148,80))
+        self.assertEqual(pair.getpixel((0,0)),(255,0,0))
+        self.assertEqual(pair.getpixel((78,79)),(0,255,0))
+        self.assertEqual(img.getpixel((0,0)),(255,0,0))
+        self.assertNotIn('corners',query)
+        self.assertEqual(len(plan_check.focus_images(plan_check.questions(ans,data),[img]*4)),4)
+        data['images'].append('context 5')
+        query=plan_check.questions(ans,data)
+        def verify(packet,detail):
+            self.assertEqual(len(detail),2)
+            self.assertEqual(len(packet['images']),2)
+            self.assertNotIn('context 5',packet['images'])
+            self.assertNotIn('guest',str(packet))
+            self.assertEqual(packet['allowed_by_candidate'],{'figure 1':['Lead']})
+            return dict(owners=[dict(candidate='figure 1',match='Lead',evidence='same face')])
+        imgs=[img,Image.new('RGB',(26,53))]
+        answer2,full=plan_check.compare(query,imgs,verify)
+        self.assertIs(full,imgs)
+        self.assertEqual(query['images'],data['images'])
+        self.assertEqual(answer2['owners'][0]['candidate'],'guest')
+        with self.assertRaises(ValueError):
+            plan_check.compare(query,imgs,Mock(return_value=dict(owners=[dict(candidate='guest')])))
+        ans['frames'][0]['where']='center'
+        ans['frames'][0]['objects'][0]['at']='hair above brow'
+        self.assertEqual(plan_check.questions(ans,data)['corners'],[])
+
+    def test_caption_lines_stay_on_their_own_balloon_and_preserve_pixels(self):
+        boxes=dialogue_detail.group_boxes([((30,15,82,28),.92),((214,16,292,55),.86),
+             ((32,32,78,50),.73),((78,140,126,180),.66),((120,180,180,218),.18)],1)
+        self.assertEqual(boxes,[(214,16,292,55),(30,15,82,50),(78,140,126,180)])
+        src=Image.new('RGB',(320,240),'#123456')
+        before=src.tobytes()
+        self.assertIsNone(dialogue_detail.sheet(src,boxes[:2]))
+        detail,coords=dialogue_detail.sheet(src,boxes)
+        self.assertEqual(src.tobytes(),before)
+        self.assertEqual(len(coords),3)
+        self.assertEqual(coords[0],[791,148])
+        self.assertEqual(detail.size,(1170,390))
+        with patch.object(dialogue_detail,'available') as check:
+            self.assertIsNone(dialogue_detail.prepare(Path('.'),'grok',[src]*4))
+            check.assert_not_called()
+
+    def test_effort_is_set_and_confirmed_before_sending_anything(self):
+        opts=[dict(id='model',currentValue='grok-4.7'),
+              dict(id='reasoning_effort',currentValue='high',
+                   options=[dict(value='high'),dict(value='xhigh')])]
+        s=dict(sessionId='new',configOptions=opts)
+        call=Mock(return_value=dict(configOptions=[opts[0],dict(opts[1],currentValue='xhigh')]))
+        grok_transport.configure(s,call)
+        call.assert_called_once_with(11,'session/set_config_option',sessionId='new',
+                                     configId='reasoning_effort',value='xhigh')
+        with self.assertRaises(ValueError):
+            grok_transport.configure(s,Mock(return_value=s))
+        with self.assertRaises(ValueError):
+            grok_transport.configure(dict(sessionId='test'),Mock())
+
+    def test_candidate_check_requires_unique_evidence_and_never_guesses_a_colour(self):
+        ans=answer(surface(owner='Person',state='partial',tone='purple'))
+        ans['frames'].append(dict(ans['frames'][0],where='right',objects=[
+            surface(owner='Person'),surface(owner='Visitor',part='tunic')]))
+        data=dict(number=1,images=['current original'],memory=dict(base_tones=[],nearby=[]),
+                  cast=[dict(owner='Lead'),dict(owner='Person')])
+        request=plan_check.questions(ans,data,data['cast'][:1])
+        self.assertEqual(request['candidates'],['person'])
+        self.assertEqual(request['allowed'],['Lead'])
+        change=dict(index=0,state='worn',zone='upper',evidence='seam')
+        link=dict(candidate='person',match='Lead',evidence='same face and jacket')
+        reply=dict(status='ok',reason='',synopsis='Waiting at the door',owners=[link],garments=[change])
+        corrected=plan_check.reconcile(ans,request,reply)
+        obj=corrected['frames'][0]['objects'][0]
+        self.assertEqual((obj['owner'],obj['state'],obj['tone']),('Lead','worn','purple'))
+        self.assertEqual(ans['frames'][0]['objects'][0]['state'],'partial')
+        self.assertEqual(corrected['frames'][1]['objects'][1]['owner'],'Visitor')
+        for bad in (dict(owners=[dict(link,match='Guest')]),dict(owners=[link,link]),
+                    dict(owners=[]),dict(garments=[dict(change,index=4)]),
+                    dict(garments=[dict(change,evidence='')]),dict(status='refused')):
+            with self.assertRaises(ValueError):
+                plan_check.reconcile(ans,request,dict(reply,**bad))
+
+    def test_actor_may_reappear_at_another_angle_but_not_in_the_same_frame(self):
+        ans=answer(surface(owner='Turned'),surface(owner='Witness'))
+        ans['frames'].extend([dict(ans['frames'][0],where=loc,objects=[surface(owner=actor)])
+                              for loc,actor in [('center','Turned'),('right','Lead')]])
+        data=dict(number=6,images=['current original'],memory=dict(base_tones=[],nearby=[]),
+                  cast=[dict(owner='Lead'),dict(owner='Witness')])
+        query=plan_check.questions(ans,data)
+        self.assertEqual(query['allowed_by_candidate'],dict(turned=['Lead']))
+        self.assertEqual(query['panel_ids'][0]['owners'],['turned','witness'])
+        link=dict(candidate='turned',match='Lead',evidence='same badge and action')
+        reply=dict(status='ok',reason='',synopsis='The visitor turns',owners=[link],garments=[])
+        checked=plan_check.reconcile(ans,query,reply)
+        self.assertEqual(checked['frames'][0]['objects'][0]['owner'],'Lead')
+        with self.assertRaises(ValueError):
+            plan_check.reconcile(ans,query,dict(reply,owners=[dict(link,match='Witness')]))
+        self.assertEqual(ans['frames'][0]['objects'][0]['owner'],'Turned')
+
     def test_unknown_material_is_reviewed_and_transient_tone_is_not_sticky(self):
         liquid=surface(part='discharge',kind='fluid',state='visible',zone='',
                        tone='muted ochre',at='left streak',evidence='indistinct droplets')
@@ -131,6 +272,50 @@ class Contracts(unittest.TestCase):
         self.assertEqual(ctx['observations'][0]['tone'],'indigo')
         self.assertEqual(ctx['observations'][0]['prior_number'],1)
 
+    def test_story_keeps_people_by_id_without_reviving_future_or_conflicting_claims(self):
+        seen=dict(owner='Guest A',part='hair',kind='body',tone='teal')
+        name=dict(owner='Guest_A',panel=1,name='Мира',quote='Мира!',evidence='direct address')
+        rows=[dict(number=n,event='event '+str(n),observations=[seen],names=[],accepted_fixes=[],
+                   synopsis='someone arrives',palette='',panels='') for n in range(1,51)]
+        rows[0]['names']=[name]
+        rows[-1]['names']=[dict(name,name='Лида',quote='Лида')]
+        memory=ai_memory.compact(dict(pages=rows),45)
+        self.assertEqual(len(memory['events']),20)
+        self.assertEqual(memory['events'][0]['number'],1)
+        self.assertEqual([r['number'] for r in memory['events'][-6:]],list(range(39,45)))
+        self.assertNotIn(1,[p['number'] for p in memory['nearby']])
+        self.assertEqual(len(memory['people']),1)
+        self.assertEqual(memory['people'][0]['name'],'Мира')
+        self.assertEqual(memory['people'][0]['last_seen'],44)
+        self.assertEqual(memory['people'][0]['source'],'page_reading')
+        self.assertEqual(memory['name_conflicts'],[])
+        doubtful=ai_memory.narrative(rows,51)
+        self.assertEqual(doubtful['people'],[])
+        self.assertEqual([x['number'] for x in doubtful['name_conflicts'][0]['readings']],[1,50])
+        self.assertEqual(ai_memory.narrative(rows[1:],45)['people'],[])
+
+    def test_same_name_on_two_ids_is_not_an_identity_proof(self):
+        def page(n,person):
+            return dict(number=n,observations=[dict(owner=person)],
+                        names=[dict(owner=person,panel=2,name='Аня',quote='Аня!',evidence='address')])
+        rows=[page(1,'Lead'),page(2,'Visitor')]
+        self.assertEqual(ai_memory.narrative(rows,2)['people'][0]['owner'],'Lead')
+        result=ai_memory.narrative(rows,3)
+        self.assertEqual(result['people'],[])
+        self.assertEqual(result['name_conflicts'][0]['other_owners'],['lead'])
+
+    def test_name_requires_person_and_text_panel_and_never_enters_palette(self):
+        doc=answer(surface())
+        before=ai_plan.compile_page(doc,dict(base_tones=[]),{},False)[0]
+        link=dict(owner='A',name='Мира',panel=1,quote='Мира, постой!',evidence='обращение')
+        doc['names']=[link,dict(link,owner='X'),dict(link,owner='scene'),
+                      dict(link,panel=2),dict(link,quote=' '),dict(link,evidence='')]
+        ai.validate(doc,ai.SCHEMAS['page'])
+        ctx=ai_plan.compile_page(doc,dict(base_tones=[]),{},False)[0]
+        self.assertEqual(ai_plan.page_reading(doc,ctx['observations'])['names'],[link])
+        self.assertEqual(before['prompt'],ctx['prompt'])
+        self.assertNotIn('Мира',ctx['prompt'])
+
     def test_analysis_and_repairs_share_book_only_identity_rule(self):
         for task in ('overview','page','fix','patch'):
             rules=ai.contract(task)['rules']
@@ -152,6 +337,20 @@ class Contracts(unittest.TestCase):
             for name in ai.LABELS:
                 self.assertEqual(ai.ask(name,'fix',{},[image]),decision())
         self.assertEqual(calls,[calls[0]]*3)
+
+    def test_optional_location_uncertainty_is_not_an_assertion_or_a_refusal(self):
+        im=Image.new('RGB',(800,1120),'gray')
+        boxes=[(0,0,780,560),(10,600,410,739)]
+        raw=dict(status='uncertain',reason='Фон не виден',uncertain='',setting='cafe',
+                 evidence=[dict(where='left',visible='counter',meaning='cafe')])
+        grok=Mock(return_value=raw)
+        with patch.dict(ai.TRANSPORTS,dict(grok=grok)),patch.object(bp.layout,'layout',return_value=(boxes,[])),patch.object(bp,'detector',return_value=None):
+            obs=plan_check.setting_check(im,lambda data,imgs:ai.ask('grok','source_scene',data,imgs))
+            self.assertEqual(obs['reading'],dict(setting='',evidence=[],uncertain='Фон не виден'))
+            grok.return_value=dict(raw,status='refused')
+            with self.assertRaises(ai.AnalysisRefused):
+                ai.ask('grok','source_scene',{},[im])
+            self.assertEqual(grok.call_count,2)
 
     def test_refusal_error_and_ambiguity_stop_here(self):
         other=Mock()
@@ -184,7 +383,8 @@ class Contracts(unittest.TestCase):
             return json.dumps(data).encode()+b'\n'
         p=Mock(stdin=io.BytesIO(),stdout=io.BytesIO(b''.join([
             message(id=1,result=dict(agentCapabilities=dict(promptCapabilities=dict(image=True)))),
-            message(id=2,result=dict(sessionId='test')),
+            message(id=2,result=dict(sessionId='test',configOptions=[
+                dict(id=k,currentValue=v) for k,v in grok_transport.profile().items()])),
             message(id=52,method='session/request_permission',params={}),
             message(method='session/update',params=dict(update=dict(sessionUpdate='agent_message_chunk',
                     content=dict(type='text',text='{"status":"ok"}')))),
@@ -202,6 +402,24 @@ class Contracts(unittest.TestCase):
         ctx,_=ai_plan.compile_page(answer(surface(cover='same cuff')),base,{},True)
         self.assertEqual(ctx['observations'][0]['source'],'cover')
         self.assertIn('navy',ctx['prompt'])
+
+    def test_inline_grok_rejects_shell_without_aborting_the_answer(self):
+        opts=[dict(kind='allow_once',optionId='never'),dict(kind='reject_once',optionId='deny')]
+        feed=[dict(id=1,result=dict(agentCapabilities=dict(promptCapabilities=dict(image=True)))),
+              dict(id=2,result=dict(sessionId='test',configOptions=[
+                  dict(id=k,currentValue=v) for k,v in grok_transport.profile().items()])),
+              dict(id=44,method='session/request_permission',params=dict(options=opts)),
+              dict(method='session/update',params=dict(update=dict(sessionUpdate='agent_message_chunk',
+                  content=dict(type='text',text='{"status":"ok"}')))),
+              dict(id=3,result=dict(stopReason='end_turn'))]
+        p=Mock(stdin=io.BytesIO(),stdout=io.BytesIO(b''.join(json.dumps(m).encode()+b'\n' for m in feed)))
+        with TemporaryDirectory() as folder:
+            path=Path(folder)
+            (path/'test.png').write_bytes(b'local')
+            self.assertEqual(grok_transport.conversation(p,path,['test.png'],'data')['status'],'ok')
+        sent=[json.loads(line) for line in p.stdin.getvalue().splitlines()]
+        self.assertEqual(sent[-1]['result']['outcome'],dict(outcome='selected',optionId='deny'))
+        self.assertEqual([x['type'] for x in sent[2]['params']['prompt']],['image','text'])
 
     def test_long_plan_keeps_tones_and_frame_specific_outfits(self):
         ans=answer(surface(),surface(kind='body',part='hair',tone='amber',state='visible',zone='',
@@ -311,6 +529,116 @@ class Workflow(unittest.TestCase):
         Image.fromarray(np.stack([gray-20,gray,gray+25],axis=2)).save(out)
         self.raw=dict(file='Logs/photo.png',sha256=bp.digest(out))
 
+    def test_setting_check_is_unprimed_and_does_not_change_identity_or_retry_a_refusal(self):
+        frame=Image.new('RGB',(800,1120),'gray')
+        boxes=[(0,0,780,560),(10,600,410,739)]
+        call=[]
+        def read(who,task,data,imgs):
+            call.append(task)
+            if task=='source_scene':
+                self.assertEqual(set(data),{'source_size','boxes','images'})
+                self.assertEqual(data['source_size'],list(frame.size))
+                self.assertEqual(len(imgs),3)
+                self.assertEqual(imgs[0].size,frame.size)
+                return dict(status='ok',reason='',setting='cafe',uncertain='',
+                            evidence=[dict(where='left',visible='counter',meaning='cafe')])
+            self.assertEqual(data['setting_check']['setting'],'cafe')
+            self.assertEqual(data['images'],['current original','context 2'])
+            self.assertNotIn('cafe',data['memory']['story'])
+            return answer(surface())
+        with patch.object(ai_plan,'source',return_value=frame),patch.object(bp.layout,'layout',return_value=(boxes,[])):
+            result=ai_color.describe(self.rows,0,[0,1],[],dict(pages=[]),'grok',ask=read)
+            self.assertEqual(call,['source_scene','page'])
+            self.assertEqual(result['setting_check']['reading']['setting'],'cafe')
+            self.assertEqual(result['observations'][0]['owner'],'A')
+            self.assertNotIn('cafe',result['prompt'])
+            refusal=Mock(side_effect=ai.AnalysisRefused('stopped'))
+            with self.assertRaises(ai.AnalysisRefused):
+                ai_color.describe(self.rows,0,[0,1],[],dict(pages=[]),'grok',ask=refusal)
+            refusal.assert_called_once()
+            main=Mock(return_value=answer(surface()))
+            ai_color.describe(self.rows,0,[0,1],[],dict(pages=[]),'codex',ask=main)
+            main.assert_called_once()
+            self.assertNotIn('setting_check',main.call_args.args[2])
+
+    def test_caption_sheet_is_context_only_with_no_extra_request(self):
+        self.assertEqual(dialogue_detail.available(self.root,'grok'),'')
+        self.assertEqual(dialogue_detail.available(self.root,'codex'),'')
+        ask=Mock(return_value=answer(surface()))
+        detail=(Image.new('RGB',(90,140)),[[100,200],[600,700],[750,870]])
+        with patch.object(dialogue_detail,'prepare',return_value=detail):
+            ctx=ai_color.describe(self.rows,1,[0,1,2],[],dict(pages=[]),'grok',ask=ask)
+        ask.assert_called_once()
+        _,task,payload,imgs=ask.call_args[0]
+        self.assertEqual((task,len(imgs),len(payload['images'])),('page',4,4))
+        self.assertEqual(payload['xy_1000'],ctx['dialogue_detail']['xy_1000'])
+        self.assertIs(imgs[-1],detail[0])
+        self.assertEqual(len(ctx['analysis']['frames']),1)
+
+    def test_new_provider_receives_named_actor_across_memory_rebuild(self):
+        name=dict(owner='A',panel=1,name='Мира',quote='Мира!',evidence='direct address')
+        first=dict(answer(surface()),names=[name],event='Мира входит в кафе.')
+        ctx=ai_color.describe(self.rows,0,[0,1],[],dict(pages=[]),'codex',ask=Mock(return_value=first))
+        page=dict(name='1',scan=self.rows[0]['scan'],context=ctx,cover=False)
+        data=ai_memory.snapshot(self.base,pages=[page])
+        def ask(provider,task,payload,imgs):
+            self.assertEqual((provider,task),('grok','page'))
+            self.assertEqual(payload['memory']['people'][0]['name'],'Мира')
+            self.assertEqual(payload['memory']['events'],[dict(number=1,event=first['event'])])
+            self.assertEqual(payload['memory']['base_tones'][0]['owner'],'A')
+            return dict(answer(surface(tone='red')),synopsis='Мира садится.')
+        next_page=ai_color.describe(self.rows,1,[0,1],[],data,'grok',ask=ask)
+        self.assertEqual(next_page['observations'][0]['tone'],'navy')
+        self.assertEqual(next_page['names'],[])
+        self.assertEqual(next_page['linked_people'][0]['number'],1)
+        self.assertEqual(next_page['linked_people'][0]['name'],'Мира')
+        self.assertEqual(next_page['synopsis'],'Мира садится.')
+        self.assertEqual(ai_memory.snapshot(self.base,pages=[])['pages'],[])
+        later=ai_memory.snapshot(self.base,pages=[dict(page,context=next_page),
+                                  dict(page,name='2',scan=self.rows[1]['scan'])])
+        self.assertEqual(later['name_index']['people'][0]['number'],2)
+        self.assertEqual(ai_memory.compact(later,1)['people'],[])
+        self.assertEqual(ai_memory.compact(later,1,view='Original')['people'][0]['number'],2)
+        self.assertEqual(ai_memory.compact(later,1,review=True)['people'][0]['name'],'Мира')
+
+    def test_name_swap_rechecks_once_before_render_without_moving_a_palette(self):
+        import book_quality
+        name=dict(owner='A',panel=1,name='Алёна',quote='Алёна!',evidence='direct address')
+        initial=dict(answer(surface()),names=[name])
+        first=ai_color.describe(self.rows,0,[0,1],[],dict(pages=[]),'codex',ask=Mock(return_value=initial))
+        page=dict(name='1',scan=self.rows[0]['scan'],context=first,cover=False)
+        history=ai_memory.snapshot(self.base,pages=[page])
+        pair=answer(surface(tone='red'),surface(owner='B',tone='green'))
+        error=dict(pair,names=[dict(name,name='АЛЕНА',owner='B')])
+        for last,expected in [(dict(pair,names=[name]),False),(pair,True),(error,True)]:
+            calls=[]
+            def read(provider,task,data,imgs):
+                self.assertEqual((provider,task),('grok','page'))
+                calls.append(data)
+                if len(calls)==1:
+                    self.assertNotIn('address_check',data)
+                    return error
+                self.assertEqual(data['address_check'][0]['earlier'],'A')
+                self.assertEqual(data['address_check'][0]['candidate'],'B')
+                self.assertIn('адресата',data['review'])
+                return last
+            ctx=ai_color.describe(self.rows,1,[0,1],[],history,'grok',ask=read)
+            self.assertEqual(len(calls),2)
+            self.assertEqual({o['owner']:o['tone'] for o in ctx['observations']},{'A':'navy','B':'green'})
+            self.assertTrue(ctx['name_check']['rechecked'])
+            self.assertEqual(bool(ctx['name_check']['unresolved']),expected)
+            self.assertEqual(book_quality.needs_review(dict(context=ctx),dict(vision=dict(status='ok'),decisions=[])),expected)
+            if last is error:
+                latest=dict(name='2',scan=self.rows[1]['scan'],context=ctx,cover=False)
+                index=ai_memory.snapshot(self.base,pages=[page,latest])['name_index']
+                self.assertEqual(index['people'],[])
+                self.assertEqual(len(index['name_conflicts']),2)
+
+    def test_no_extra_call_when_previous_name_matches_or_looks_unrelated(self):
+        p=dict(owner='one',name='Мира',number=2)
+        self.assertEqual(ai_plan.address_conflicts([dict(owner='ONE',name='мира',panel=1)],[p]),[])
+        self.assertEqual(ai_plan.address_conflicts([dict(owner='two',name='Мила',panel=1)],[p]),[])
+
     def test_directed_pair_uses_cache_and_never_advises_on_read(self):
         def ask(provider,task,data,imgs):
             if task=='overview':
@@ -372,6 +700,118 @@ class Workflow(unittest.TestCase):
         saved.write_bytes(saved.read_bytes().replace(b'cafe',b'park'))
         with self.assertRaises(ValueError):
             ai_memory.rebuild(self.base)
+
+    def test_preflight_has_no_publication_and_reuses_identical_history(self):
+        def ask(provider,task,data,imgs):
+            if task=='overview':
+                return dict(status='ok',reason='',summary='book',cast=[],continuity='')
+            return answer(surface(tone='navy' if data['number']==1 else 'red'))
+        ids=[0,1,2]
+        with (patch.object(ai,'ask',side_effect=ask) as called,
+              patch.object(ai_color,'render',return_value=self.raw) as paint):
+            self.assertFalse(ai_color.produce(self.base,self.rows,ids,ids,'grok',None,
+                                              lambda *_:None,lambda:False,plan_only=True))
+            self.assertEqual(called.call_count,4)
+            self.assertFalse(paint.called)
+            self.assertEqual(ai_memory.snapshot(self.base)['pages'],[])
+            self.assertEqual(len(moss_editions.run(self.book,self.rows,ids,'pair',advisor='grok')['files']),3)
+            self.assertEqual((called.call_count,paint.call_count),(4,3))
+        self.assertIn('navy',bp.read_page(self.base,'3')['context']['prompt'])
+
+    def test_identity_change_rechecks_actions_and_materials_from_scan(self):
+        preliminary=answer(surface(owner='Stranger',tone='red'))
+        preliminary['frames'].append(dict(preliminary['frames'][0],where='right'))
+        original=dict(preliminary,synopsis='passer-by')
+        outline=[dict(numbers=[1],summary='A visitor',cast=[dict(owner='Lead')])]
+        steps=[]
+        def ask(provider,task,data,imgs):
+            self.assertEqual(provider,'grok')
+            steps.append(task)
+            if len(steps)==1:
+                self.assertEqual(len(imgs),2)
+                return original
+            self.assertEqual(len(imgs),3)
+            self.assertEqual(imgs[-1].size,(144,184))
+            self.assertIn('detail',data['images'][-1])
+            if task=='check_plan':
+                self.assertNotIn('synopsis',data)
+                self.assertEqual(data['candidates'],['stranger'])
+                return dict(status='ok',reason='',synopsis='A visitor',
+                            owners=[dict(candidate='stranger',match='Lead',evidence='same badge')],
+                            garments=[])
+            self.assertEqual(data['scan_check']['owners'][0]['match'],'Lead')
+            return dict(answer(surface(owner='Lead',tone='blue')),synopsis='Lead is waiting')
+        with patch.object(bp.layout,'layout',return_value=[[(0,0,132,172),(175,0,320,350)],[]]):
+            ctx=ai_color.describe(self.rows,0,[0,1],outline,dict(pages=[]),'grok',ask=ask)
+        self.assertEqual(steps,['page','check_plan','page'])
+        self.assertEqual(ctx['synopsis'],'Lead is waiting')
+        self.assertEqual(ctx['plan_checks'][0]['original']['synopsis'],'passer-by')
+        self.assertEqual(ctx['observations'][0]['tone'],'blue')
+        self.assertIn('blue',ctx['prompt'])
+        self.assertNotIn('red',ctx['prompt'])
+        self.assertEqual(ctx['assistant_profile'],grok_transport.profile())
+
+    def test_unknown_garment_in_valid_check_reopens_plan_once(self):
+        steps=[]
+        def ask(provider,task,data,imgs):
+            steps.append(task)
+            if task=='check_plan':
+                return dict(status='ok',reason='',synopsis='visitor',owners=[],
+                            garments=[dict(index=0,state='unknown',zone='upper',evidence='no visible seam')])
+            if 'scan_check' not in data:
+                return answer(surface(state='partial'))
+            return answer(surface(part='bench',owner='scene',tone='oak',zone='',kind='prop',state='visible'))
+        ctx=ai_color.describe(self.rows,0,[0],[],dict(pages=[]),'grok',ask=ask)
+        self.assertEqual(steps,['page','check_plan','page'])
+        self.assertEqual(ctx['observations'][0]['part'],'bench')
+        self.assertNotIn('jacket',ctx['prompt'])
+
+    def test_compiler_retry_can_check_a_new_partial_garment_once(self):
+        steps=[]
+        def ask(provider,task,data,imgs):
+            steps.append(task)
+            if task=='page':
+                return answer(surface(state='partial',bare='upper' if len(steps)==1 else ''))
+            return dict(status='ok',reason='',synopsis='visitor',owners=[],
+                        garments=[dict(index=0,state='worn',zone='upper',evidence='collar')])
+        ctx=ai_color.describe(self.rows,0,[0],[],dict(pages=[]),'grok',ask=ask)
+        self.assertEqual(steps,['page','check_plan','page','check_plan'])
+        self.assertEqual(len(ctx['plan_checks']),2)
+        self.assertEqual(ctx['observations'][0]['state'],'worn')
+
+    def test_bad_garment_uses_only_a_narrow_check_with_same_provider(self):
+        def ask(provider,task,data,imgs):
+            self.assertEqual(provider,'grok')
+            if task=='page':
+                return answer(surface(state='visible'))
+            self.assertEqual(task,'check_plan')
+            self.assertEqual(len(data['garments']),1)
+            return dict(status='ok',synopsis='visitor',reason='',owners=[],
+                        garments=[dict(index=0,state='worn',zone='upper',evidence='collar')])
+        ctx=ai_color.describe(self.rows,0,[0],[],dict(pages=[]),'grok',ask=ask)
+        self.assertEqual(ctx['observations'][0]['state'],'worn')
+        self.assertEqual(ctx['plan_checks'][0]['original']['frames'][0]['objects'][0]['state'],'visible')
+
+    def test_coloured_insert_provides_context_without_rendering_or_recolouring(self):
+        src=self.root/'input'/self.book/'1.png'
+        src.write_bytes((self.root/self.raw['file']).read_bytes())
+        rows=bp.inventory(self.root/'input',self.book)
+        self.assertEqual(rows[0]['mode'],'preserve')
+        def ask(provider,task,data,imgs):
+            if task=='overview':
+                return dict(status='ok',reason='',summary='book',cast=[],continuity='')
+            if data['number']==1:
+                return answer(surface(tone='teal',cover='lapel'))
+            self.assertEqual(data['memory']['base_tones'][0]['source'],'cover')
+            return answer(surface(tone='red'))
+        with (patch.object(ai,'ask',side_effect=ask) as called,
+              patch.object(ai_color,'render',return_value=self.raw) as paint):
+            moss_editions.run(self.book,rows,[0,1],'pair',advisor='codex')
+            self.assertEqual((paint.call_count,called.call_count),(1,3))
+            self.assertIn('teal',bp.read_page(self.base,'2')['context']['prompt'])
+            for view in bp.VIEWS:
+                with Image.open(self.base/view/'1.png') as out, Image.open(src) as original:
+                    self.assertTrue(np.array_equal(out,original))
 
     def test_refused_page_has_a_marker_and_is_not_forwarded(self):
         def ask(provider,task,data,imgs):

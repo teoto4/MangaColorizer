@@ -24,7 +24,36 @@ from moss_author_set import read
 
 MODES = editions.EDITIONS
 PAIRED = {'pair':'Original','remake':'Remake'}
+CHECKED = {'checked':'Original','checked-remake':'Remake'}
 TEMPLATE = Path(__file__).with_name('moss_shelf.html')
+
+
+def add_checked(base,rows,versions):
+    """Expose only the last complete check and only for its own verified pairs."""
+    import book_quality
+    try:
+        pointer=json.loads(child(child(base,'Quality'),'latest.json').read_bytes())
+        if pointer.get('version')!='review-link/1':
+            return
+        dest=child(child(base,'Quality'),pointer['run'])
+        manifest=json.loads(child(dest,'run.json').read_bytes())
+        if (manifest['book']!=base.name or manifest['run']!=pointer['run'] or
+                fingerprint({k:v for k,v in manifest.items() if k!='run'})[:20]!=manifest['run'] or
+                len(pointer['pages'])!=manifest['total'] or len(manifest['sources'])!=manifest['total']):
+            return
+        pending={}
+        for i,stamp in zip(pointer['pages'],manifest['sources']):
+            if type(i) is not int or not 0<=i<len(rows) or 'pair' not in versions[i]:
+                return
+            scan=rows[i]['scan']
+            item=pairs.read_page(base,scan['name'],scan,verify=False)
+            if fingerprint(item)!=stamp or not book_quality.load_page(dest,item):
+                return
+            pending[i]={k:child(child(dest,v),item['name']+'.png') for k,v in CHECKED.items()}
+        for i,paths in pending.items():
+            versions[i].update(paths)
+    except (ValueError,TypeError,KeyError,OSError,AttributeError):
+        return
 
 
 def existing(book,rows,*,edition=None):
@@ -56,6 +85,8 @@ def existing(book,rows,*,edition=None):
                 versions[i].update({k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
             except (TypeError,KeyError,ValueError,OSError):
                 continue
+        if (base/'Quality/latest.json').is_file():
+            add_checked(base,rows,versions)
     if (job/'editions').is_dir():
         for path in sorted((job/'editions').glob('*.json'),key=lambda f:f.stat().st_mtime_ns):
             try:
@@ -105,13 +136,15 @@ class Session:
         self.editors = {}
 
     def snapshot(self):
+        import ai_color
         with self.lock:
             report=bool(self.book and has_quality_report(pairs.edition_folder(self.book,self.edition)))
             return dict(groups=self.groups,book=self.book,key=self.key,task=dict(self.task),edition=self.edition,
                         has_audit=report,
                         pages=[dict(name=Path(item['scan']['file']).name,size=item['scan']['size'],
                                     attention=self.withheld.get(i,{}).get('reason',''),
-                                    kind=item['mode'],ready=i in self.ready,views=list(self.paths[i]))
+                                    kind=item['mode'],supported=ai_color.supported(item),
+                                    ready=i in self.ready,views=list(self.paths[i]))
                                for i,item in enumerate(self.rows)])
 
     def choose(self,book=None):
@@ -152,6 +185,9 @@ class Session:
         if view in PAIRED:
             ensure(view in self.paths[i],'Сначала соберите обе версии.')
             return local(child(pairs.edition_folder(self.book,self.edition),PAIRED[view]),self.paths[i][view])
+        if view in CHECKED:
+            ensure(view in self.paths[i],'Проверенная копия пока недоступна.')
+            return local(child(pairs.edition_folder(self.book,self.edition),'Quality'),self.paths[i][view])
         if view=='source':
             image = child(child(ROOT/'input',self.book),Path(self.rows[i]['scan']['file']).name)
             ensure(digest(image)==self.rows[i]['scan']['sha256'],'Исходник изменился. Обновите список.')
@@ -184,7 +220,7 @@ class Session:
     def reveal(self,key,i,view):
         with self.lock:
             path = self.path(key,i,view)
-            ensure(view in MODES or view in PAIRED,'Выберите готовую страницу.')
+            ensure(view in MODES or view in PAIRED or view in CHECKED,'Выберите готовую страницу.')
             os.startfile(path.parent)
 
     def studio(self,key):
@@ -198,6 +234,7 @@ class Session:
             return self.editors[key]
 
     def start(self,key,mode,ids,provider=None,quality='off'):
+        import ai_color
         with self.lock:
             self.check(key)
             ensure(quality in ('off','print','visual') and (quality=='off' or mode=='pair'),
@@ -207,7 +244,9 @@ class Session:
                 manga_ai.check_provider(provider)
             ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
             ensure((mode in MODES or mode=='pair') and type(ids) is list and ids and len(ids)<=len(self.rows) and
-                   all(type(i) is int and 0<=i<len(self.rows) and self.rows[i]['mode']!='oversize'
+                   all(type(i) is int and 0<=i<len(self.rows) and
+                       (self.rows[i]['mode']!='oversize' or
+                        (mode=='pair' and provider and ai_color.supported(self.rows[i])))
                        for i in ids) and len(ids)==len(set(ids)),'Неверный выбор страниц.')
             ensure(not set(ids).intersection(self.withheld),'Лист оставлен без обработки. Проверьте отметку в книге.')
             if mode not in ('original','pair'):
@@ -257,7 +296,7 @@ class Session:
             current = bk.inventory(ROOT/'input',self.book)
             ensure(self.rows==current,'Входная папка изменилась. Обновите список.')
             if mode=='pair' and self.task.get('provider') and any(
-                    current[i]['mode']=='native' and 'pair' not in self.paths[i] for i in ids):
+                    current[i]['mode']!='preserve' and 'pair' not in self.paths[i] for i in ids):
                 import ai_color
                 missing=ai_color.missing_runtime(ROOT)
                 ensure(not missing,'Для новой раскраски проверьте FIRST_START.md. Нет нужных файлов или неверный размер. '
@@ -278,6 +317,11 @@ class Session:
                 if report['checked']:
                     warning = link_if_enabled(ROOT,base,self.book,self.edition)
                     with self.lock:
+                        if not report['paused']:
+                            for paths in self.paths:
+                                for key in CHECKED:
+                                    paths.pop(key,None)
+                            add_checked(base,current,self.paths)
                         self.task.update(audit=report,warning=warning)
             with self.lock:
                 self.task.update(phase='paused' if result['paused'] else 'done',step=None,

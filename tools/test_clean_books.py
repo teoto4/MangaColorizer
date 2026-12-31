@@ -132,11 +132,11 @@ class CleanBatch(unittest.TestCase):
         requests=[]
         def fake_analyze(*_,ask):
             for why in ('','Сократи адреса смены одежды в кадре.'):
-                ask('codex','page',dict(cast=[],review=why),[])
+                ask('codex','page',dict(cast=[],review=why,memory=dict(base_tones=[])),[])
             return dict(prompt='full')
         with patch.object(batch.ai_plan,'analyze',side_effect=fake_analyze):
             result=batch.ai_color.describe([],0,[],[],dict(pages=[]),'codex',
-                ask=lambda name,task,data,imgs:requests.append(data['zone_guide']))
+                ask=lambda name,task,data,imgs:requests.append(data['zone_guide']) or dict(frames=[]))
         self.assertNotIn('1–3',requests[0])
         self.assertIn('1–3',requests[1])
         self.assertEqual(result['zone_guide'],requests[1])

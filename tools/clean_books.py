@@ -85,15 +85,20 @@ def load_zip(collection, filename, alias, edition):
 
 
 def signature(base, rows, provider, reader_notes):
-    return dict(version=VERSION, book=base.name, input=fingerprint(rows), provider=provider,
+    return dict(version=VERSION, book=base.name, input=fingerprint(rows), provider=provider,reading=2,
+                profile=ai.grok_transport.profile() if provider=='grok' else {},
+                details=ai_color.dialogue_detail.available(bp.ROOT,provider),
                 instructions=reader_notes, policy=fingerprint(ai.contract('page')),
-                overview=fingerprint(ai.contract('overview')),
+                overview=fingerprint(ai.contract('overview')),check=fingerprint(ai.contract('check_plan')),
+                setting=fingerprint(ai.contract('source_scene')) if provider=='grok' else '',
                 code={Path(m.__file__).name:digest(Path(m.__file__)) for m in
-                      (ai_memory,ai_plan,ai_plan.direction,book_context)})
+                      (ai_memory,ai_plan,ai_plan.direction,book_context,ai_color,ai_color.plan_check,
+                       ai_color.dialogue_detail)})
 
 
 def verify_context(ctx, policy):
-    ai.validate(ctx['analysis'],ai.SCHEMAS['page'])
+    schema=ai.SCHEMAS['page'] if policy.get('reading')==2 else ai.ARCHIVE_PAGE
+    ai.validate(ctx['analysis'],schema)
     ensure(ctx['analysis']['status']=='ok' and ctx['policy']==policy['policy'] and
            ctx['provider']==policy['provider'] and ctx['prompt'].strip(), 'Непроверенный план.')
 
@@ -136,6 +141,7 @@ def plan_book(base, job, rows, *, provider, reader_notes='', notify=print, stop=
             record=ai_memory.snapshot(base,pages=drafts)
             record['outline']=outline
             record.pop('palette_index',None)
+            record.pop('name_index',None)
             stamp=fingerprint(record)
             def generate():
                 ctx=ai_color.describe(rows,i,selected,sections,record,provider,ask=ask)
@@ -246,12 +252,7 @@ def render_book(base, job, rows, *, notify=print, stop=lambda:False):
             notify(f"{i+1}/{len(rows)} · {name} · "+('сверка' if ready else row['mode']))
             if not ready:
                 ctx=dict(plan)
-                if row['mode']=='preserve':
-                    raw=None
-                elif row['mode']=='oversize':
-                    raw=large_native.render(work,row,ctx)
-                else:
-                    raw=ai_color.render(work,row,ctx)
+                raw=ai_color.render_planned(work,row,ctx)
                 bp.publish(scan,raw,edition=spec['edition'],cover=raw is None,context=ctx)
             page=bp.read_page(base,name,scan)
             verify_render(work,row,plan,page)
@@ -286,8 +287,6 @@ def audit_book(base, job, rows, *, provider, notify=print, stop=lambda:False):
 def verify_audit(base,job,rows,pages,checked):
     """Verify all masks before signing, including a print-only revision of a reviewed book."""
     import book_quality as quality
-    from mip import ink_guard
-    import numpy as np
     expected=[fingerprint(p) for p in pages]
     saved=sr.read(job/'rendered.json')
     ensure(saved['book']==base.name and saved['pages']==expected,'Состав выпуска изменился.')
@@ -305,20 +304,9 @@ def verify_audit(base,job,rows,pages,checked):
         result=quality.load_page(dest,page)
         status=result['vision']['status']
         ensure(status!='refused', 'В проверке есть отложенные листы.')
-        if (status=='uncertain' or any(a['state']=='review' for a in result['decisions'])
-                or page['context'].get('render',{}).get('review')):
+        if quality.needs_review(page,result):
             review.append(i+1)
-        gray,views,guard,locked=quality.layers(base,page)
-        for view in bp.VIEWS:
-            def read(parent,mode):
-                return bp.pixels((parent/view/(name+'.png')).read_bytes(),mode,page['scan']['size'])
-            diff=np.any(read(dest,'RGB')!=views[view],axis=2)
-            mask=read(dest/'Masks','L')>0
-            ensure(np.array_equal(diff,mask) and not (diff & locked).any() and
-                   (ink_guard.respects_print(gray,guard,locked,diff) if view=='Original'
-                    else not (diff & guard).any()) and
-                   int(diff.sum())==result['receipts'][view]['changed'] and
-                   (not page['cover'] or not diff.any()),'Нарушена защита рисунка или текста.')
+        quality.verify_changes(base,dest,page,result)
     checked['review_pages']=review
     sr.write(job/('audited-'+checked['run']+'.json'),checked)
     return checked

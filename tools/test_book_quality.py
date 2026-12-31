@@ -19,6 +19,53 @@ from mip import ink_guard,quality_patch
 
 
 class Print(unittest.TestCase):
+    def test_material_links_require_the_actual_owner_tone_and_location(self):
+        first=dict(owner='Guest A',part='hair',kind='body',tone='brown',panel=1)
+        lamp=dict(owner='scene',location='studio',part='lamp',kind='prop',tone='gold',panel=1)
+        records={3:[first,dict(first,panel=2),lamp]}
+        hair=dict(first,owner='guest_a',prior_number=3,panel=3)
+        new=[hair,dict(hair,panel=4),dict(hair,tone='black'),dict(hair,owner='B'),
+             dict(lamp,prior_number=3,location='kitchen'),dict(hair,prior_number=2),first]
+        data=q.colour_origins(new,records)
+        self.assertEqual((data['prior'],data['total'],data['unresolved']),(2,7,4))
+        self.assertEqual(len(data['links']),1)
+        self.assertEqual(data['links'][0]['source_panels'],[1,2])
+        self.assertEqual(data['links'][0]['panels'],[3,4])
+        self.assertEqual(q.colour_origins(new,{})['links'],[])
+
+    def test_audit_links_only_sources_in_visible_selection_without_rewriting_history(self):
+        rows=[dict(page=n,name=str(n)) for n in (1,2,3)]
+        pages=[dict(name=str(n),context=dict(synopsis='Visitor',observations=[dict(owner='A')]))
+               for n in (1,2,3)]
+        name=dict(name='Мира',owner='A',panel=1,quote='Мира!',evidence='address')
+        pages[1]['context']['names']=[name]
+        pages[2]['context']['names']=[dict(name,name='Лида',quote='Лида!')]
+        part=q.report_readings(rows[:1],pages)
+        self.assertEqual(part[0]['reading']['linked_people'],[])
+        more=q.report_readings(rows[:2],pages)
+        self.assertEqual(more[0]['reading']['linked_people'][0]['number'],2)
+        self.assertEqual(more[1]['reading']['linked_people'],[])
+        whole=q.report_readings(rows,pages)
+        self.assertEqual(whole[0]['reading']['linked_people'],[])
+        self.assertTrue(whole[0]['reading']['name_conflicts'])
+        self.assertEqual(whole[0]['reading']['synopsis'],'Visitor')
+        self.assertNotIn('reading',rows[0])
+
+    def test_story_flags_visible_unlinked_actor_even_when_colour_passes(self):
+        actor=dict(candidate='short_hair',match='',evidence='angle changed')
+        ctx=dict(observations=[dict(owner='short hair')],plan_checks=[dict(reply=dict(owners=[actor]))])
+        item=dict(context=ctx)
+        row=dict(vision=dict(status='ok'),decisions=[])
+        self.assertTrue(q.needs_review(item,row))
+        self.assertEqual(q.unresolved_people(item)[0]['evidence'],'angle changed')
+        actor['match']='lead'
+        self.assertTrue(q.needs_review(item,row))
+        ctx['observations']=[dict(owner='Lead')]
+        self.assertFalse(q.needs_review(item,row))
+        actor['match']=''
+        ctx['observations']=[]
+        self.assertFalse(q.needs_review(item,row))
+
     def test_balloon_clipped_by_the_page_edge(self):
         scan=np.full((640,490),131,'uint8')
         cv2.ellipse(scan,(66,179),(91,96),0,0,360,0,-1)
@@ -366,3 +413,12 @@ class Audit(unittest.TestCase):
         q.review(self.base,[0])
         self.assertTrue(moss_shelf.has_quality_report(self.base))
         self.assertFalse(moss_shelf.has_quality_report(bp.edition_folder('Test','B')))
+        page=bp.catalog(self.base)[0]
+        versions=[dict(pair=True)]
+        scans=[dict(scan=page['scan'])]
+        moss_shelf.add_checked(self.base,scans,versions)
+        self.assertTrue(versions[0]['checked'].is_file())
+        versions[0]['checked-remake'].write_bytes(b'invalid')
+        fresh=[dict(pair=True)]
+        moss_shelf.add_checked(self.base,scans,fresh)
+        self.assertEqual(fresh,[dict(pair=True)])

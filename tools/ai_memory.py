@@ -46,6 +46,7 @@ def snapshot(base, pages=None):
         records.append(dict(number=page['scan']['position']+1,name=page['name'],scan=page['scan']['sha256'],
                             provider=ctx.get('provider','archive'),cover=page['cover'],
                             synopsis=ctx.get('synopsis',''),panels=ctx.get('panels',''),
+                            names=ctx.get('names',[]),event=ctx.get('event',''),
                             story=ctx.get('story',''),palette=ctx.get('palette',''),
                             observations=ctx.get('observations',[]),uncertain=ctx.get('uncertain',''),
                             wardrobe=ctx.get('wardrobe',[]),overview=ctx.get('overview',''),
@@ -58,7 +59,13 @@ def snapshot(base, pages=None):
     flags=bp.attention(base)
     if flags:
         result['attention']=list(flags.values())
-    result['palette_index']=context.palette(records,max((p['number'] for p in records),default=0)+1)
+    end=max((p['number'] for p in records),default=0)+1
+    result['palette_index']=context.palette(records,end)
+    if any(p['names'] for p in records):
+        # A local, rebuildable index for the reader. Never feed this completed
+        # index to the first reading of a page further back in the story.
+        index=narrative(records,end,bounded=False)
+        result['name_index']={k:index[k] for k in ('people','name_conflicts')}
     return result
 
 
@@ -96,7 +103,53 @@ def swatches(data):
     return out
 
 
-def compact(data,number,*,view=None):
+def narrative(rows,number,*,bounded=True):
+    """Rebuild from the matched receipts, not from stale indices or this chat."""
+    past=sorted((r for r in rows if r['number']<number),key=lambda r:r['number'])
+    evidence={}
+    last_seen={}
+    events=[]
+    for row in past:
+        n=row['number']
+        text=row.get('event') or row.get('synopsis','')
+        if text:
+            events.append(dict(number=n,event=text[:210]))
+        for obs in row.get('observations',[]):
+            last_seen[context.key(obs['owner'])]=n
+        for mention in row.get('names',[]):
+            who=context.key(mention['owner'])
+            if not who or who=='scene' or last_seen.get(who)!=n:
+                continue
+            names=evidence.setdefault(who,{})
+            normal=context.key(mention['name']).replace('ё','е')
+            names.setdefault(normal,dict(owner=mention['owner'],name=mention['name'],
+                number=n,panel=mention['panel'],quote=mention['quote'][:100],
+                evidence=mention['evidence'][:120],source='page_reading'))
+    people=[]
+    conflicts=[]
+    by_name={}
+    for who,names in evidence.items():
+        for normal in names:
+            by_name.setdefault(normal,[]).append(who)
+    for who,names in sorted(evidence.items(),key=lambda pair:-last_seen[pair[0]]):
+        others=sorted({other for n in names for other in by_name[n] if other!=who})
+        if len(names)==1 and not others:
+            people.append(dict(next(iter(names.values())),last_seen=last_seen[who]))
+        else:
+            conflicts.append(dict(owner=who,other_owners=others[:4],
+                                  readings=[dict(name=v['name'],number=v['number'])
+                                            for v in list(names.values())[:4]]))
+    if not bounded:
+        return dict(events=events,people=people,name_conflicts=conflicts)
+    # Keep every short chapter. For longer works sample the arc including
+    # the opening, always retaining the last six transitions intact.
+    if len(events)>20:
+        early=events[:-6]
+        events=[early[round(i*(len(early)-1)/13)] for i in range(14)]+events[-6:]
+    return dict(events=events,people=people[:20],name_conflicts=conflicts[:8])
+
+
+def compact(data,number,*,view=None,review=False):
     """Bounded context for all transports, prioritising recent changes and the target."""
     rows=data['pages']
     nearby=sorted(rows,key=lambda r:(abs(r['number']-number),r['number']))[:ai.settings()['recent_pages']+1]
@@ -131,10 +184,18 @@ def compact(data,number,*,view=None):
     if sections:
         ordered=sorted(sections,key=lambda s:min(abs(n-number) for n in s['numbers']))
         summaries=list(dict.fromkeys([s['summary'][:540] for s in ordered[:3]]+summaries))
-    result=dict(nearby=near,story=summaries[:3],base_tones=palette['base_tones'][-36:],
+    result=dict(**narrative(rows,number),nearby=near,story=summaries[:3],base_tones=palette['base_tones'][-36:],
                 locations=palette['locations'][-16:],
                 outfit_examples=list(outfits.values())[-8:],
                 approved_local_changes=list(edits.values())[-16:])
+    if view or review:
+        # During Fix or a finished-book audit, a later line can resolve an
+        # earlier unnamed speaker. Keep the actual time of the reveal explicit.
+        owners={context.key(o['owner']) for r in rows if r['number']==number for o in r['observations']}
+        index=data.get('name_index',{})
+        if index and owners:
+            result['people']=[p for p in index['people'] if context.key(p['owner']) in owners][:20]
+            result['name_conflicts']=[p for p in index['name_conflicts'] if p['owner'] in owners][:8]
     pins=sorted(swatches(data),key=lambda p:abs(p['number']-number))
     if pins:
         result['book_swatches']=pins[:40]

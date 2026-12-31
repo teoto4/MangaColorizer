@@ -7,6 +7,8 @@ import uuid
 import ai_memory
 import book_context
 import ai_plan
+import plan_check
+import dialogue_detail
 import book_pairs as bp
 import manga_ai as ai
 import story_release as release
@@ -54,17 +56,77 @@ def wardrobe_window(record, number, cast, review='', limit=28):
 def describe(rows, index, selected, overview, record, provider, ask=None):
     transport=ask or ai.ask
     hints=[]
+    checks=[]
+    captions=[]
+    location=[]
+    section=next((x for x in overview if index+1 in x['numbers']),{})
+    def read(name,task,data,images):
+        if not location and name=='grok' and rows[index]['mode']!='preserve' and min(images[0].size)>=512:
+            location.append(plan_check.setting_check(images[0].convert('L'),
+                lambda payload,views:transport(name,'source_scene',payload,views)))
+        if location and location[0] and location[0]['reading']['evidence']:
+            data=dict(data,setting_check=location[0]['reading'],
+                      zone_guide=data['zone_guide']+plan_check.SETTING_NOTE)
+        if not captions:
+            captions.append(dialogue_detail.prepare(bp.ROOT,name,images))
+        if captions[0] and len(images)<4:
+            sheet,coords=captions[0]
+            data=dict(data,images=[*data['images'],dialogue_detail.LABEL],xy_1000=coords)
+            images=[*images,sheet]
+        return transport(name,task,data,images)
     def guided(name,task,data,images):
         review=data.get('review','')
         history=wardrobe_window(record,index+1,data['cast'],review)
+        if 'bare area needs' in review.lower():
+            hints.append('Поле bare заполняй только у видимой части тела с kind=body, '
+                         'известным владельцем и явно открытой зоной. Иначе оставь пустым.')
         if review and any(s in review.lower() for s in ('не поместил','сократи адреса','сократи названия')):
             hints.append('В английских at и where оставь по 1–3 слова, например left wrist, '
                          'right floor, upper right. При совпадении состояния и владельца '
                          'группируй парные детали одной вещи в кадре. Не сокращай ID и не '
                          'объединяй персонажей. Оставь все панели, границы и перемещения. '
                          'Подробности сохрани в evidence и в описании действия.')
-        return transport(name,task,dict(data,zone_guide=' '.join([ZONE_NOTE,*hints]),wardrobe=history),images)
+        answer=read(name,task,dict(data,zone_guide=' '.join([ZONE_NOTE,*hints]),wardrobe=history),images)
+        query=plan_check.questions(answer,data,section.get('cast'))
+        # A compiler retry can fix one field and introduce a different
+        # unclassified garment. Check that new plan too, at most once.
+        if query and (not checks or (len(checks)==1 and review and query['garments'])):
+            response,detail=plan_check.compare(query,images,
+                lambda payload,views:transport(name,'check_plan',payload,views))
+            checks.append(dict(task=fingerprint(ai.contract('check_plan')),reply=response,
+                               original=answer))
+            try:
+                resolved=plan_check.reconcile(answer,query,response)
+            except plan_check.UnclearGarment:
+                # The check was OK but the proposed object itself may not be
+                # clothing. Never infer worn from an unverified fragment.
+                resolved=None
+            if resolved is None or any(row['match'] for row in response['owners']):
+                # A different actor may invalidate a whole panel. Never paste
+                # a corrected synopsis over the previous material assignments.
+                recheck=dict(data,images=query['images'],wardrobe=history,zone_guide=ZONE_NOTE,
+                    scan_check=response,review=(
+                    'Перечитай исходную страницу с отдельным разбором scan_check. '
+                    'Перепроверь, кто кому отвечает и кто держит предмет. Согласуй synopsis, '
+                    'action, владельцев и цвета в каждом кадре. Выделяй кадры по границам '
+                    'рисунка. Предложенные связи используй только при совпадении примет. '
+                    'Не добавляй кадр для увеличенного фрагмента. Сверь общий план и фон, '
+                    'не объединяй людей из массовки и главную пару только по одежде. '
+                    'Видимая одежда требует worn, detached или состояния смещения. '
+                    'Если вещь не подтверждается, не назначай её по одному пятну. '
+                    'Опиши неясную границу в uncertain. Сохрани прямые обращения и имена.'))
+                return read(name,'page',recheck,detail)
+            return resolved
+        return answer
     ctx=ai_plan.analyze(rows,index,selected,overview,record,provider,ask=guided)
+    if checks:
+        ctx['plan_checks']=checks
+    if captions and captions[0]:
+        ctx['dialogue_detail']=dict(detector=dialogue_detail.DETECTOR,xy_1000=captions[0][1])
+    if location and location[0]:
+        ctx['setting_check']=location[0]
+    if provider=='grok':
+        ctx['assistant_profile']=ai.grok_transport.profile()
     return dict(ctx,zone_guide=' '.join([ZONE_NOTE,*hints]))
 
 
@@ -109,18 +171,45 @@ def render(job,row,ctx):
     return dict(file=raw.relative_to(bp.ROOT).as_posix(),sha256=info['sha256'])
 
 
-def produce(base,rows,selected,pending,provider,export,notify,stop):
+def supported(row):
+    if row['mode']=='oversize':
+        import large_native
+        return large_native.supported(row['scan']['size'])
+    return row['mode'] in ('native','preserve')
+
+
+def render_planned(job,row,ctx):
+    """One native recipe for the shelf and the ZIP batch."""
+    if row['mode']=='preserve':
+        return None
+    if row['mode']=='oversize':
+        import large_native
+        return large_native.render(job,row,ctx)
+    ensure(row['mode']=='native','Неизвестный режим скана.')
+    return render(job,row,ctx)
+
+
+def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=False):
+    """Optionally preflight the identical page plans without acquiring the GPU.
+
+    A draft has the same *textual* memory projection as a committed pair. It
+    stays private in Logs and is reused only when the real history matches.
+    """
     ai.check_provider(provider)
     cfg=ai.settings()
     label=ai.LABELS[provider]
     for i in selected:
         row=rows[i]
-        ensure(row['mode']!='oversize','Слишком большой скан. Разрешение не менялось.')
+        ensure(supported(row),'Слишком большой скан. Разрешение не менялось.')
         ensure(digest(local(bp.ROOT/'input',Path(row['scan']['file'])))==row['scan']['sha256'],
                'Изменился исходник. Обновите список.')
     key=fingerprint(dict(book=base.name,provider=provider,rows=[rows[j] for j in selected],
                          total=len(rows),policy=ai.contract('page'),overview=ai.contract('overview'),zones=ZONE_NOTE,
-                         implementation=[digest(Path(m.__file__)) for m in (ai_plan,ai_memory,ai_plan.direction)]))
+                         check=ai.contract('check_plan'),profile=ai.grok_transport.profile() if provider=='grok' else {},
+                         setting=ai.contract('source_scene') if provider=='grok' else {},
+                         reader=digest(Path(__file__)),details=dialogue_detail.available(bp.ROOT,provider),
+                         implementation=[digest(Path(m.__file__)) for m in
+                                         (ai_plan,ai_memory,ai_plan.direction,book_context,plan_check,dialogue_detail)]))
     job=local(release.ROOT/'Logs',Path('manga-ai',key))
     job.mkdir(exist_ok=True,parents=True)
     size=cfg['overview_group']
@@ -150,12 +239,13 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
             outline=book_context.save(base,rows,selected,overviews,provider)
         ai_memory.rebuild(base)
         eligible=list(selected)
+        staged=bp.catalog(base) if plan_only else None
         for i in pending:
             if stop():
                 return True
             notify('message',f'{label} · панели, персонажи и палитра · лист {i+1}')
             # Include text from previous pairs of this book only if their originals still match.
-            rec=ai_memory.snapshot(base)
+            rec=ai_memory.snapshot(base,pages=staged)
             rec['pages']=[p for p in rec['pages'] if 1<=p['number']<=len(rows)
                           and rows[p['number']-1]['scan']['sha256']==p['scan']]
             if outline:
@@ -163,6 +253,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
             else:
                 rec.pop('outline',None)
             rec.pop('palette_index',None)
+            rec.pop('name_index',None)
             plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
             try:
                 ctx=cached(plan,lambda:describe(rows,i,eligible,overviews,rec,provider))
@@ -177,10 +268,20 @@ def produce(base,rows,selected,pending,provider,export,notify,stop):
                 notify('withheld',item)
                 continue
             ai.validate(ctx['analysis'],ai.SCHEMAS['page'])
+            ensure(ctx['provider']==provider and ctx['policy']==fingerprint(ai.contract('page'))
+                   and ctx['analysis']['status']=='ok','План не соответствует выбранному помощнику или правилам.')
             if stop():
                 return True
-            notify('message',f'MOSS · цвет в исходном размере · лист {i+1}')
-            raw=render(job,rows[i],ctx)
+            mode=rows[i]['mode']
+            if staged is not None:
+                scan=rows[i]['scan']
+                staged.append(dict(name=scan['name'],scan=scan,context=ctx,cover=mode=='preserve'))
+                staged.sort(key=lambda p:p['scan']['position'])
+                continue
+            if mode!='preserve':
+                method='по частям без уменьшения' if mode=='oversize' else 'в исходном размере'
+                notify('message',f'MOSS · цвет {method} · лист {i+1}')
+            raw=render_planned(job,rows[i],ctx)
             notify('message',f'Собираю Original и Remake · лист {i+1}')
             export(i,raw,ctx)
     return False

@@ -9,6 +9,27 @@ import threading
 
 EXE = Path(__file__).resolve().parents[1]/'engine/grok/bin/grok.exe'
 HIDE = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+MODEL = 'grok-4.7'
+EFFORT = 'xhigh'
+
+
+def profile():
+    return dict(model=MODEL,reasoning_effort=EFFORT)
+
+
+def configure(session,call):
+    """The CLI effort flag alone can leave a new ACP session at High."""
+    state=session
+    for seq,(key,value) in enumerate(profile().items(),start=10):
+        opts={x['id']:x for x in state.get('configOptions',[])}
+        if opts.get(key,{}).get('currentValue')==value:
+            continue
+        if value not in {opt.get('value') for opt in opts.get(key,{}).get('options',[])}:
+            raise ValueError(f'Grok Build не предлагает {value}. Скан не отправлен.')
+        state=call(seq,'session/set_config_option',sessionId=session['sessionId'],configId=key,value=value)
+    current={x['id']:x.get('currentValue') for x in state.get('configOptions',[])}
+    if any(current.get(k)!=v for k,v in profile().items()):
+        raise ValueError('Grok Build не подтвердил модель и усилия. Скан не отправлен.')
 
 
 def environment():
@@ -47,7 +68,13 @@ def conversation(p,d,files,prompt):
             if 'method' in m:
                 if 'id' in m:
                     if m['method']=='session/request_permission':
-                        write(id=m['id'],result={'outcome':{'outcome':'cancelled'}})
+                        # A cancellation ends the entire ACP turn. Reject only the
+                        # tool, letting the model finish on the inline images.
+                        option=next((x.get('optionId') for x in m.get('params',{}).get('options',[])
+                                     if x.get('kind')=='reject_once'),None)
+                        outcome=({'outcome':'selected','optionId':option}
+                                 if option else {'outcome':'cancelled'})
+                        write(id=m['id'],result={'outcome':outcome})
                     else:
                         write(id=m['id'],error={'code':-32601,'message':'Unavailable'})
                 if m['method']=='session/update':
@@ -66,24 +93,33 @@ def conversation(p,d,files,prompt):
     if not caps['agentCapabilities'].get('promptCapabilities',{}).get('image'):
         raise ValueError('Для этого клиента Grok не подтверждён ввод изображений.')
     session=call(2,'session/new',cwd=str(d),mcpServers=[])
-    payload=[dict(type='text',text=prompt)]
+    configure(session,call)
+    chunks.clear()
+    payload=[]
     for name in files:
         payload.append(dict(type='image',mimeType='image/png',
                             data=base64.b64encode((d/name).read_bytes()).decode('ascii')))
+    payload.append(dict(type='text',text=(
+        'Входные изображения уже вложены в это сообщение в заданном порядке. '
+        'Никакого задания по коду или файлам нет. Не используй инструменты, консоль, '
+        'поиск или файловую систему. Ответь только одним JSON без вступления и отчётов.\n'+prompt)))
     reply=call(3,'session/prompt',sessionId=session['sessionId'],prompt=payload)
     if reply.get('stopReason')!='end_turn':
-        raise ValueError('Grok не закончил ответ. Результат не принят.')
+        reason=reply.get('stopReason')
+        hint={'cancelled':'сеанс прерван','max_tokens':'достигнут лимит ответа',
+              'max_turn_requests':'исчерпан лимит запросов','refusal':'отказ'}.get(reason,'неполный ответ')
+        raise ValueError('Grok не закончил ответ ('+hint+'). Результат не принят.')
     return parse(''.join(chunks))
 
 
 def request(d,files,prompt,cfg):
     if not authenticated():
         raise ValueError('Войдите в Grok Build через Grok-Login.cmd.')
-    cmd=[str(EXE),'--no-auto-update','--no-memory','--no-subagents','--disable-web-search',
+    cmd=[str(EXE),'--no-auto-update','--model',MODEL,'--no-memory','--no-subagents','--disable-web-search',
          '--permission-mode','dontAsk','--tools','none','agent','stdio']
     with subprocess.Popen(cmd,cwd=d,env=environment(),stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL,creationflags=HIDE) as p:
-        timer=threading.Timer(cfg['timeout_seconds'],p.kill)
+        timer=threading.Timer(min(900,2*cfg['timeout_seconds']),p.kill)
         timer.start()
         try:
             return conversation(p,d,files,prompt)

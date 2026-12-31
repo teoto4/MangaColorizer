@@ -145,7 +145,7 @@ def description(item,memory,peers):
                for o in observations if o['kind']=='fluid' and
                book_context.key(o['part']) in book_context.AMBIGUOUS_FLUIDS]
     return dict(number=num,peers=[p['scan']['position']+1 for p in peers],material_checks=revisit,
-                memory=ai_memory.compact(memory,num),observations=objects,
+                memory=ai_memory.compact(memory,num,review=True),observations=objects,
                 synopsis=ctx.get('synopsis',''),frames=ctx.get('panels',''),
                 uncertain=ctx.get('uncertain',''),moss=ctx.get('prompt',''),
                 prior_wardrobe=next((p['wardrobe'] for p in reversed(memory['pages'])
@@ -361,7 +361,11 @@ def review_materials(item,memory,gray,views,guard,findings,provider,cache,*,peer
 def review_page(base,item,pages,memory,provider,cache):
     gray,views,guard,locked = layers(base,item)
     target = dict(views)
-    target['Original'],released,printing = recover_print(item,gray,views,guard,locked)
+    if item['cover']:
+        released=np.zeros_like(guard)
+        printing=dict(version=ink_guard.VERSION,changed=0,regions=[],reason='colour original')
+    else:
+        target['Original'],released,printing = recover_print(item,gray,views,guard,locked)
     record = dict(version=VERSION,name=item['name'],scan=item['scan']['sha256'],
                   page=item['scan']['position']+1,source={v:item[v] for v in bp.VIEWS},
                   prompt=coverage(item['context']),printing=printing,decisions=[],
@@ -430,9 +434,98 @@ def load_page(dest,item):
     return row
 
 
-def publish_report(base,manifest,rows):
+def unresolved_people(item):
+    """Keep ambiguous identities visible even if both proposed tones match."""
+    ctx=item['context']
+    visible={book_context.key(o['owner']) for o in ctx.get('observations',[])}
+    return [dict(candidate=a['candidate'],evidence=a['evidence'],proposed=a['match'])
+            for check in ctx.get('plan_checks',[]) for a in check['reply']['owners']
+            if book_context.key(a['candidate']) in visible]
+
+
+def needs_review(item,record):
+    return (record['vision']['status'] in ('uncertain','refused') or
+            any(a['state']=='review' for a in record['decisions']) or
+            bool(unresolved_people(item)) or
+            bool(item['context'].get('name_check',{}).get('unresolved')) or
+            bool(item['context'].get('render',{}).get('review')))
+
+
+def verify_changes(base,dest,item,record):
+    """Re-open exported PNGs. A valid hash alone cannot verify the mask."""
+    gray,views,guard,locked=layers(base,item)
+    for view in bp.VIEWS:
+        def read(parent,mode):
+            return bp.pixels(child(child(parent,view),item['name']+'.png').read_bytes(),
+                             mode,item['scan']['size'])
+        diff=np.any(read(dest,'RGB')!=views[view],axis=2)
+        mask=read(child(dest,'Masks'),'L')>0
+        ensure(np.array_equal(diff,mask) and not (diff & locked).any() and
+               (ink_guard.respects_print(gray,guard,locked,diff) if view=='Original'
+                else not (diff & guard).any()) and
+               int(diff.sum())==record['receipts'][view]['changed'] and
+               (not item['cover'] or not diff.any()),'Нарушена защита рисунка или текста.')
+
+
+def colour_origins(observations,sources):
+    """Only show a link when the recorded source in this selection supports it."""
+    def identity(o):
+        owner=book_context.key(o['owner'])
+        location=book_context.key(o.get('location','')) if owner=='scene' else ''
+        return (owner,location,book_context.key(o['part']),o['kind'],o['tone'])
+    links={}
+    unresolved=0
+    for obj in observations:
+        n=obj.get('prior_number')
+        if not n:
+            continue
+        signature=identity(obj)
+        matches=[o for o in sources.get(n,[]) if identity(o)==signature]
+        if not matches:
+            unresolved+=1
+            continue
+        item=links.setdefault((n,signature),dict(number=n,owner=obj['owner'],part=obj['part'],
+            location=signature[1],tone=obj['tone'],panels=[],
+            source_panels=sorted({m['panel'] for m in matches})))
+        item['panels'].append(obj['panel'])
+    return dict(total=len(observations),prior=sum(len(p['panels']) for p in links.values()),
+                links=list(links.values()),unresolved=unresolved)
+
+
+def report_readings(rows,pages):
+    # Page notes are a read-only projection of the selected receipts. Never
+    # rewrite the signed audit or attach the rest of the book to a partial run.
+    by_name={p['name']:p for p in pages}
+    sources=[dict(number=row['page'],names=by_name[row['name']]['context'].get('names',[]),
+                  observations=by_name[row['name']]['context'].get('observations',[]))
+             for row in rows if row['name'] in by_name]
+    index=ai_memory.narrative(sources,max((p['number'] for p in sources),default=0)+1,bounded=False)
+    observed={s['number']:s['observations'] for s in sources}
+    shown=[]
+    for row in rows:
+        page=by_name.get(row['name'])
+        if page:
+            ctx=page['context']
+            visible={book_context.key(o['owner']) for o in ctx.get('observations',[])}
+            direct=ctx.get('names',[])
+            mentioned={book_context.key(p['owner']) for p in direct}
+            found=[p for p in index['people'] if book_context.key(p['owner']) in visible-mentioned]
+            conflicts=[p for p in index['name_conflicts'] if p['owner'] in visible]
+            row=dict(row,reading=dict(provider=ctx.get('provider',''),
+                setting=ctx.get('setting_check',{}).get('reading'),
+                address=ctx.get('name_check'),
+                colours=colour_origins(ctx.get('observations',[]),observed),
+                names=direct,linked_people=found,name_conflicts=conflicts,event=ctx.get('event',''),
+                synopsis=ctx.get('synopsis',''),uncertain=ctx.get('uncertain',''),
+                unresolved=unresolved_people(page)))
+        shown.append(row)
+    return shown
+
+
+def publish_report(base,manifest,rows,*,pages=()):
     template = Path(__file__).with_name('book_quality.html').read_text('utf8')
-    data = json.dumps(dict(**manifest,results=rows),ensure_ascii=False).replace('<',r'\u003c')
+    shown=report_readings(rows,pages)
+    data = json.dumps(dict(**manifest,results=shown),ensure_ascii=False).replace('<',r'\u003c')
     code = template.replace('/*RESULT*/null',data).encode('utf8')
     dest=child(child(base,'Quality'),manifest['run'])
     # Keep a browsable report for each run even if a later check uses a subset
@@ -465,10 +558,14 @@ def review(base,indices,*,provider=None,notify=lambda *a:None,stop=lambda:False)
                     patches=[ink_guard.VERSION,quality_patch.VERSION,peer_color.VERSION],
                     sources=[fingerprint(p) for p in pages],memory=fingerprint(memory) if provider else '',
                     total=len(pages),withheld=[v['name'] for v in bp.attention(base).values()])
+    if provider=='grok':
+        manifest['assistant_profile']=ai.grok_transport.profile()
     tag = fingerprint(manifest)[:20]
     dest = child(child(base,'Quality'),tag)
     dest.mkdir(parents=True,exist_ok=True)
     cache = child(bp.ROOT/'Logs','reading-audit')
+    if provider=='grok':
+        cache=child(cache,fingerprint(manifest['assistant_profile']))
     manifest['run'] = tag
     done = []
     with story_release.lock(child(base,'Quality')):
@@ -485,9 +582,18 @@ def review(base,indices,*,provider=None,notify=lambda *a:None,stop=lambda:False)
                 row,views,masks = review_page(base,p,pages,memory,provider,cache)
                 save_page(dest,row,views,masks,base)
                 row = load_page(dest,p)
+            verify_changes(base,dest,p,row)
             done.append(row)
-            publish_report(base,manifest,done)
+            publish_report(base,manifest,done,pages=pages)
+        if len(done)==len(pages):
+            pointer=child(child(base,'Quality'),'latest.json')
+            if pointer.exists():
+                ensure(json.loads(pointer.read_bytes()).get('version')=='review-link/1',
+                       'Файл latest.json уже занят. Проверка сохранена в отчёте.')
+            bp.atomic(pointer,bp.serialize(dict(version='review-link/1',run=tag,
+                      pages=[p['scan']['position'] for p in pages])))
     return dict(run=tag,total=len(pages),checked=len(done),paused=len(done)<len(pages),
+                review_pages=[p['scan']['position']+1 for p,r in zip(pages,done) if needs_review(p,r)],
                 adjusted=sum(any(c['changed'] for c in r['receipts'].values()) for r in done),
                 patches=sum(x['state']=='accepted' for r in done for x in r['decisions']),
                 printed=sum(r['printing']['changed']>0 for r in done),

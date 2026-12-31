@@ -123,10 +123,11 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <section class="card"><span class="smallcap">Один проход · две версии</span><h2>Original + Remake</h2>
 <p><b>Original</b> сохраняет линии скана. <b>Remake</b> показывает рисунок и свет MOSS. Готовые пары используются повторно.</p>
 <label class="engine" for="provider">Разбор и палитра <span id="providerStatus" class="muted"></span></label>
-<select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok Build · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
+<select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok 4.7 · XHigh · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
 <p id="privacy"></p>
 <label class="engine" for="quality">После раскраски</label>
 <select id="quality" style="width:100%;padding:8px">
+ <option value="auto" selected>С помощником для новой раскраски</option>
  <option value="print">Проверить поля текста на ПК</option>
  <option value="visual">Поля, материалы и цвет · с помощником</option>
  <option value="off">Без дополнительной проверки</option>
@@ -147,19 +148,27 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 </aside></div>
 <dialog id="finish" aria-labelledby="finishTitle">
 <h2 id="finishTitle">Какие страницы проверить?</h2>
-<p>Обе версии сохранены. Отметьте страницы для Fix или продолжайте чтение. Открытие редактора ничего не отправляет.</p>
+<p>Отметьте страницы для Fix или продолжайте чтение. Копии ✓ включают результат проверки. Fix работает с исходной парой и сохраняет свои копии отдельно.</p>
 <div id="checkPages"></div>
 <div class="pair"><button id="later">Позже</button><button id="finishAudit" hidden>Контроль цвета ↗</button><button class="primary" id="toFix" disabled>Открыть Fix</button></div>
 </dialog>
 <script src="provider-ui.js"></script>
 <script>
 const $=id=>document.getElementById(id)
-const labels={source:'Скан',pair:'Original',remake:'Remake',original:'RAW · архив',consistent:'Consistent',pure:'Pure MOSS'}
+const labels={source:'Скан',checked:'Original ✓','checked-remake':'Remake ✓',pair:'Original',remake:'Remake',original:'RAW · архив',consistent:'Consistent',pure:'Pure MOSS'}
 const modes=['pair','consistent','pure']
 let data={pages:[],task:{phase:'idle'},groups:[]},picked=new Set(),at=0,view='source',loading=false,timer=0
 const running=()=>data.task.phase==='running'
 const busy=()=>loading||running()
-const usable=p=>p.kind!=='oversize'&&!p.attention
+const usable=p=>p.supported!==false&&!p.attention
+function auditMode(){
+ const mode=$('quality').value
+ if(mode!=='auto')return mode
+ return Array.from(picked).some(i=>!data.pages[i].views.includes('pair')&&data.pages[i].kind!=='preserve')?'visual':'off'
+}
+function resultView(i){
+ return data.task.mode==='pair'&&data.pages[i]?.views.includes('checked')?'checked':data.task.mode
+}
 const available=p=>p.ready||p.kind==='preserve'
 const imageUrl=(i,v,kind)=>['image',data.key,i,v,kind].join('/')
 async function api(route,fields){
@@ -189,10 +198,11 @@ function updateButtons(){
  $('provider').disabled=busy()
  $('quality').disabled=busy()
  $('auditOpen').hidden=!data.has_audit&&!data.task.audit
- $('auditHint').textContent=$('quality').value==='visual'?'Помощник получит выбранные сканы, обе версии, соседей из выбора и выдержку из памяти книги. В том числе при проверке готовых пар. Правки сохраняются отдельно.':
- $('quality').value==='print'?'Проверка локальная. Копии с правками сохраняются отдельно.':''
+ const audit=auditMode()
+ $('auditHint').textContent=audit==='visual'?'Помощник получит все выбранные сканы, обе версии, соседей из выбора и выдержку из памяти книги. После проверки откроются копии с отметкой ✓. Исходная пара сохранится.':
+ audit==='print'?'Проверка локальная. Копии с правками сохраняются отдельно.':n===paired&&n?'Готовые пары не отправляются. Для нового разбора выбери проверку с помощником.':''
  $('pair').textContent=n&&n===paired?'Проверить готовые пары':'Собрать обе версии'+(n>1?' · '+n:'')
- if(n===paired&&n&&$('quality').value==='visual')$('pair').textContent='Проверить с помощником · '+n
+ if(n&&audit==='visual')$('pair').textContent=(n===paired?'Проверить':'Собрать и проверить')+' · '+$('provider').selectedOptions[0].textContent.split(' · ')[0]+' · '+n
  $('studio').disabled=busy()||!data.pages[at]?.views.includes('pair')
  $('consistent').disabled=$('pure').disabled=blocked||!!missing
  $('actionHint').textContent=!n?'Отметь нужные страницы.':n===paired?'Обе версии уже есть. Повторный запуск проверит файлы без генерации.':list.every(p=>p.kind==='preserve')?'Цветные страницы сохраняются без изменения цвета.':'Сохранение в Result / Books / '+folder+'. У дополнительных режимов отдельный кэш.'
@@ -207,9 +217,9 @@ function updateButtons(){
   nodes[i].classList.toggle('current',i===at)
   const tag=nodes[i].querySelector('.tag')
   const p=data.pages[i]
-  tag.textContent=p.attention?'Пропуск':p.kind==='oversize'?'Размер':p.kind==='preserve'?'Цвет':p.ready?'RAW':''
+  tag.textContent=p.attention?'Пропуск':!p.supported?'Размер':p.views.includes('checked')?'✓':p.kind==='oversize'?'По частям':p.kind==='preserve'?'Цвет':p.ready?'RAW':''
   tag.title=p.attention||''
-  tag.classList.toggle('skip',p.kind==='oversize'||!!p.attention)
+  tag.classList.toggle('skip',!usable(p))
   tag.hidden=!tag.textContent
  }
 }
@@ -260,10 +270,11 @@ function draw(){
  }
  if(view!=='source'&&!p.views.includes(view))view='source'
  $('filename').textContent=p.name
- $('size').textContent=p.size.join(' × ')+' px  ·  '+(p.kind==='oversize'?'Размер вне диапазона':p.kind==='preserve'?'Цветной оригинал':labels[view])
+ $('size').textContent=p.size.join(' × ')+' px  ·  '+(!p.supported?'Размер вне диапазона':p.kind==='preserve'?'Цветной оригинал':labels[view])+(p.kind==='oversize'&&p.supported?' · По частям без уменьшения':'')
+ $('studio').title='Fix редактирует исходную пару отдельно от проверенных копий ✓'
  if(p.attention)$('size').textContent='Пропуск · '+p.attention
  for(const [key,name] of Object.entries(labels)){
-  if(key==='original'&&!p.views.includes(key))continue
+  if((key==='original'||key.startsWith('checked'))&&!p.views.includes(key))continue
   const b=document.createElement('button')
   b.textContent=name
   b.setAttribute('aria-pressed',String(key===view))
@@ -368,7 +379,10 @@ function statusBar(){
  task.stopping&&running()?'Сохраняю завершённые страницы.':task.message+step
  if(task.alternate)$('message').textContent+=' Предыдущие файлы сохранены. Новая копия в Versions.'
  if(task.skipped?.length)$('message').textContent='Готово '+task.count+' из '+task.ids.length+'. Пропущено '+task.skipped.join(', ')+'. Открой лист с отметкой, чтобы узнать причину.'
- if(task.audit)$('message').textContent+=' Проверено '+task.audit.checked+', листов с правками '+task.audit.adjusted+'. '+(task.warning||'')
+ if(task.audit){
+  const flagged=task.audit.review_pages||[]
+  $('message').textContent+=' Проверено '+task.audit.checked+', листов с правками '+task.audit.adjusted+'. '+(flagged.length?'Проверь листы '+flagged.join(', ')+'. ':'')+(task.warning||'')
+ }
 }
 function schedule(){
  clearTimeout(timer)
@@ -383,7 +397,7 @@ async function poll(){
   data=fresh
   notice()
   if(!running()&&data.task.last!==undefined){
-   view=data.task.mode
+   view=resultView(at)
    $('art').removeAttribute('src')
    move(data.task.ids.includes(at)&&data.pages[at].views.includes(view)?at:data.task.last,false)
   }else{draw();updateButtons()}
@@ -409,9 +423,10 @@ function offerFix(){
  }
  for(const i of done){
   const label=document.createElement('label'),img=new Image(),c=document.createElement('input')
-  img.loading='lazy';img.alt='';img.src=imageUrl(i,'pair','thumb')
+  const flag=t.audit?.review_pages?.includes(i+1)
+  img.loading='lazy';img.alt='';img.src=imageUrl(i,resultView(i),'thumb')
   c.type='checkbox';c.value=data.pages[i].name.replace(/\.[^.]+$/,'');c.onchange=changed
-  label.append(img,c,document.createTextNode(c.value));box.append(label)
+  label.append(img,c,document.createTextNode(c.value+(flag?' · проверить':'')));box.append(label)
  }
  changed()
  $('later').onclick=()=>$('finish').close()
@@ -451,7 +466,7 @@ async function run(mode){
  resetReceipt('')
  loading=true
  updateButtons()
- try{data=await api('start',{mode,ids:Array.from(picked),provider:$('provider').value,quality:mode==='pair'?$('quality').value:'off'})}catch(err){failed(err)}
+ try{data=await api('start',{mode,ids:Array.from(picked),provider:$('provider').value,quality:mode==='pair'?auditMode():'off'})}catch(err){failed(err)}
  finally{loading=false;draw();statusBar();updateButtons();schedule()}
 }
 $('quality').onchange=updateButtons
@@ -478,14 +493,14 @@ $('books').onchange=e=>choose(e.target.value)
 $('refresh').onclick=()=>choose(null)
 $('prev').onclick=()=>move(at-1)
 $('next').onclick=()=>move(at+1)
-$('results').onclick=()=>{view=data.task.mode;move(data.task.last,false)}
+$('results').onclick=()=>{view=resultView(data.task.last);move(data.task.last,false)}
 $('folder').onclick=()=>api('folder',{index:at,view:view==='source'?data.pages[at].views[0]:view}).catch(failed)
 $('pause').onclick=async()=>{
  if(!running())return
  try{data=await api('pause',{});statusBar();schedule()}catch(err){failed(err)}
 }
 for(const mode of modes)$(mode).onclick=()=>run(mode)
-$('studio').onclick=()=>window.open('studio/'+data.key+'/#'+encodeURIComponent(data.pages[at].name.replace(/\.[^.]+$/,''))+'/'+(view==='remake'?'Remake':'Original'),'_blank','noopener')
+$('studio').onclick=()=>window.open('studio/'+data.key+'/#'+encodeURIComponent(data.pages[at].name.replace(/\.[^.]+$/,''))+'/'+(view.endsWith('remake')?'Remake':'Original'),'_blank','noopener')
 document.addEventListener('keydown',e=>{
  if(e.target.matches('input,select')||e.ctrlKey||e.altKey||e.metaKey)return
  if(e.key==='ArrowLeft')move(at-1)
@@ -499,7 +514,7 @@ async function init(){
    at=data.task.ids?.[0]??0
    if(['done','paused'].includes(data.task.phase)&&data.task.last!==undefined){
     if(!data.pages[at]?.views.includes(data.task.mode))at=data.task.last
-    view=data.task.mode
+    view=resultView(at)
    }
    picked=new Set(data.task.ids||[at].filter(i=>data.pages[i]&&usable(data.pages[i])))
    renderBook();schedule()

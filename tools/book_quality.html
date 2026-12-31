@@ -97,6 +97,79 @@ function redraw(keepZoom=false){
   row.printing.regions.forEach((g,i)=>zoomLink(info,'Поле '+(i+1),g.box,false))
   if(row.edge_pixels)add(info,'p','После визуальной проверки по контуру восстановлено ещё '+row.edge_pixels+' пикс. у краёв текста. Замечания помощника относятся к первой проверке.')
  }
+ const reading=row.reading
+ if(reading){
+  if(reading.event)add(info,'p',reading.event)
+  if(reading.setting){
+   const env=add(info,'details','')
+   add(env,'summary','Обстановка по исходному скану')
+   add(env,'p',reading.setting.setting)
+   for(const e of reading.setting.evidence)add(env,'p',e.where+' · '+e.visible+' → '+e.meaning)
+   if(reading.setting.uncertain)add(env,'small',reading.setting.uncertain)
+  }
+  const colours=reading.colours
+  if(colours?.total){
+   const links=add(info,'details','')
+   add(links,'summary','Откуда взяты цвета · '+colours.prior+' из '+colours.total)
+   add(links,'small','Показаны совпадения владельца, материала и тона в плане книги. Повторы считаются по кадрам. Свет и результат MOSS могут менять видимый оттенок.')
+   for(const c of colours.links){
+    const item=add(links,'article','')
+    add(item,'strong',(c.location||c.owner)+' · '+c.part+' · '+c.tone)
+    add(item,'p','Здесь в кадрах '+c.panels.join(', '))
+    const source=rows.findIndex(x=>x.page===c.number)
+    if(source>=0)add(item,'button','Лист '+rows[source].name+' · кадры '+c.source_panels.join(', ')+' ↗').onclick=()=>move(source)
+   }
+   if(colours.unresolved)add(links,'small','Источник вне выборки или не подтверждён для '+colours.unresolved+' назначений.')
+  }
+  if(reading.address){
+   const unresolved=reading.address.unresolved
+   if(unresolved.length){
+    add(info,'h2','Проверить адресата','check')
+    for(const a of unresolved)add(info,'p',a.name+' · ранее '+a.earlier+' · другое прочтение '+a.candidate)
+    add(info,'small','Возможны тёзки или ошибка чтения. Имя само по себе не переносит палитру.')
+   }else if(reading.address.rechecked)add(info,'small','После повторного разбора адресат совпал с прежней записью.')
+  }
+  for(const conflict of reading.name_conflicts||[]){
+   add(info,'h2','Проверить имя · '+conflict.owner,'check')
+   add(info,'p',conflict.readings.map(x=>x.name+' · стр. '+x.number).join(' / '))
+   if(conflict.other_owners.length)add(info,'small','Имя встречается также у '+conflict.other_owners.join(', '))
+  }
+  if(reading.names?.length||reading.linked_people?.length){
+   const names=add(info,'details','')
+   add(names,'summary','Имена и их источники')
+   for(const p of [...reading.names,...reading.linked_people]){
+    const item=add(names,'article','')
+    add(item,'strong',p.name+' · '+p.owner)
+    const n=p.number||row.page
+    const source=rows.findIndex(x=>x.page===n)
+    if(n>row.page)add(item,'small','Имя прочитано позднее в этой книге.')
+    const place=(source<0?'Страница №'+n:'Лист '+rows[source].name)+' · кадр '+p.panel
+    if(source>=0&&source!==at)add(item,'button',place+' ↗').onclick=()=>move(source)
+    else add(item,'small',place)
+    add(item,'p','«'+p.quote+'»')
+    add(item,'small',p.evidence)
+   }
+   add(names,'small','Помощник мог ошибиться при чтении реплики. Повтор имени по памяти не считается ещё одним источником.')
+  }
+  for(const person of reading.unresolved){
+   add(info,'h2','Сверить персонажа · '+person.candidate,'check')
+   add(info,'small',person.proposed?'При сверке предложена связь с '+person.proposed+', но в итоговом плане осталось отдельное обозначение.':
+       'Помощник не связал персонажа с прежними записями. Возможны новый герой или смена ракурса.')
+   add(info,'p',person.evidence)
+  }
+  if(reading.synopsis||reading.uncertain){
+   const context=add(info,'details','')
+   add(context,'summary','Сюжет по страницам · версия помощника')
+   for(const [i,p] of rows.entries()){
+    if(!p.reading?.synopsis&&i!==at)continue
+    const node=add(context,'article','')
+    if(i===at)add(node,'strong','Лист '+p.name+' · '+reading.provider,'ok')
+    else add(node,'button','Лист '+p.name+' ↗').onclick=()=>move(i)
+    add(node,'p',p.reading?.synopsis||'')
+    if(i===at&&reading.uncertain)add(node,'small',reading.uncertain)
+   }
+  }
+ }
  const v=row.vision
  add(info,'h2','Проверка по рисунку')
  if(v.status==='ok'){
