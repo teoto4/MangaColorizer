@@ -59,6 +59,21 @@ class Adjacent(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.lookup()
 
+    def test_scene_object_needs_the_same_verified_location(self):
+        self.note['owner']='scene'
+        self.obj.update(owner='scene',location='workshop',place_evidence='tile wall')
+        with self.assertRaises(ValueError):
+            self.lookup()
+        target=dict(self.obj,location='kitchen')
+        self.this['context']['observations'].append(target)
+        with self.assertRaises(ValueError):
+            self.lookup()
+        target['location']='workshop'
+        self.assertEqual(self.lookup()['number'],3)
+        target['place_evidence']=''
+        with self.assertRaises(ValueError):
+            self.lookup()
+
     def test_hue_and_mask_checks(self):
         answer=self.lookup()
         self.assertEqual(answer['number'],3)

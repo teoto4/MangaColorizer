@@ -11,7 +11,7 @@ from mip.cloth_book import child, ensure
 from mip.runtime import fingerprint
 from mip import fix_patch as fx, quality_patch
 
-VERSION = 'reading-peer/2'
+VERSION = 'reading-peer/3'
 
 
 def agrees(sample, expected):
@@ -29,7 +29,7 @@ def eligible(note):
     return (note['certainty']=='high' and note['issue'] in {'missed','wrong_tone','material'}
             and note['kind'] in {'clothing','object','metal','hair'}
             and not note['sample_2d'] and re.fullmatch(r'#[0-9a-fA-F]{6}',note['color'])
-            and note['panel']>0 and context.key(note['owner']) not in {'','scene','unknown'}
+            and note['panel']>0 and context.key(note['owner']) not in {'','unknown'}
             and note['part'].strip() and note['evidence'].strip())
 
 
@@ -43,6 +43,16 @@ def match(item,peers,note):
     owner,part=instance(note)
     same=[o for o in item['context']['observations'] if o['panel']==note['panel']
           and context.key(o['owner'])==owner]
+    location=''
+    if owner=='scene':
+        # A recurrent prop needs an explicit identity in both frames and
+        # an evidenced place. "Scene" on its own is never an owner.
+        same=[o for o in same if instance(o)==(owner,part)]
+        ensure(len(same)==1 and same[0]['kind']=='prop' and same[0]['state'] in ('visible','partial')
+               and same[0]['evidence'].strip() and note['kind'] in {'metal','object'},
+               'Неоднозначный предмет обстановки.')
+        location=context.key(context.place(same[0]))
+        ensure(location,'Не установлено место действия.')
     timelines={o.get('timeline','') for o in same}
     ensure(len(timelines)==1 and '' not in timelines,'Не определён владелец в этом кадре.')
     types={'clothing':{'garment'},'object':{'prop'},'metal':{'garment','prop'},'hair':{'body'}}
@@ -56,6 +66,8 @@ def match(item,peers,note):
                     or o['state'] not in ('visible','partial','worn','pulled_aside')):
                 continue
             if note['kind']=='hair' and 'hair' not in part.split():
+                continue
+            if location and (context.key(context.place(o))!=location or o['kind']!='prop'):
                 continue
             matches.append((p,o))
     known=[o for o in same if instance(o)==(owner,part)]
