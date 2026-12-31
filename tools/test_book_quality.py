@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -18,6 +19,39 @@ from mip import ink_guard,quality_patch
 
 
 class Print(unittest.TestCase):
+    def test_sky_between_two_speech_balloon_lobes(self):
+        scan=np.full((640,490),109,'uint8')
+        # A single detector box over two balloons and a printed diagonal.
+        for x,y in [(204,186),(141,289)]:
+            cv2.ellipse(scan,(x,y),(53,76),0,0,360,0,-1)
+            cv2.ellipse(scan,(x,y),(50,73),0,0,360,255,-1)
+        for x,y in [(204,186),(141,289)]:
+            for dx in range(-27,28,12):
+                for dy in (-30,-6,16):
+                    cv2.rectangle(scan,(x+dx,y+dy),(x+dx+6,y+dy+12),10,-1)
+        cv2.line(scan,(86,131),(132,201),12,2)
+        guard=np.zeros_like(scan,bool)
+        guard[138:332,95:238]=True
+        lock=np.zeros_like(guard)
+        donor=np.full((*scan.shape,3),(28,55,104),'uint8')
+        current=donor.copy()
+        current[guard]=scan[guard,None]
+        result,diff,proof=ink_guard.restore(scan,current,donor,guard,lock)
+        self.assertTrue(diff[176,109])
+        self.assertTrue(np.all(result[176,109]==donor[176,109]))
+        self.assertGreater(proof['exterior'],100)
+        self.assertFalse((diff&((scan!=109)|~guard)).any())
+        self.assertTrue(ink_guard.respects_print(scan,guard,lock,diff))
+        bad=diff.copy()
+        bad[156,177]=True
+        self.assertFalse(ink_guard.respects_print(scan,guard,lock,bad))
+        lock[176,109]=True
+        self.assertFalse(ink_guard.respects_print(scan,guard,lock,diff))
+        self.assertFalse(ink_guard.restore(scan,current,donor,guard,lock)[1].any())
+        no_type=scan.copy()
+        no_type[scan==10]=255
+        self.assertFalse(ink_guard.speech_regions(no_type,guard,np.zeros_like(guard))[1].any())
+
     def test_open_background_not_text(self):
         scan = np.full((220,230),205,'uint8')
         # A hollow white glyph, a period and a hard polygon intersect a gray box.

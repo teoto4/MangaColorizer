@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-VERSION = 'ink-guard/3'
+VERSION = 'ink-guard/5'
 
 
 def _spread(m, radius):
@@ -47,6 +47,8 @@ def restore(scan, current, donor, guard, locked):
     fixed = permanent(scan, guard, locked)
     if any(im.shape != scan.shape+(3,) or im.dtype != np.uint8 for im in (current,donor)):
         raise ValueError('Для проверки нужны совмещённые страницы одного размера.')
+    inside,fill_outside=outside_colour(scan,current,donor,guard,locked)
+    fixed |= inside
     permitted = guard & ~fixed & (np.ptp(current,axis=2) <= 1)
     result = current.copy()
     chroma = np.ptp(donor,axis=2)
@@ -97,5 +99,122 @@ def restore(scan, current, donor, guard, locked):
     actual = np.any(current != result,axis=2)
     if (actual & (~guard | fixed)).any():
         raise ValueError('Изменились буквы или рисунок вне зоны проверки.')
+    extra=fill_outside & ~actual
+    result[extra]=donor[extra]
+    actual=np.any(current!=result,axis=2)
+    if np.any(extra & (inside|locked|~guard)) or not respects_print(scan,guard,locked,actual):
+        raise ValueError('Не подтверждена граница облачка.')
     return result,actual,dict(version=VERSION,regions=regions,changed=int(actual.sum()),
-                              protected=int(fixed.sum()))
+                              protected=int((fixed & ~fill_outside).sum()), exterior=int((extra&actual).sum()))
+
+
+def speech_regions(scan,guard,locked):
+    """Distinguish a closed white speech balloon from the rectangular text detector."""
+    h,w=scan.shape
+    if scan.dtype!=np.uint8 or scan.ndim!=2 or any(m.shape!=scan.shape or m.dtype!=np.bool_ for m in (guard,locked)):
+        raise ValueError('Несовместимые маски печати.')
+    inside=np.zeros_like(guard)
+    outside=np.zeros_like(guard)
+    count,boxes,stats,_=cv2.connectedComponentsWithStats(guard.astype('uint8'),connectivity=4)
+    if count<=1:
+        return inside,outside
+    # Trace the paper on the complete page. Clipping it at the text rectangle
+    # would invent a straight balloon edge right through adjacent artwork.
+    total,labels,paper,_=cv2.connectedComponentsWithStats((scan>=212).astype('uint8'),connectivity=4)
+    seen={}
+    for i in range(1,count):
+        x,y,bw,bh,area=map(int,stats[i])
+        if area<1800 or area>.13*scan.size or area<.95*bw*bh:
+            continue
+        box=np.s_[y:y+bh,x:x+bw]
+        region=boxes[box]==i
+        sizes=np.bincount(labels[box][region],minlength=total)
+        cover=np.zeros_like(region)
+        letters=0
+        for j in np.flatnonzero(sizes>=max(400,area*.06)):
+            if not j:
+                continue
+            u,v,a,b,n=map(int,paper[j])
+            if not (u>0 and v>0 and u+a<w and v+b<h and sizes[j]>=.25*n and n<.21*scan.size):
+                continue
+            if j not in seen:
+                mask=(labels[v:v+b,u:u+a]==j).astype('uint8')
+                cs,links=cv2.findContours(mask,cv2.RETR_CCOMP,cv2.CHAIN_APPROX_SIMPLE)
+                solid=np.zeros_like(mask)
+                holes=0
+                for c,parent in zip(cs,links[0,:,3]):
+                    if parent<0:
+                        cv2.drawContours(solid,[c],-1,1,-1)
+                        continue
+                    cx,cy,cw,ch=cv2.boundingRect(c)
+                    if 5<=ch<=b*.44 and 2<=cw<=a*.54 and 9<=cv2.contourArea(c)<=n*.048:
+                        tile=scan[v+cy:v+cy+ch,u+cx:u+cx+cw]
+                        if (tile<92).sum()>=4:
+                            holes+=1
+                seen[j]=(solid,holes)
+            solid,holes=seen[j]
+            if holes<5 or sizes[j]<.14*area:
+                continue
+            left,top,right,bottom=max(x,u),max(y,v),min(x+bw,u+a),min(y+bh,v+b)
+            cover[top-y:bottom-y,left-x:right-x] |= solid[top-v:bottom-v,left-u:right-u]>0
+            letters+=holes
+        if letters<8 or (cover & region).sum()<area*.49:
+            continue
+        protected=_spread(cover,2)
+        inside[box] |= region & protected
+        if not locked[box][region].any():
+            outside[box] |= region & ~protected
+    # Never release the ink of another letter, the edge of its stroke or a
+    # translated/censored pixel. Only continuous halftone may be dark blue.
+    minimum=cv2.erode(scan,np.ones((5,5),'uint8'))
+    outside &= (scan>122) | ((scan>=83)&(minimum>=60))
+    outside &= ~locked
+    return inside,outside
+
+
+def outside_colour(scan,current,donor,guard,locked):
+    """Follow a coloured edge from outside an OCR box around its real white balloon."""
+    inside,exterior=speech_regions(scan,guard,locked)
+    if not exterior.any():
+        return inside,exterior
+    raw=np.ptp(donor,axis=2)
+    seed=~guard & (np.ptp(current,axis=2)>=12) & (cv2.absdiff(current,donor).max(axis=2)<=14)
+    near=_spread(seed,4)
+    possible=exterior & (np.ptp(current,axis=2)<=1) & (raw>=6)
+    count,labels,st,_=cv2.connectedComponentsWithStats(possible.astype('uint8'),connectivity=4)
+    contacts=np.bincount(labels[near & (raw>=13)],minlength=count)
+    sizes=st[:,cv2.CC_STAT_AREA]
+    vivid=np.bincount(labels[raw>=14],minlength=count)
+    valid=(sizes>=32)&(vivid>=.38*sizes)&(contacts>=6)
+    valid[0]=False
+    fill=valid[labels]
+    # A thin strip between the bubble and a strap can be enclosed on all
+    # sides. It must be large, uniform in colour and touch the bubble contour.
+    touch=np.bincount(labels[_spread(inside,2)],minlength=count)
+    for i in np.flatnonzero((~valid)&(sizes>=240)&(vivid>.88*sizes)&(touch>=12)):
+        if not i:
+            continue
+        x,y,w,h,area=map(int,st[i])
+        box=np.s_[y:y+h,x:x+w]
+        piece=(labels[box]==i)
+        if area<.25*w*h or area>scan.size*.008:
+            continue
+        swatch=donor[box][piece].astype('f')
+        pigment=swatch-swatch.mean(axis=1,keepdims=True)
+        if np.percentile(np.linalg.norm(pigment-np.median(pigment,axis=0),axis=1),95)>22:
+            continue
+        ring=_spread(piece,2)&~piece
+        if ((scan[box]>225)&ring).sum()>.57*ring.sum():
+            continue
+        fill[box]|=piece
+    return inside,fill
+
+
+def respects_print(scan,guard,locked,diff):
+    if np.any(diff & locked):
+        return False
+    dark=diff & guard & (scan<=122)
+    if not (diff & guard).any():
+        return True
+    inside,outside=speech_regions(scan,guard,locked)
+    return not np.any(dark & ~outside) and not np.any(diff & inside)

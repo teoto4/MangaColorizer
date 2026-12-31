@@ -271,7 +271,6 @@ def render_book(base, job, rows, *, notify=print, stop=lambda:False):
 
 def audit_book(base, job, rows, *, provider, notify=print, stop=lambda:False):
     import book_quality as quality
-    import numpy as np
     manifest=sr.read(job/'rendered.json')
     pages=bp.catalog(base,verify=True)
     ensure(manifest['book']==base.name and [r['scan'] for r in rows]==[p['scan'] for p in pages]
@@ -281,8 +280,25 @@ def audit_book(base, job, rows, *, provider, notify=print, stop=lambda:False):
                            notify=lambda event,s:notify(s),stop=stop)
     if checked['paused']:
         return None
-    ensure(checked['checked']==len(rows),'Не завершена проверка книги.')
-    dest=base/'Quality'/checked['run']
+    return verify_audit(base,job,rows,pages,checked)
+
+
+def verify_audit(base,job,rows,pages,checked):
+    """Verify all masks before signing, including a print-only revision of a reviewed book."""
+    import book_quality as quality
+    from mip import ink_guard
+    import numpy as np
+    expected=[fingerprint(p) for p in pages]
+    saved=sr.read(job/'rendered.json')
+    ensure(saved['book']==base.name and saved['pages']==expected,'Состав выпуска изменился.')
+    ensure(pages==bp.catalog(base,verify=True) and [p['scan'] for p in pages]==[r['scan'] for r in rows]
+           and not bp.attention(base) and not (base/'Fixed').exists(),'Изменился состав проверяемой книги.')
+    ensure(checked['checked']==checked['total']==len(rows) and not checked['paused'],'Не завершена проверка книги.')
+    dest=child(base/'Quality',checked['run'])
+    run=sr.read(dest/'run.json')
+    ensure(run.pop('run')==checked['run']==fingerprint(run)[:20] and run['book']==base.name
+           and run['sources']==expected and not run['withheld'] and run['total']==len(rows),
+           'Проверка не относится ко всей книге.')
     review=[]
     for i, page in enumerate(pages):
         name=page['name']
@@ -299,7 +315,8 @@ def audit_book(base, job, rows, *, provider, notify=print, stop=lambda:False):
             diff=np.any(read(dest,'RGB')!=views[view],axis=2)
             mask=read(dest/'Masks','L')>0
             ensure(np.array_equal(diff,mask) and not (diff & locked).any() and
-                   not (diff & guard & ((gray<=122) if view=='Original' else True)).any() and
+                   (ink_guard.respects_print(gray,guard,locked,diff) if view=='Original'
+                    else not (diff & guard).any()) and
                    int(diff.sum())==result['receipts'][view]['changed'] and
                    (not page['cover'] or not diff.any()),'Нарушена защита рисунка или текста.')
     checked['review_pages']=review

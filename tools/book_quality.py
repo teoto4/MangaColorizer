@@ -97,7 +97,7 @@ def recover_print(item,gray,rgb,guard,locked):
     if (item.get('cover') or item.get('raw_size')!=item['scan']['size']
             or item.get('algorithm')!=ink_color.VERSION):
         return unchanged('incompatible')
-    check = guard & ~locked & (gray > 122) & (np.ptp(rgb['Remake'],axis=2) >= 13)
+    check = guard & ~locked & (gray >= 83) & (np.ptp(rgb['Remake'],axis=2) >= 13)
     if check.sum()<24:
         return unchanged('neutral')
     raw = bp.pixels(bp.read_ref(item['raw']),'RGB',item['scan']['size'])
@@ -391,7 +391,7 @@ def review_page(base,item,pages,memory,provider,cache):
         ensure(np.array_equal(diff,changes[v]) and not (diff & locked).any(),
                'Не подтверждены границы исправления.')
         if v=='Original':
-            ensure(not (diff & guard & (gray<=122)).any(),'Затронута печать.')
+            ensure(ink_guard.respects_print(gray,guard,locked,diff),'Затронута печать.')
         record['receipts'][v] = dict(changed=int(diff.sum()),outside=int((diff & ~changes[v]).sum()),
                                       locked=int((diff & locked).sum()))
     return record,target,changes

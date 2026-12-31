@@ -87,7 +87,7 @@ def printed_island(current,scan,guard,locked,note,segment=_segment):
     """
     require(note['issue']=='missed' and note['sample_2d'] and note['kind'] in
             ('skin','hair','clothing','object'),'Нужен образец того же материала вне печати.')
-    frozen=ink_guard.permanent(scan,guard,locked)
+    frozen=ink_guard.permanent(scan,guard,locked)|ink_guard.speech_regions(scan,guard,locked)[0]
     (x,y),box,_,sample,_=anchor(note,current,frozen)
     l,t,r,b=box
     sx,sy=sample
