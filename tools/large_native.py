@@ -168,6 +168,11 @@ def _run(job, row, ctx, generate):
                and ('A' not in im.getbands() or im.getchannel('A').getextrema() == (255, 255))
                and not is_coloured(np.asarray(im.convert('RGB'))), 'Нужен непрозрачный серый скан.')
         gray = np.asarray(im.convert('L'))
+    if 'restoration' in ctx:
+        import scan_restore
+        cleaned,mask = scan_restore.read_cache(scan,ctx['restoration'])
+        scan_restore.check_bounds(scan,data,cleaned,mask)
+        gray = bp.pixels(cleaned,'L',scan['size'])
     boxes, overlap = partition(gray)
     plan = dict(version=VERSION, scan=scan, source=bp.sha(_png(gray)), prompt=fingerprint(prompt),
                 boxes=boxes, overlap=overlap, code=release.code(), driver=digest(Path(__file__)))

@@ -1,0 +1,5 @@
+{
+  "detector.onnx": "78760b67b3ed4c19ba6608d8c08b5f091630b89b1d08f91a56ee839e2a6d4345",
+  "lama-manga.onnx": "4512adab295ee5a5e02ccd1bdf8d45dccbac88309d9cff1532ffd5de876f02a4",
+  "moss_i2i_decensor_v2.safetensors": "03079f964e75377a32e4b1f796cbec54c40fbf005b34ed2fde0fcd64d87c20f9"
+}

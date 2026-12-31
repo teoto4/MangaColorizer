@@ -162,6 +162,12 @@ def render(job,row,ctx):
     n=scan['position']+1
     item=dict(sha256=scan['sha256'],prompt=ctx['prompt'],index=n,action='color')
     path=local(bp.ROOT/'input',Path(scan['file']))
+    if 'restoration' in ctx:
+        import scan_restore
+        record=ctx['restoration']
+        scan_restore.read_cache(scan,record)
+        path=scan_restore.folder(record['key'])/'restored.png'
+        item.update(sha256=record['restored'],restoration=record['key'])
     prepared=release.scan(path,job/'scans'/f'{n:03}.png',item)
     log=job/f'{n:03}-{uuid.uuid4().hex}.log'
     # The existing GPU worker deduplicates by the complete native recipe, not filename.
@@ -187,6 +193,9 @@ def render_planned(job,row,ctx):
         return None
     if 'prompt_plan' in ctx:
         ai_plan.priority.verify(ctx)
+    if 'restoration' in ctx:
+        job=local(job,Path('restored',ctx['restoration']['key']))
+        job.mkdir(exist_ok=True,parents=True)
     if row['mode']=='oversize':
         import large_native
         return large_native.render(job,row,ctx)
@@ -194,7 +203,7 @@ def render_planned(job,row,ctx):
     return render(job,row,ctx)
 
 
-def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=False):
+def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=False,restore='off'):
     """Optionally preflight the identical page plans without acquiring the GPU.
 
     A draft has the same *textual* memory projection as a committed pair. It
@@ -287,6 +296,9 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 staged.sort(key=lambda p:p['scan']['position'])
                 continue
             if mode!='preserve':
+                if restore!='off':
+                    import scan_restore
+                    ctx['restoration']=scan_restore.prepare(rows[i]['scan'],restore,notify)
                 method='по частям без уменьшения' if mode=='oversize' else 'в исходном размере'
                 notify('message',f'MOSS · цвет {method} · лист {i+1}')
             raw=render_planned(job,rows[i],ctx)

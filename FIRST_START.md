@@ -1,5 +1,17 @@
 # Первый запуск на другом компьютере
 
+### Необязательная подготовка скана в Start
+
+При выключенном переключателе восстановления дополнительные веса не требуются. Для включения поместите в `models/scan-restoration` три проверенных файла. Имена и SHA-256 перечислены в [Config/scan-restore.json](Config/scan-restore.json).
+
+| Имя на диске | Источник |
+|---|---|
+| detector.onnx | [Mask R-CNN, сборка 268](https://huggingface.co/vadik82/censor-mrcnn-onnx) |
+| lama-manga.onnx | [Manga-LaMa ONNX](https://huggingface.co/mayocream/lama-manga-onnx) |
+| moss_i2i_decensor_v2.safetensors | [MOSS I2I, каталог decensor](https://huggingface.co/sorryhyun/MOSS-I2I-LORAs/tree/48594019073ceb7fcf1cca3ce6a0c84e6eee545e/decensor) |
+
+Детектору и Manga-LaMa нужен ONNX Runtime на CPU. Для MOSS v2 требуются стандартная база MOSS, её энкодер, VAE и рабочее окружение Studio с CUDA. Перед загрузкой модель проверяет наличие более 11 950 МиБ свободной видеопамяти. Условия использования и ограничения приведены в [технологическом обзоре](TECHNOLOGY_RADAR.md). Если файлы отсутствуют, приложение сообщит об этом. Автоматического скачивания нет.
+
 Начните с чистой копии кода для Windows x64. Для удобства подойдёт папка `C:\MangaColorizer`. Понадобятся Git, PowerShell, curl.exe, совместимая с используемой сборкой PyTorch видеокарта и свободное место для архивов, среды и весов. Проверка 23 ГиБ в Restore-Studio относится только к одной части установки. Файлы MOSS занимают дополнительное место.
 
 ## Установка

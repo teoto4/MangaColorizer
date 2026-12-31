@@ -90,6 +90,8 @@ def layers(base,item):
     shape = scan['size']
     source = {'file':'input/'+scan['file'],'sha256':scan['sha256']}
     gray = bp.pixels(bp.read_ref(source,('input',)),'L',shape)
+    if 'restoration' in item['context']:
+        gray = bp.pixels(bp.restored_path(base,name).read_bytes(),'L',shape)
     rgb = {v:bp.pixels(child(child(base,v),name+'.png').read_bytes(),'RGB',shape) for v in bp.VIEWS}
     guard = bp.pixels(child(child(base,'.pages'),name+'.png').read_bytes(),'L',shape)>0
     protect = np.zeros_like(guard)

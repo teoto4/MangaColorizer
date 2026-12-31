@@ -25,6 +25,7 @@ from moss_author_set import read
 MODES = editions.EDITIONS
 PAIRED = {'pair':'Original','remake':'Remake'}
 CHECKED = {'checked':'Original','checked-remake':'Remake'}
+EXTRA = {'restored','mask','alt-pair','alt-remake','alt-restored','alt-mask'}
 TEMPLATE = Path(__file__).with_name('moss_shelf.html')
 
 
@@ -56,7 +57,24 @@ def add_checked(base,rows,versions):
         return
 
 
-def existing(book,rows,*,edition=None):
+def page_views(base,item,paths,details,alternate=False):
+    stem=item['name']
+    prefix='alt-' if alternate else ''
+    for key in EXTRA:
+        if key.startswith('alt-')==alternate:
+            paths.pop(key,None)
+    paths.update({prefix+k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
+    record=item['context'].get('restoration')
+    if not alternate:
+        details['repaint']=pairs.can_repaint(item)
+    if record:
+        paths[prefix+'restored']=pairs.restored_path(base,stem)
+        paths[prefix+'mask']=pairs.restored_path(base,stem,True)
+    details[prefix+'restore']=dict(mode=record['plan']['mode'],pixels=record['pixels'],
+                                   changed=record['changed']) if record else None
+
+
+def existing(book,rows,*,edition=None,details=None):
     """Report available files for this edition only. The worker rechecks the full chain."""
     adapter=editions.app.ADAPTER/'author.json'
     profile = digest(adapter) if adapter.is_file() else '0'*64
@@ -81,8 +99,12 @@ def existing(book,rows,*,edition=None):
         for i,row in enumerate(rows):
             try:
                 stem = row['scan']['name']
-                pairs.read_page(base,stem,row['scan'])
-                versions[i].update({k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
+                item=pairs.read_page(base,stem,row['scan'])
+                info=details[i] if details is not None else {}
+                page_views(base,item,versions[i],info)
+                latest=pairs.latest_version(base,row['scan'])
+                if latest:
+                    page_views(*latest,versions[i],info,True)
             except (TypeError,KeyError,ValueError,OSError):
                 continue
         if (base/'Quality/latest.json').is_file():
@@ -126,6 +148,7 @@ class Session:
         self.rows = []
         self.ready = set()
         self.paths = []
+        self.details = []
         self.book = None
         self.edition = ''
         self.withheld = {}
@@ -144,7 +167,8 @@ class Session:
                         pages=[dict(name=Path(item['scan']['file']).name,size=item['scan']['size'],
                                     attention=self.withheld.get(i,{}).get('reason',''),
                                     kind=item['mode'],supported=ai_color.supported(item),
-                                    ready=i in self.ready,views=list(self.paths[i]))
+                                    ready=i in self.ready,views=list(self.paths[i]),
+                                    **(self.details[i] if i<len(self.details) else {}))
                                for i,item in enumerate(self.rows)])
 
     def choose(self,book=None):
@@ -164,9 +188,11 @@ class Session:
             # Keep previews, Fix and any running job on the edition this tab opened.
             edition = pairs.current_edition(book)
             withheld = pairs.attention(pairs.edition_folder(book,edition),rows)
-            ready,paths = existing(book,rows,edition=edition)
+            details=[{} for _ in rows]
+            ready,paths = existing(book,rows,edition=edition,details=details)
             with self.lock:
                 self.book,self.rows,self.ready,self.paths = book,rows,ready,paths
+                self.details=details
                 self.edition = edition
                 self.withheld = withheld
                 self.key = secrets.token_hex(10)
@@ -188,6 +214,10 @@ class Session:
         if view in CHECKED:
             ensure(view in self.paths[i],'Проверенная копия пока недоступна.')
             return local(child(pairs.edition_folder(self.book,self.edition),'Quality'),self.paths[i][view])
+        if view in EXTRA:
+            ensure(view in self.paths[i],'Дополнительная версия пока недоступна.')
+            base=pairs.edition_folder(self.book,self.edition)
+            return local(child(base,'Versions' if view.startswith('alt-') else 'Restored'),self.paths[i][view])
         if view=='source':
             image = child(child(ROOT/'input',self.book),Path(self.rows[i]['scan']['file']).name)
             ensure(digest(image)==self.rows[i]['scan']['sha256'],'Исходник изменился. Обновите список.')
@@ -220,7 +250,7 @@ class Session:
     def reveal(self,key,i,view):
         with self.lock:
             path = self.path(key,i,view)
-            ensure(view in MODES or view in PAIRED or view in CHECKED,'Выберите готовую страницу.')
+            ensure(view in MODES or view in PAIRED or view in CHECKED or view in EXTRA,'Выберите готовую страницу.')
             os.startfile(path.parent)
 
     def studio(self,key):
@@ -233,7 +263,7 @@ class Session:
                 self.editors[key] = Studio(pairs.edition_folder(self.book,self.edition))
             return self.editors[key]
 
-    def start(self,key,mode,ids,provider=None,quality='off'):
+    def start(self,key,mode,ids,provider=None,quality='off',restore='off'):
         import ai_color
         with self.lock:
             self.check(key)
@@ -243,18 +273,23 @@ class Session:
                 import manga_ai
                 manga_ai.check_provider(provider)
             ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
-            ensure((mode in MODES or mode=='pair') and type(ids) is list and ids and len(ids)<=len(self.rows) and
+            ensure(restore=='off' or (mode=='pair' and restore=='auto' and provider) or
+                   (mode=='alt-pair' and restore in ('auto','moss-black')),'Неверный режим восстановления.')
+            ensure((mode in MODES or mode in ('pair','alt-pair')) and type(ids) is list and ids and len(ids)<=len(self.rows) and
                    all(type(i) is int and 0<=i<len(self.rows) and
                        (self.rows[i]['mode']!='oversize' or
-                        (mode=='pair' and provider and ai_color.supported(self.rows[i])))
+                        ((mode=='alt-pair' or (mode=='pair' and provider)) and ai_color.supported(self.rows[i])))
                        for i in ids) and len(ids)==len(set(ids)),'Неверный выбор страниц.')
             ensure(not set(ids).intersection(self.withheld),'Лист оставлен без обработки. Проверьте отметку в книге.')
-            if mode not in ('original','pair'):
+            if mode=='alt-pair':
+                ensure(len(ids)==1 and 'pair' in self.paths[ids[0]] and self.details[ids[0]].get('repaint'),
+                       'Выберите один готовый лист с сохранённым планом.')
+            if mode not in ('original','pair','alt-pair'):
                 ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
                        'Нужен кэш MOSS + Fan для выбранных страниц.')
             self.stop.clear()
             self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,provider=provider,quality=quality,
-                             message='Сверяю исходники',step=None,stopping=False)
+                             restore=restore,message='Сверяю исходники',step=None,stopping=False)
             self.worker = threading.Thread(target=self.process,args=(mode,sorted(ids)),daemon=False)
             self.worker.start()
             return self.snapshot()
@@ -270,7 +305,8 @@ class Session:
                 stem = self.rows[i]['scan']['name']
                 if 'pair' not in self.paths[i]:
                     self.editors.pop(self.key,None)
-                self.paths[i].update({k:child(child(base,v),stem+'.png') for k,v in PAIRED.items()})
+                item=pairs.read_page(base,stem,self.rows[i]['scan'],verify=False)
+                page_views(base,item,self.paths[i],self.details[i])
                 if not self.task.get('provider') and not value['cached'] and self.rows[i]['mode']=='native':
                     self.ready.add(i)
                 self.task.update(count=self.task['count']+1,last=i,step=None)
@@ -301,9 +337,23 @@ class Session:
                 missing=ai_color.missing_runtime(ROOT)
                 ensure(not missing,'Для новой раскраски проверьте FIRST_START.md. Нет нужных файлов или неверный размер. '
                        +', '.join(missing)+'. Скан помощнику не отправлен.')
+                if self.task.get('restore','off')!='off':
+                    import scan_restore
+                    for model in (scan_restore.DETECTOR,scan_restore.LAMA,scan_restore.MOSS):
+                        scan_restore.model_file(model)
+            restore=self.task.get('restore','off')
+            if mode=='alt-pair':
+                index=ids[0]
+                base=pairs.edition_folder(self.book,self.edition)
+                dest,item=pairs.repaint(base,current[index],restore,self.notify)
+                with self.lock:
+                    page_views(dest,item,self.paths[index],self.details[index],True)
+                    self.task.update(count=1,last=index,phase='done',step=None,version=item['variant'])
+                return
             result = editions.run(self.book,current,ids,mode,resume=True,
                                   notify=self.notify,stop=self.stop.is_set,advisor=self.task.get('provider'),
-                                  edition=self.edition if mode=='pair' else None)
+                                  edition=self.edition if mode=='pair' else None,
+                                  **({'restore':restore} if restore!='off' else {}))
             quality = self.task.get('quality','off')
             available = [i for i in ids if i not in result['skipped']]
             if quality!='off' and not result['paused'] and available and not self.stop.is_set():
@@ -415,7 +465,10 @@ def server(session,standalone=None):
                     if req['mode']=='pair':
                         import manga_ai
                         provider=manga_ai.check_provider(req.get('provider'))
-                        return self.send(session.start(req['key'],'pair',req['ids'],provider,req.get('quality','off')))
+                        return self.send(session.start(req['key'],'pair',req['ids'],provider,req.get('quality','off'),
+                                                       req.get('restore','off')))
+                    if req['mode']=='alt-pair':
+                        return self.send(session.start(req['key'],'alt-pair',req['ids'],restore=req['restore']))
                     return self.send(session.start(req['key'],req['mode'],req['ids']))
                 if route=='pause':
                     return self.send(session.pause(req['key']))

@@ -641,6 +641,37 @@ class Workflow(unittest.TestCase):
         self.assertEqual(ai_plan.address_conflicts([dict(owner='ONE',name='мира',panel=1)],[p]),[])
         self.assertEqual(ai_plan.address_conflicts([dict(owner='two',name='Мила',panel=1)],[p]),[])
 
+    def test_restore_only_after_approved_plan_and_before_render(self):
+        import scan_restore
+        import scan_regions
+        (self.root/'engine').mkdir(exist_ok=True)
+        (self.root/'engine/restore_moss.py').touch()
+        calls=[]
+        def ask(provider,task,data,imgs):
+            if task=='overview':
+                return dict(status='ok',reason='',summary='book',cast=[],continuity='')
+            calls.append('analysis')
+            return answer(surface())
+        def predict(session,gray):
+            calls.append('detect')
+            return []
+        def render(job,row,ctx):
+            calls.append('render')
+            self.assertEqual(ctx['analysis']['status'],'ok')
+            self.assertEqual(ctx['restoration']['plan']['mode'],'auto')
+            return self.raw
+        with (patch.object(ai,'ask',side_effect=ask),
+              patch.object(ai_color,'render',side_effect=render),
+              patch.object(scan_restore,'settings',return_value={}),
+              patch.object(scan_restore,'model_file'),
+              patch.object(scan_regions,'model'),
+              patch.object(scan_regions,'predict',side_effect=predict)):
+            for mode in ('auto','off'):
+                result=moss_editions.run(self.book,self.rows,[0],'pair',advisor='codex',restore=mode)
+                self.assertEqual(len(result['files']),1)
+        self.assertEqual(calls,['analysis','detect','render'])
+        self.assertEqual(bp.read_page(self.base,'1')['context']['restoration']['changed'],0)
+
     def test_directed_pair_uses_cache_and_never_advises_on_read(self):
         def ask(provider,task,data,imgs):
             if task=='overview':

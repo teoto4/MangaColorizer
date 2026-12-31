@@ -127,7 +127,13 @@ def scan(p, out, item):
         if np.mean((a.max(2)-a.min(2))>=18) > .10:
             raise ValueError('Check color original '+p.name)
         b=io.BytesIO()
-        im.convert('L').save(b,format='PNG')
+        metadata = {}
+        if item.get('restoration'):
+            from PIL.PngImagePlugin import PngInfo
+            info = PngInfo()
+            info.add_text('MangaColorizer.restore',item['restoration'])
+            metadata['pnginfo'] = info
+        im.convert('L').save(b,format='PNG',**metadata)
         exclusive(out,b.getvalue())
         row['scan']=digest(out)
         return row

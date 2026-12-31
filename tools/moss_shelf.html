@@ -95,6 +95,19 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 #checkPages img{width:100%;display:block;object-fit:contain;height:120px;margin-bottom:5px}
 #checkPages input{vertical-align:middle;margin:2px 6px 2px 0;accent-color:#ffc189}
 #finish .pair{display:flex;gap:10px}#finish button{width:auto;padding:10px 16px}
+#restoreBox,#repeatBox{border:1px solid #675149;border-radius:11px;padding:12px;background:#1a181b;margin:14px 0}
+#restoreBox:has(input:checked),#repeatBox{border-color:#37695f;background:#152523}
+#restoreBox p,#repeatBox p{font-size:13px;line-height:1.45;margin:7px 0 0;color:#c4c6cf}
+#restoreBox label{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;cursor:pointer}
+#restore{appearance:none;flex:none;width:36px;height:21px;min-height:0;border:0;border-radius:13px;padding:3px;margin:0;background:#555460;cursor:pointer}
+#restore::after{content:'';display:block;background:white;width:15px;height:15px;border-radius:50%}
+#restore:checked{background:#318575}#restore:checked::after{transform:translateX(15px)}
+#repeatMode{width:100%;margin:8px 0;padding:9px 5px}
+#repeatBox .smallcap{color:#92dfca}#repeatBox label{display:block;font-size:14px;margin-top:8px}
+#repeatBox button{border-color:#47786b;background:#22433c;color:#c5f8ee}
+#repeatBox button:enabled:hover{background:#315c51}
+#repeatBox button:disabled{opacity:.5}
+#restoreReport{color:#8edaca!important}
 </style></head>
 <body>
 <header><div class="brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M3 19V5l6 8 6-8v14M19 5v14"/><path d="M3 19l6-6 6 6"/></svg></div>MangaColorizer</div>
@@ -120,12 +133,29 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <div id="notice" role="alert" hidden></div>
 <div class="pair"><h2>Раскраска</h2><span class="muted" id="count"></span></div>
 <div id="progress" role="status" hidden><div class="pair"><strong id="phase"></strong><small id="score"></small></div><progress id="bar"></progress><p id="message"></p><button id="pause">Остановить после страницы</button><button id="results" hidden>Показать результат</button></div>
+<section id="repeatBox" hidden>
+<span class="smallcap">Отдельная копия · один лист</span>
+<label for="repeatMode" id="repeatTitle">Повторная раскраска</label>
+<select id="repeatMode">
+ <option value="moss-black">Чёрные полосы · MOSS v2</option>
+ <option value="auto">Авто · полосы Manga-LaMa</option>
+ <option value="off">Без снятия цензуры</option>
+</select>
+<button id="alt-pair">Перекрасить этот лист</button>
+<p id="repeatHint"></p>
+<p id="restoreReport" role="status"></p>
+</section>
 <section class="card"><span class="smallcap">Один проход · две версии</span><h2>Original + Remake</h2>
 <p><b>Original</b> сохраняет линии скана. <b>Remake</b> показывает рисунок и свет MOSS. Готовые пары используются повторно.</p>
 <p id="paletteInfo">Палитра B · HEX для новых страниц</p>
 <label class="engine" for="provider">Разбор и палитра <span id="providerStatus" class="muted"></span></label>
 <select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok 4.7 · XHigh · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
 <p id="privacy"></p>
+<div id="restoreBox">
+<label><input id="restore" type="checkbox" role="switch" aria-describedby="restoreHint">Снять цензуру до раскраски</label>
+<p id="restoreHint">Для новых рисованных страниц со взрослыми персонажами. Скан в Input не меняется.</p>
+<p id="restoreRules" hidden>Белые и чёрные полосы — Manga-LaMa. Мозаика — MOSS v2. Восстановление на ПК по маске. Под ней модель дорисует свой вариант. Готовые пары и цветные страницы сохраняются.</p>
+</div>
 <label class="engine" for="quality">После раскраски</label>
 <select id="quality" style="width:100%;padding:8px">
  <option value="auto" selected>С помощником для новой раскраски</option>
@@ -157,7 +187,8 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <script>
 const $=id=>document.getElementById(id)
 const labels={source:'Скан',checked:'Original ✓','checked-remake':'Remake ✓',pair:'Original',remake:'Remake',original:'RAW · архив',consistent:'Consistent',pure:'Pure MOSS'}
-const modes=['pair','consistent','pure']
+Object.assign(labels,{restored:'Восстановление',mask:'Маска','alt-pair':'Original · повтор','alt-remake':'Remake · повтор','alt-restored':'Восст. · повтор','alt-mask':'Маска · повтор'})
+const modes=['pair','consistent','pure','alt-pair']
 let data={pages:[],task:{phase:'idle'},groups:[]},picked=new Set(),at=0,view='source',loading=false,timer=0
 const running=()=>data.task.phase==='running'
 const busy=()=>loading||running()
@@ -185,7 +216,32 @@ function notice(msg=''){
 function failed(e){
  notice(e instanceof TypeError?'Нет связи с приложением. Проверь окно запуска и обнови вкладку.':e.message)
 }
+function refreshRestore(){
+ const page=data.pages[at]
+ $('restore').disabled=busy()
+ $('restoreRules').hidden=!$('restore').checked
+ $('repeatBox').hidden=!(page?.repaint&&usable(page))
+ if($('repeatBox').hidden)return
+ const menu=$('repeatMode'), current=page.restore?.mode||'off'
+ const id=data.key+'-'+at
+ if(menu.dataset.page!==id){
+  menu.dataset.page=id
+  menu.value=current==='auto'?'moss-black':'auto'
+ }
+ for(const option of menu.options)option.disabled=option.value===current
+ menu.disabled=busy()
+ $('repeatTitle').textContent=page.name+' · снятие цензуры'
+ $('alt-pair').disabled=busy()||menu.value===current
+ $('alt-pair').textContent='Перекрасить только '+page.name
+ const name={'auto':'Авто','moss-black':'Чёрные полосы через MOSS v2','off':'Без восстановления'}
+ $('repeatHint').textContent=(menu.value==='off'?'Исходный скан. ':'Белые полосы — Manga-LaMa, мозаика — MOSS v2. Только для рисунков взрослых. ')+'Программа возьмёт готовый план. Новая пара появится в Versions. Основная пара сохранится.'
+ const info=view.startsWith('alt-')?page['alt-restore']:page.restore
+ $('restoreReport').textContent=(view.startsWith('alt-')?'Повтор':'Основная пара')+' · '+name[info?.mode||'off']+
+  (info?(info.changed?' · '+Object.keys(info.pixels).filter(k=>info.pixels[k]).map(k=>({white:'белые полосы',black:'чёрные полосы',mosaic:'мозаика'})[k]).join(', '):' · участков не найдено'):'')
+ if(view==='mask'||view==='alt-mask')$('restoreReport').textContent+=' · На маске тёмно-серый означает белую полосу, светло-серый — чёрную, белый — мозаику. Чёрный фон остаётся без правок.'
+}
 function updateButtons(){
+ refreshRestore()
  for(const i of picked)if(!data.pages[i]||!usable(data.pages[i]))picked.delete(i)
  const folder=data.book+(data.edition?' · '+data.edition:'')
  const list=Array.from(picked).map(i=>data.pages[i])
@@ -255,6 +311,7 @@ $('verify').onclick=async()=>{
 }
 function draw(){
  const p=data.pages[at]
+ refreshRestore()
  resetReceipt(!loading&&!running()&&view==='original'&&p?.views.includes('original')?['proof',data.key,at].join('/'):'')
  $('views').replaceChildren()
  $('prev').disabled=!at
@@ -275,7 +332,7 @@ function draw(){
  $('studio').title='Fix редактирует исходную пару отдельно от проверенных копий ✓'
  if(p.attention)$('size').textContent='Пропуск · '+p.attention
  for(const [key,name] of Object.entries(labels)){
-  if((key==='original'||key.startsWith('checked'))&&!p.views.includes(key))continue
+  if((key==='original'||key.startsWith('checked')||key.startsWith('alt-')||key==='restored'||key==='mask')&&!p.views.includes(key))continue
   const b=document.createElement('button')
   b.textContent=name
   b.setAttribute('aria-pressed',String(key===view))
@@ -379,6 +436,7 @@ function statusBar(){
  task.phase==='paused'?'Готовые страницы сохранены. Повтори запуск, чтобы продолжить.':
  task.stopping&&running()?'Сохраняю завершённые страницы.':task.message+step
  if(task.alternate)$('message').textContent+=' Предыдущие файлы сохранены. Новая копия в Versions.'
+ if(task.mode==='alt-pair'&&task.phase==='done')$('message').textContent='Копия готова в Versions / '+task.version+'. Сравни вкладки Original и Original · повтор.'
  if(task.skipped?.length)$('message').textContent='Готово '+task.count+' из '+task.ids.length+'. Пропущено '+task.skipped.join(', ')+'. Открой лист с отметкой, чтобы узнать причину.'
  if(task.audit){
   const flagged=task.audit.review_pages||[]
@@ -467,10 +525,14 @@ async function run(mode){
  resetReceipt('')
  loading=true
  updateButtons()
- try{data=await api('start',{mode,ids:Array.from(picked),provider:$('provider').value,quality:mode==='pair'?auditMode():'off'})}catch(err){failed(err)}
+ const repeat=mode==='alt-pair'
+ const restore=repeat?$('repeatMode').value:mode==='pair'&&$('restore').checked?'auto':'off'
+ try{data=await api('start',{mode,ids:repeat?[at]:Array.from(picked),provider:$('provider').value,restore,quality:mode==='pair'?auditMode():'off'})}catch(err){failed(err)}
  finally{loading=false;draw();statusBar();updateButtons();schedule()}
 }
 $('quality').onchange=updateButtons
+$('restore').onchange=refreshRestore
+$('repeatMode').onchange=refreshRestore
 $('auditOpen').onclick=async()=>{try{await api('quality',{})}catch(e){notice(e.message)}}
 $('choose').onsubmit=e=>{
  e.preventDefault()

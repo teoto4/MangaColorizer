@@ -150,11 +150,25 @@ def detector():
     return layout.new_session()
 
 
+def restored_path(base,stem,mask=False):
+    dest=child(base,'Restored')
+    return child(child(dest,'Masks') if mask else dest,stem+'.png')
+
+
+def version_folder(base,version):
+    ensure(isinstance(version,str) and len(version)==12 and
+           all(c in '0123456789abcdef' for c in version),'Неверный номер версии.')
+    return child(child(base,'Versions'),version)
+
+
 def read_page(base, stem, scan=None, verify=True):
     path = child(child(base, '.pages'), stem+'.json')
     item = json.loads(path.read_bytes())
+    expected=edition_folder(item['scan']['book'],item.get('edition',''))
+    if 'variant' in item:
+        ensure(base==version_folder(expected,item['variant']),'Другая версия страницы.')
     ensure(item['version'] == VERSION and item['name'] == stem and
-           base.name == edition_folder(item['scan']['book'],item.get('edition','')).name and
+           ('variant' in item or base.name == expected.name) and
            item['scan']['name'] == stem and
            (scan is None or all(item['scan'][k] == scan[k] for k in ('book','sha256','size','file','position'))),
            'Уже есть пара для другого исходника. Существующее издание сохранено.')
@@ -164,7 +178,75 @@ def read_page(base, stem, scan=None, verify=True):
                    'Изменилась страница '+stem+' · '+view)
         ensure(digest(child(child(base, '.pages'), stem+'.png')) == item['guard'],
                'Изменилась защита текста.')
+        record=item['context'].get('restoration')
+        if record:
+            ensure(record['plan']['source']==item['scan']['sha256'] and
+                   digest(restored_path(base,stem))==record['restored'] and
+                   digest(restored_path(base,stem,True))==record['mask'],'Изменилось восстановление.')
     return item
+
+
+def latest_version(base,scan):
+    stem=scan['name']
+    index=child(child(base,'Versions'),stem+'.json')
+    if not index.is_file():
+        return None
+    pointer=json.loads(index.read_bytes())
+    dest=version_folder(base,pointer['variant'])
+    item=read_page(dest,stem,scan)
+    ensure(item.get('variant')==pointer['variant'] and sha(serialize(item))==pointer['receipt'],
+           'Изменилась дополнительная версия.')
+    return dest,item
+
+
+def can_repaint(item):
+    ctx=item.get('context') or {}
+    return bool(not item.get('cover') and ctx.get('prompt') and
+                (ctx.get('analysis') or {}).get('status')=='ok')
+
+
+def repaint(base,row,mode,notify):
+    """Re-use the approved plan. Write one isolated pair and a last-success pointer."""
+    import ai_color, scan_restore
+    scan=row['scan']
+    stem=scan['name']
+    ensure(mode in scan_restore.MODES and scan['position'] not in attention(base),
+           'Лист недоступен для повтора.')
+    source=read_page(base,stem,scan)
+    ensure(can_repaint(source) and ai_color.supported(row),'Нужен проверенный план раскраски этого скана.')
+    ensure(digest(local(ROOT/'input',Path(scan['file'])))==scan['sha256'],'Изменился исходник.')
+    ctx=dict(source['context'])
+    old_mode=(ctx.get('restoration') or {}).get('plan',{}).get('mode','off')
+    ensure(old_mode!=mode,'Основная пара уже собрана в этом режиме. Выберите другой вариант.')
+    ctx.pop('render',None)
+    ctx.pop('restoration',None)
+    if 'prompt_plan' in ctx:
+        ai_color.ai_plan.priority.verify(ctx)
+    if mode!='off':
+        ctx['restoration']=scan_restore.prepare(scan,mode,notify)
+        if not ctx['restoration']['changed']:
+            raise ValueError('Уверенных участков для восстановления нет. Существующая пара сохранена.')
+    variant=uuid.uuid4().hex[:12]
+    job=local(ROOT/'Logs',Path('page-repaint',variant))
+    job.mkdir(parents=True)
+    notify('message','Раскраска одной страницы по сохранённому плану · '+stem)
+    raw=ai_color.render_planned(job,row,ctx)
+    translation=None
+    mask=source.get('translation_mask')
+    if mask:
+        text=pixels(read_ref(mask),'L',scan['size'])>0
+        image=pixels(read_ref(raw),'RGB',scan['size']).copy()
+        image[text]=pixels(read_ref(source['translation']),'RGB',scan['size'])[text]
+        data=_png(image)
+        translated=child(job,'translated.png')
+        exclusive(translated,data)
+        translation=dict(file=translated.relative_to(ROOT).as_posix(),sha256=sha(data))
+    ensure(read_page(base,stem,scan)==source,'Основная пара изменилась во время повтора.')
+    item=publish(scan,raw,context=ctx,edition=source.get('edition',''),variant=variant,
+                 translation=translation,translation_mask=mask)
+    pointer=child(child(base,'Versions'),stem+'.json')
+    atomic(pointer,serialize(dict(variant=variant,receipt=sha(serialize(item)))))
+    return version_folder(base,variant),item
 
 
 def catalog(base, verify=False):
@@ -174,10 +256,12 @@ def catalog(base, verify=False):
 
 
 def publish(scan, raw, *, guard=None, translation=None, translation_mask=None,
-            context=None, legacy_size=False, cover=False, edition=''):
+            context=None, legacy_size=False, cover=False, edition='', variant=None):
     """One append-only page. The receipt is the last file committed and the sole ready flag."""
     book, stem, size = scan['book'], scan['name'], scan['size']
     base = edition_folder(book,edition)
+    if variant is not None:
+        base=version_folder(base,variant)
     source = {'file': 'input/'+scan['file'], 'sha256': scan['sha256']}
     home=child(ROOT/'input',scan['collection']) if 'collection' in scan else ROOT/'input'
     ensure(child(child(home, book), Path(scan['file']).name) ==
@@ -192,7 +276,15 @@ def publish(scan, raw, *, guard=None, translation=None, translation_mask=None,
         ensure(all(item[k] == value for k, value in dependencies.items()) and
                item['context'] == (context or {}), 'Пара уже выпущена с другими параметрами.')
         return item
-    gray = pixels(source_data, 'L', size)
+    record=(context or {}).get('restoration')
+    if record:
+        import scan_restore
+        ensure(not cover and not legacy_size,'Для восстановления нужен исходный размер скана.')
+        cleaned,mask_data=scan_restore.read_cache(scan,record)
+        scan_restore.check_bounds(scan,source_data,cleaned,mask_data)
+        gray=pixels(cleaned,'L',size)
+    else:
+        gray = pixels(source_data, 'L', size)
     boxes, texts = layout.layout(gray, session=detector())
     if guard:
         witness = json.loads(read_ref(guard))
@@ -236,6 +328,11 @@ def publish(scan, raw, *, guard=None, translation=None, translation_mask=None,
                 alignment=registration, **dependencies)
     if edition:
         item['edition']=edition
+    if variant is not None:
+        item['variant']=variant
+    if record:
+        exclusive(restored_path(base,stem),cleaned)
+        exclusive(restored_path(base,stem,True),mask_data)
     for view, data in zip(VIEWS, (original, remake)):
         exclusive(child(child(base, view), stem+'.png'), data)
     exclusive(child(meta, stem+'.png'), guard_bytes)
@@ -294,9 +391,10 @@ def refresh(base):
 
 
 def run_paired(book, rows, selected, cached_only, resume, interactive, notify, stop, advisor=None,
-               *, edition=None):
+               *, edition=None, restore='off'):
     """Do not initialize any producer for existing pairs, including historical imports."""
     import moss_editions as editions
+    ensure(restore=='off' or (advisor and restore=='auto'),'Для нового восстановления нужен разбор страницы.')
     indices = sorted(set(selected))
     ensure(indices and all(type(i) is int and 0<=i<len(rows) for i in indices),'Проверьте номера страниц.')
     if edition is None:
@@ -351,7 +449,8 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         if cached_only:
             return dict(paused=False,skipped=sorted(skipped+pending),files=outputs)
         import ai_color
-        paused=ai_color.produce(base,rows,indices,pending,advisor,export,notify,stop)
+        paused=ai_color.produce(base,rows,indices,pending,advisor,export,notify,stop,
+                                **({'restore':restore} if restore!='off' else {}))
         markers=attention(base,rows)
         return dict(paused=paused,skipped=sorted(skipped+[i for i in pending if i in markers]),files=outputs)
     if pending:

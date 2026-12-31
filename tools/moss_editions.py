@@ -309,11 +309,12 @@ class Edition:
 
 
 def run(book,rows,selected,mode='original',cached_only=False,resume=False,interactive=False,
-        notify=lambda event,data: None,stop=lambda:False,advisor=None,*,edition=None):
+        notify=lambda event,data: None,stop=lambda:False,advisor=None,*,edition=None,restore='off'):
     if mode=='pair':
         from book_pairs import run_paired
         return run_paired(book,rows,selected,cached_only,resume,interactive,notify,stop,advisor,
-                          edition=edition)
+                          edition=edition,**({'restore':restore} if restore!='off' else {}))
+    ensure(restore=='off','Восстановление доступно для Original + Remake.')
     ensure(edition is None,'Метка доступна только для пары Original и Remake.')
     ensure(mode in EDITIONS,'Неизвестный режим.')
     flow = EditionFlow(book,rows,mode,notify,stop)
