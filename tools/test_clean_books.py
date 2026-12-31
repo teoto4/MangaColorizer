@@ -112,6 +112,22 @@ class CleanBatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'wardrobe transition'):
             batch.ai_plan.compile_page(answer(surface()),memory,state,False)
 
+    def test_wardrobe_window_keeps_guard_and_finds_rejected_item(self):
+        bare=[['today','Ada','lower'],'bare']
+        belt=[['today','ada.belt.garment'],'worn']
+        off=[['today','ada.coat.garment'],'removed']
+        extra=[[['today',f'guest{i}.cap.garment'],'worn'] for i in range(35)]
+        past=[bare,belt,off]+extra
+        record=dict(pages=[dict(number=2,wardrobe=past),
+                           dict(number=4,wardrobe=[[['later','Ada','upper'],'bare']])])
+        first=batch.ai_color.wardrobe_window(record,3,[dict(owner='Ada')])
+        self.assertEqual(len(first),28)
+        self.assertEqual(first[:3],[bare,belt,off])
+        self.assertEqual(batch.ai_color.wardrobe_window(record,2,[]),[])
+        retry=batch.ai_color.wardrobe_window(record,3,[],'transition for ada.belt.garment',2)
+        self.assertEqual(retry,[bare,belt])
+        self.assertEqual(len(past),38)
+
     def test_refusal_prevents_resume_under_different_provider(self):
         args=self.load()
         with patch.object(batch.ai,'ask',side_effect=batch.ai.AnalysisRefused('stop')):

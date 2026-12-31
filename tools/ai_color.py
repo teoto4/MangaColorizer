@@ -22,14 +22,40 @@ ZONE_NOTE = (
     'руке или ноге не свидетельствует, что человек надел рубашку или брюки. '
     'Сверяй видимую форму и крепление по скану. Не меняй имя предмета при смене ракурса. '
     'Не помечай обычный верх или низ аксессуаром. Для настоящего возврата одежды всё так же '
-    'нужны видимый край, шов или событие и точные change и return_basis.'
+    'нужны видимый край, шов или событие и точные change и return_basis. '
+    'У открытой конструкции проверяй, что она действительно закрывает в этом кадре. '
+    'Видимый верх с открытым низом означает zone=upper. Ремешок на бедре сам по себе '
+    'не расширяет покрытие до both. Запись bare об открытой зоне действует и при '
+    'неизменном названии вещи. Если скан явно показывает ранее скрытый участок вещи, '
+    'опиши конкретную видимую границу и укажи return_basis=visual и change. '
+    'Не выдумывай переодевание ради проверки.'
 )
+
+
+def wardrobe_window(record, number, cast, review='', limit=28):
+    """Keep the same transport budget without losing open zones to alphabetical order."""
+    earlier=(p for p in record['pages'] if p['number']<number)
+    history=max(earlier,key=lambda p:p['number'],default={}).get('wardrobe',[])
+    if len(history)<=limit:
+        return history
+    owners={str(c['owner']).casefold() for c in cast}
+    message=review.casefold()
+    def priority(index):
+        key,state=history[index]
+        ref=key[1].casefold()
+        owner=ref if len(key)==3 else ref.split('.',1)[0]
+        exact=bool(message) and (ref in message if len(key)==2 else owner+'.' in message)
+        guarded=state in ('bare','removed','detached')
+        return exact, guarded, owner in owners, index
+    chosen=sorted(range(len(history)),key=priority,reverse=True)[:limit]
+    return [history[i] for i in sorted(chosen)]
 
 
 def describe(rows, index, selected, overview, record, provider, ask=None):
     transport=ask or ai.ask
     def guided(name,task,data,images):
-        return transport(name,task,dict(data,zone_guide=ZONE_NOTE),images)
+        history=wardrobe_window(record,index+1,data['cast'],data.get('review',''))
+        return transport(name,task,dict(data,zone_guide=ZONE_NOTE,wardrobe=history),images)
     ctx=ai_plan.analyze(rows,index,selected,overview,record,provider,ask=guided)
     return dict(ctx,zone_guide=ZONE_NOTE)
 
