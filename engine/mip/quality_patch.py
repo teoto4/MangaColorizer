@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from . import fix_patch as fx, ink_guard
 
-VERSION = 'reading-patch/5'
+VERSION = 'reading-patch/6'
 
 
 def require(ok, reason):
@@ -130,6 +130,44 @@ def printed_island(current,scan,guard,locked,note,segment=_segment):
     return out,diff,proof
 
 
+def _screened_skin(view,gray,pic,bounds,scan_mask,colour_mask,at,color):
+    """Where the two views differ at a narrow light stroke, preserve the printed shading."""
+    ellipse=lambda size:cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(size,size))
+    joined=cv2.morphologyEx(colour_mask.astype('uint8'),cv2.MORPH_CLOSE,ellipse(9))>0
+    candidate=joined & bounds
+    y,x=at[1],at[0]
+    require(candidate[y,x] and candidate.sum()>=.94*joined.sum() and
+            joined.sum()<=1.09*colour_mask.sum() and
+            (scan_mask & colour_mask).sum()>=.84*scan_mask.sum(),
+            'Форма участка не подтверждена обоими изображениями.')
+    blur=cv2.GaussianBlur(gray,(5,5),.75)
+    paper=float(np.median(blur[scan_mask & colour_mask]))
+    require(paper>208,'Исходный участок недостаточно светлый.')
+    region=cv2.morphologyEx((candidate & (blur>=round(.52*paper))).astype('uint8'),
+                            cv2.MORPH_OPEN,ellipse(11))
+    _,labels=cv2.connectedComponents(region,connectivity=4)
+    require(labels[y,x]>0,'Нет непрерывной области внутри границы.')
+    shape=(labels==labels[y,x]).astype('uint8')
+    contours,_=cv2.findContours(shape,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_NONE)
+    cv2.drawContours(shape,contours,-1,1,-1)
+    source=cv2.cvtColor(pic.astype('f'),cv2.COLOR_RGB2GRAY)
+    safe=candidate & (shape>0) & ((gray>32) if view=='Original' else (source>8))
+    core=cv2.erode(candidate.astype('uint8'),np.ones((3,3),'uint8'))>0
+    require(safe[y,x] and safe.sum()>=.81*candidate.sum() and core.sum()>80 and
+            (safe&scan_mask).sum()>=.86*scan_mask.sum(),'Не удаётся отделить кромку от тени.')
+    goal=np.float32(list(bytes.fromhex(color[1:])))
+    pivot=float(np.median(source[core]))
+    mid=float(goal @ np.float32([.299,.587,.114]))
+    require(20<pivot<mid-50,'Яркость не подтверждает замену тёмной ткани.')
+    delta=source-pivot
+    light=mid+np.minimum(delta,0)*1.03+np.maximum(delta,0)*min(.88,(255.-mid)/(255.-pivot))
+    shade=np.rint(fx._pigment(np.clip(light,0,255),mid,goal)).clip(0,255).astype('uint8')
+    weight=cv2.GaussianBlur(safe.astype('f'),(3,3),.62)[safe,None]
+    out=pic.copy()
+    out[safe]=np.rint(shade[safe]*weight+pic[safe]*(1.-weight)).astype('uint8')
+    return out,safe,dict(method='screened shadow',pivot=round(pivot,2),tone=round(mid,2))
+
+
 def propose(view,current,scan,guard,note,segment=_segment,*,reclassified=False,peer=None):
     """Require two segmentations and a second colour sample. Return a local draft only."""
     require(note['view'] in (view,'both') and view in ('Original','Remake'),'Другая версия страницы.')
@@ -202,7 +240,13 @@ def propose(view,current,scan,guard,note,segment=_segment,*,reclassified=False,p
             edge = (cv2.dilate(edge.astype('uint8'),np.ones((3,3),'uint8'))>0) & neutral
         if (edge & ~safe).sum() < .045*area:
             safe |= edge
-    if small_peer and note['issue']=='wrong_tone':
+    if (note['issue']=='wardrobe' and note['kind']=='skin' and sample
+            and overlap>=.70 and min(a['score'],c['score'])>=.90
+            and 22<gray_now[at[1],at[0]]<114 and gray[at[1],at[0]]>210
+            and max(r-l,b-t)<=320 and .70*mask2.sum()<=mask1.sum()<=.98*mask2.sum()):
+        after,safe,meta=_screened_skin(view,gray,pic,bounds,mask1,mask2,at,color)
+        area=int(safe.sum())
+    elif small_peer and note['issue']=='wrong_tone':
         # Preserve shading even in a dense screentone. Blending over a very
         # narrow pigment island leaves old colour on both of its edges.
         luma = cv2.cvtColor(pic.astype('f'),cv2.COLOR_RGB2GRAY)

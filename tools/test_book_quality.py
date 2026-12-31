@@ -193,6 +193,33 @@ class Patches(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial()
 
+    def test_light_stroke_through_screened_shadow(self):
+        bounds=np.zeros_like(self.guard)
+        bounds[50:150,50:150]=True
+        scan=np.full_like(self.scan,15)
+        scan[60:140,60:140]=245
+        scan[60:140,60:75]=174
+        scan[60:140,75:77]=255
+        scan_mask=(scan>0)&bounds
+        scan_mask[:,:76]=False
+        scan_mask[scan<120]=False
+        colour_mask=scan>120
+        colour_mask[70:136,75:77]=False
+        pic=np.full_like(self.rgb,(103,36,64))
+        pic[87:126:3,63:73:2]=(43,13,38)
+        pic[60:140,75:77]=(173,162,183)
+        changed,mask,proof=quality_patch._screened_skin('Original',scan,pic,bounds,
+                                                   scan_mask,colour_mask,(104,92),'#E7B499')
+        self.assertTrue(mask[87:126,65:132].all())
+        self.assertFalse((mask & ((scan<=32)|~bounds)).any())
+        np.testing.assert_array_equal(changed[~mask],pic[~mask])
+        self.assertLess(int(changed[87,65,0]),int(changed[88,65,0]))
+        self.assertGreater(int(changed[87,65,0]),int(pic[87,65,0]))
+        bounds[:,78:90]=False
+        with self.assertRaises(ValueError):
+            quality_patch._screened_skin('Original',scan,pic,bounds,scan_mask,colour_mask,
+                                         (104,92),'#E7B499')
+
     def test_identity(self):
         with self.assertRaises(ValueError):
             q.consistent(dict(self.note,owner='Bob'),self.item,dict(pages=[]))
