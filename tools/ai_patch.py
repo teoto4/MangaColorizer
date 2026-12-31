@@ -42,7 +42,6 @@ def analyze(studio,item,req,rgb,scan,rect,read):
         if peer:
             content=studio.current(peer,view)[1]
             with Image.open(io.BytesIO(content)) as im:
-                im.thumbnail((768,960),Image.Resampling.LANCZOS)
                 images.append(im.convert('RGB'))
             data['images'].append('context page '+str(pos+distance+1))
             break

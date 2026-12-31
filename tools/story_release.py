@@ -121,10 +121,12 @@ def scan(p, out, item):
         full_geometry(*im.size)
         if 'A' in im.getbands() and im.getchannel('A').getextrema()[0] != 255:
             raise ValueError('Resolve transparency explicitly')
-        thumb=im.convert('RGB')
-        thumb.thumbnail((400,600))
-        a=np.asarray(thumb)
-        if np.mean((a.max(2)-a.min(2))>=18) > .10:
+        rgb=im.convert('RGB')
+        colored=0
+        for y in range(0,im.height,256):
+            a=np.asarray(rgb.crop((0,y,im.width,min(im.height,y+256))))
+            colored+=int(np.count_nonzero(a.max(2)-a.min(2)>=18))
+        if colored > im.width*im.height*.10:
             raise ValueError('Check color original '+p.name)
         b=io.BytesIO()
         metadata = {}

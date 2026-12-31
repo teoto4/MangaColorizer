@@ -47,7 +47,7 @@ Scene: """ + str(context.get('synopsis',''))[:260] + '\nPalette: ' + str(context
 def locate(rgb, request, context):
     """Run the offline VLM once. The result is a proposal, never a command or filename."""
     question = prompt(request, context)
-    params = dict(version=VERSION, seed=7, temperature=0, question=question,
+    params = dict(version=VERSION, geometry='native-scan/1', seed=7, temperature=0, question=question,
                   weights=weights(WEIGHTS[:2]), shape=rgb.shape,
                   image=hashlib.sha256(rgb.tobytes()).hexdigest())
     key = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
@@ -60,11 +60,11 @@ def locate(rgb, request, context):
         with local_gpu_job(ROOT), tempfile.TemporaryDirectory(dir=folder) as temp:
             path = Path(temp)/'page.png'
             image = Image.fromarray(rgb)
-            image.thumbnail((1456,1456), Image.Resampling.LANCZOS)
             image.save(path)
             cmd = [str(ROOT/'engine/vision/llama-mtmd-cli.exe'), '--offline',
                    '-m', str(ROOT/'models'/WEIGHTS[0]), '--mmproj', str(ROOT/'models'/WEIGHTS[1]),
-                   '--image', str(path), '-p', question, '-n', '175', '-c', '4096',
+                   '--image', str(path), '-p', question, '-n', '175', '-c', '8192',
+                   '--image-max-tokens', '4096',
                    '-ngl', '99', '--temp', '0', '--seed', '7']
             result = subprocess.run(cmd, capture_output=True, timeout=180, check=False,
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

@@ -266,19 +266,13 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
             if (known.get('outline',{}).get('sources')!=book_context.sources(rows) or
                 known.get('outline',{}).get('restored_views',{})!=views):
                 known.pop('outline',None)
-            for start in range(0,len(selected),size):
+            for start,group in ai_plan.overview_groups(selected,size,views):
                 if stop():
                     return True
-                group=selected[start:start+size]
                 notify('message',f'{label} · обзор {start+1}–{start+len(group)} из {len(selected)}')
                 def overview():
                     data=ai_plan.group_data(rows,selected,group,overviews,known)
-                    images=[ai_plan.contact(rows,group)]
-                    changed=[i for i in group if str(i+1) in views]
-                    if changed:
-                        images.append(ai_plan.contact(rows,changed,view=lambda i:prepared[i].comparison()[0]))
-                        data.update(images=['original pages','same pages, restored hypotheses'],
-                                    restored_pages=[i+1 for i in changed])
+                    images=ai_plan.overview_images(rows,group,data,prepared)
                     return ai.ask(provider,'overview',data,images)
                 result=cached(job/f'overview-{start}.json',overview)
                 ai.validate(result,ai.SCHEMAS['overview'])

@@ -56,16 +56,12 @@ class Prepared:
 def regions(mark):
     """Bounded set of hints in page coordinates. No extra mask attachment."""
     h, w = mark.shape
-    # Merge closely spaced parallel strips. Bound memory on large scans.
-    scale = min(1.0, 1024 / max(h, w))
-    small = cv2.resize(
-        (mark != 0).astype("float32"), None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
-    )
-    groups = cv2.dilate(np.uint8(small > 0), np.ones((11, 11), np.uint8))
-    _, _, stats, _ = cv2.connectedComponentsWithStats(groups)
-    h, w = groups.shape
+    # Compute coordinates on the original grid, including isolated one-pixel marks.
+    side = 2 * max(5, round(5 * max(h, w) / 1024)) + 1
+    groups = cv2.dilate(np.uint8(mark != 0), np.ones((side, side), np.uint8))
+    contours, _ = cv2.findContours(groups, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     boxes = sorted(
-        [(int(x), int(y), int(x + a), int(y + b)) for x, y, a, b, _ in stats[1:]],
+        [(x, y, x + a, y + b) for x, y, a, b in map(cv2.boundingRect, contours)],
         key=lambda b: (b[1], b[0]),
     )
     if len(boxes) > 16:
@@ -111,7 +107,7 @@ def prepare(base, rows, selected, pending, notify, stop):
 
 
 def context_sheet(labels, frames):
-    """Tile only the reduced context scans, never the originals or dialogue details."""
+    """Pack neighbours 1:1, keeping the two target scans and dialogue crops separate."""
     cols = 2
     width = max(frame.width for frame in frames) + 8
     height = max(frame.height for frame in frames) + 26

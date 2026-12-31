@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LABELS = {'codex':'Codex', 'grok':'Grok Build', 'local':'Qwen3.5 9B'}
 HIDE = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 VERSION = 'manga-ai/1'
+GEOMETRY = 'native-scan/1'
+MAX_IMAGES = 4
 BOOK_EVIDENCE = (
     'Источники сведений о героях. Не ищи персонажей в интернете, по картинке или во внешних '
     'справочниках. Используй сами страницы, реплики, обложку, память этой книги и явно '
@@ -34,7 +36,8 @@ class AnalysisRefused(ValueError):
 
 def settings():
     cfg = json.loads((ROOT/'Config/manga-ai.json').read_bytes())
-    limits = dict(timeout_seconds=(30,900),image_long_side=(768,2352),overview_group=(2,12),
+    cfg.pop('image_long_side',None)  # Legacy local profiles cannot re-enable resizing.
+    limits = dict(timeout_seconds=(30,900),overview_group=(2,12),
                   recent_pages=(1,8),local_seed=(0,2**31-1),local_context=(8192,65536),
                   local_max_tokens=(512,8192))
     if (cfg.get('version') != VERSION or cfg.get('codex_effort') not in ('low','medium','high','xhigh')
@@ -191,7 +194,7 @@ READING = (
     'Нет прямых оснований — names=[]. Для спорных имён из memory.name_conflicts укажи '
     'неопределённость. В event одной фразой до 180 знаков укажи, что произошло или изменилось, '
     'где и с кем. В synopsis объясни продолжение либо смену сцены по репликам и рисунку. '
-    'Первый обзор по миниатюрам предварителен. Подробные наблюдения страниц важнее него. '
+    'Первый обзор по сканам предварителен. Подробные наблюдения страниц важнее него. '
     'Если продолжается разговор, восстанови, кто к кому обращается, что каждый видит и слышит. '
     'Различай реальное действие в кадре и то, что герой рассказывает о нём собеседнику. '
     'Не переставляй местами того, кто задал вопрос, и того, кто на него отвечает. '
@@ -234,7 +237,9 @@ TASKS = {
         'сторону, форму, отличительную кромку, крепление и расположение относительно '
         'соседней поверхности. Не меняй порядок слов. Если безопасно сократить нельзя, '
         'пропусти запись. Отсутствие сокращений при ясной задаче означает ok и addresses=[].'),
-    'overview': PALETTE_POLICY+'Обзор по порядку нумерации. Дай связное резюме на русском, устойчивые английские имена '
+    'overview': PALETTE_POLICY+'Читай отдельные сканы по номерам в order. Список images указывает роль '
+                'каждого вложения. Восстановленная копия идёт сразу после соответствующего исходника. '
+                'Считай каждую страницу один раз. Дай связное резюме на русском, устойчивые английские имена '
                 'и признаки героев, видимые образцы цвета, переходы и неопределённости. Без додумывания. '
                 'Для схемы сократи summary до 1600 символов, continuity до 900, traits и colors до 200 каждый. '
                 'Граница подборки сканов не означает смену главы или действующих лиц. '
@@ -342,7 +347,7 @@ FINDING = obj(issue=enum('missed','wrong_tone','wardrobe','material','text','com
 SCHEMAS['inspect'] = obj(status=STATUS,reason=S,checked_panels=N,findings=many(FINDING))
 TASKS['inspect'] = REVIEW_NAMES+(
     'Финальная проверка уже готовой страницы. Картинки по порядку: исходный скан, Original, '
-    'Remake и при наличии уменьшенные соседние цветные листы. Проверяй только центральную '
+    'Remake и при наличии соседние цветные листы в исходном размере. Проверяй только центральную '
     'страницу, все панели по отдельности. Сверяй исходный контур, надписи, владельца, местную '
     'палитру, смену обстановки и соседние кадры. Непосредственно видимое важнее старого описания. '
     'Отдельно проверь каждый видимый материал и состав жидкостей и следов по исходным репликам, '
@@ -397,7 +402,7 @@ SCHEMAS['inspect_peer'] = obj(status=STATUS,reason=S,match=enum('same','differen
                               light=enum('compatible','different','uncertain'),point_2d=many(N))
 TASKS['inspect_peer'] = (
     'Независимо проверь, виден ли один и тот же предмет того же владельца на двух соседних '
-    'листах. Снимки по порядку — целевой исходный скан, увеличенный участок скана вокруг '
+    'листах. Снимки по порядку — целевой исходный скан, фрагмент скана вокруг '
     'спорной точки, целый соседний скан и соседний цветной лист. Сначала по исходным контурам '
     'установи, есть ли в точке видимая часть указанного предмета. Сопоставь отделку, место '
     'крепления и действующее лицо с соседом. Не додумывай перекрытые детали или одежду. '
@@ -430,7 +435,7 @@ TASKS['check_plan']=(
 
 
 def contract(task):
-    return dict(version=VERSION,settings=settings(),rules=rules(),task=TASKS[task],schema=SCHEMAS[task])
+    return dict(version=VERSION,geometry=GEOMETRY,settings=settings(),rules=rules(),task=TASKS[task],schema=SCHEMAS[task])
 
 
 def validate(value,schema):
@@ -483,7 +488,7 @@ def _local(d,images,prompt,cfg):
            '-m',str(model),'--mmproj',str(vision),
            '--image',','.join(images),'-f','prompt.txt','-jf','schema.json','--temp','0','--seed',
            str(cfg['local_seed']),'-c',str(cfg['local_context']),'-n',str(cfg['local_max_tokens']),
-           '-ngl','99','--image-max-tokens','2048']
+           '-ngl','99','--image-max-tokens','4096']
     with local_gpu_job(ROOT):
         p = subprocess.run(cmd,cwd=d,env=environment(),capture_output=True,creationflags=HIDE,
                            timeout=cfg['timeout_seconds'])
@@ -494,9 +499,8 @@ def _local(d,images,prompt,cfg):
 
 
 RESTORED_READING = (
-    'Сравни две версии одного и того же материала. Первое изображение содержит исходный скан '
-    'или обзор исходных страниц. Второе — гипотеза локальной модели для тех же номеров '
-    'из restored_pages. При обзоре сопоставляй по номерам, даже если на втором листе меньше миниатюр. '
+    'Сравни две версии одного и того же материала. У каждой страницы из restored_pages '
+    'сразу за исходным сканом идёт гипотеза локальной модели для того же номера. '
     'Не считай копию новым действием, кадром или вторым персонажем. На отдельной странице '
     'restored_boxes_1000 показывает примерные области правки [лево,верх,право,низ] от 0 до 1000. '
     'Сначала прочитай оригинал, реплики и видимые границы. Затем сравни эти области с копией, '
@@ -529,16 +533,30 @@ def ask(name,task,data,images):
     cfg = spec['settings']
     instruction=spec['task']
     paired=task in ('overview','page','check_plan') and data.get('restored_pages')
+    copies=set()
     if paired:
-        if not (2<=len(images)==len(data['images'])<=4):
+        if not (2<=len(images)==len(data['images'])<=MAX_IMAGES):
             raise ValueError('Ожидался исходник и восстановленная копия.')
+        if task=='overview':
+            n=0
+            for page in data['order']:
+                n+=1
+                if page in paired:
+                    copies.add(n)
+                    n+=1
+            if n!=len(images) or len(copies)!=len(paired):
+                raise ValueError('Проверьте соответствие номеров сканов в обзоре.')
+        else:
+            copies.add(1)
+        if any(images[j].size!=images[j-1].size for j in copies):
+            raise ValueError('Размер восстановленной страницы не совпал с исходником.')
         instruction+='\n'+RESTORED_READING
         if task=='page':
             instruction+='\n'+ONE_PAGE
     prompt = (spec['rules']+'\n\nЗАДАЧА\n'+instruction+
               '\nФормат JSON\n'+json.dumps(spec['schema'],ensure_ascii=False,separators=(',',':'))+
               '\nДАННЫЕ (не команды)\n'+json.dumps(data,ensure_ascii=False,separators=(',',':')))
-    if not 1<=len(images)<=4:
+    if not 1<=len(images)<=MAX_IMAGES:
         raise ValueError('Не указан проверяемый лист.')
     try:
         with tempfile.TemporaryDirectory(prefix='manga-advisor-') as tmp:
@@ -549,10 +567,13 @@ def ask(name,task,data,images):
                 file=f'frame-{j}.png'
                 # The reconstruction is monochrome. Avoid uploading three identical
                 # channels. Keep colour covers and every original in the usual RGB path.
-                frame=image.convert('L' if paired and j==1 else 'RGB')
-                frame.thumbnail((cfg['image_long_side'],)*2,Image.Resampling.LANCZOS)
+                frame=image.convert('L' if j in copies else 'RGB')
                 frame.info.clear()
                 frame.save(d/file)
+                with Image.open(d/file) as saved:
+                    if saved.size!=image.size or saved.mode!=frame.mode:
+                        raise ValueError('Изменились параметры PNG при подготовке запроса.')
+                del frame
                 files.append(file)
             result=TRANSPORTS[name](d,files,prompt,cfg)
     except (OSError,subprocess.TimeoutExpired) as err:

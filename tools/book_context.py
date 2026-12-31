@@ -23,7 +23,7 @@ def sources(rows):
 
 
 def policy():
-    return fingerprint([ai.rules(),ai.TASKS['overview'],ai.SCHEMAS['overview']])
+    return fingerprint([ai.GEOMETRY,ai.rules(),ai.TASKS['overview'],ai.SCHEMAS['overview']])
 
 
 def save(base,rows,selected,sections,provider,*,views=None):

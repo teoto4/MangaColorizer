@@ -44,7 +44,6 @@ def advice(studio,item,req,rgb,protected):
         if abs(pos-scan['position'])==1:
             raw=studio.current(neighbor,view)[1]
             with Image.open(io.BytesIO(raw)) as im:
-                im.thumbnail((720,896),Image.Resampling.LANCZOS)
                 images.append(im.convert('RGB'))
             data['images'].append('context page '+str(pos+1))
     memory=ai_memory.snapshot(studio.base,studio.pages)

@@ -166,7 +166,7 @@ def prepare(scan, mode, notify):
             )
         gray = bp.pixels(source, "L", scan["size"])
         notify("message", "Поиск полос и мозаики · лист " + scan["name"])
-        labels = regions.classify(gray, regions.predict(regions.model(model_file(DETECTOR)), gray))
+        labels = regions.detect(regions.model(model_file(DETECTOR)), gray)
         if mode == "moss-black" and not np.any(labels == 2):
             raise ValueError("Чёрные полосы не обнаружены. Для мозаики и белых полос выберите «Авто».")
         out, tiles = restore(home, gray, labels, mode, notify)

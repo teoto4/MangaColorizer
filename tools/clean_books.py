@@ -1,6 +1,5 @@
 """Two-phase import and story planning for one reviewed, local ZIP. No GPU or publication."""
 import io
-import re
 import stat
 import zipfile
 from pathlib import Path, PureWindowsPath
@@ -122,14 +121,14 @@ def plan_book(base, job, rows, *, provider, reader_notes='', notify=print, stop=
     def prepare():
         sr.write(job/'policy.json',policy)
         sections=[]
-        for start in range(0,len(rows),size):
+        for start,group in ai_plan.overview_groups(selected,size):
             if stop():
                 return None
-            group=selected[start:start+size]
             notify(f'Обзор {group[0]+1}–{group[-1]+1}/{len(rows)}')
             def overview():
                 data=ai_plan.group_data(rows,selected,group,sections)
-                return ask(provider,'overview',data,[ai_plan.contact(rows,group)])
+                images=ai_plan.overview_images(rows,group,data)
+                return ask(provider,'overview',data,images)
             result=ai_color.cached(job/f'overview-{start}.json',overview)
             ai.validate(result,ai.SCHEMAS['overview'])
             ensure(result['status']=='ok','Нет уверенного обзора.')
@@ -303,7 +302,6 @@ def verify_audit(base,job,rows,pages,checked):
            'Проверка не относится ко всей книге.')
     review=[]
     for i, page in enumerate(pages):
-        name=page['name']
         result=quality.load_page(dest,page)
         status=result['vision']['status']
         ensure(status!='refused', 'В проверке есть отложенные листы.')

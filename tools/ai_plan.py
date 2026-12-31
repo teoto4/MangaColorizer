@@ -1,8 +1,7 @@
 """Convert the shared vision response into the existing checked MOSS instructions."""
 from pathlib import Path
-import math
 import re
-from PIL import Image,ImageDraw
+from PIL import Image
 
 import book_pairs as bp
 import ai_memory
@@ -23,17 +22,39 @@ def source(row):
     return Image.fromarray(bp.pixels(data,'RGB',scan['size']))
 
 
-def contact(rows,group,*,view=None):
-    cols=min(len(group),4)
-    w,h=408,570
-    sheet=Image.new('RGB',(cols*w,math.ceil(len(group)/cols)*h),'#333333')
-    for j,i in enumerate(group):
-        a=source(rows[i]) if view is None else view(i)
-        a.thumbnail((w-8,h-30),Image.Resampling.LANCZOS)
-        x,y=(j%cols)*w,(j//cols)*h
-        sheet.paste(a,(x+(w-a.width)//2,y+25))
-        ImageDraw.Draw(sheet).text((x+10,y+3),'# '+str(i+1),fill='#ffffff')
-    return sheet
+def overview_groups(selected,limit,views=None):
+    """Bound the number of attachments, keeping each original with its comparison."""
+    capacity=min(ai.MAX_IMAGES,limit)
+    ensure(capacity>=2,'Обзор должен вмещать пару сканов.')
+    start=used=0
+    for pos,i in enumerate(selected):
+        cost=2 if views and str(i+1) in views else 1
+        if used+cost>capacity:
+            yield start,selected[start:pos]
+            start,used=pos,0
+        used+=cost
+    if used:
+        yield start,selected[start:]
+
+
+def overview_images(rows,group,data,prepared=None):
+    images=[]
+    labels=[]
+    restored=[]
+    for i in group:
+        images.append(source(rows[i]))
+        labels.append(f'PAGE {i+1}: original')
+        page=prepared.get(i) if prepared else None
+        if page and page.record['changed']:
+            reference=page.comparison()[0]
+            ensure(reference.size==images[-1].size,'Нарушена геометрия сканов в обзоре.')
+            images.append(reference)
+            labels.append(f'PAGE {i+1}: aligned reference only')
+            restored.append(i+1)
+    data['images']=labels
+    if restored:
+        data['restored_pages']=restored
+    return images
 
 
 def group_data(rows,selected,group,previous,record=None):
@@ -41,7 +62,7 @@ def group_data(rows,selected,group,previous,record=None):
                 color_originals=[i+1 for i in group if rows[i]['mode']=='preserve'],
                 previous=previous[-2:])
     if len(previous)>2:
-        # The opening can be many thumbnail sheets away. Keep it even before
+        # The opening can be many groups away. Keep it even before
         # individual page readings exist, e.g. on a first desktop run.
         early=previous[:-2]
         cast={}
@@ -333,7 +354,7 @@ ADDRESS_REVIEW=(
 
 
 def analyze(rows,index,selected,overview,record,provider,ask=None):
-    """The first image is always the target. Neighbour thumbnails never replace its scan."""
+    """The first image is always the target. Neighbours are separate native scans."""
     ask=ask or ai.ask
     number=index+1
     variant=ai.settings().get('moss_palette','B')
@@ -363,7 +384,6 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
     for j in dict.fromkeys(order):
         if j in selected and j!=index:
             im=source(rows[j])
-            im.thumbnail((720,896),Image.Resampling.LANCZOS)
             data['images'].append(('color original ' if rows[j]['mode']=='preserve' else 'context ')+str(j+1))
             images.append(im)
     shorter=None

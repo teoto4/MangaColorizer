@@ -3,10 +3,9 @@
   "moss_palette": "B",
   "codex_effort": "high",
   "timeout_seconds": 300,
-  "image_long_side": 1664,
-  "overview_group": 8,
+  "overview_group": 4,
   "recent_pages": 4,
   "local_seed": 7,
-  "local_context": 24576,
+  "local_context": 32768,
   "local_max_tokens": 4096
 }

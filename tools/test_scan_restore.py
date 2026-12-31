@@ -202,7 +202,7 @@ class ShelfTest(unittest.TestCase):
 
         def ask(provider, task, data, imgs):
             if task == "overview":
-                self.assertEqual(len(imgs), 2 if calls else 1)
+                self.assertEqual(len(imgs), 4 if calls else 2)
                 if calls:
                     self.assertEqual(data["restored_pages"], [1, 2])
                     self.assertNotEqual(imgs[0].tobytes(), imgs[1].tobytes())
@@ -345,7 +345,7 @@ class ShelfTest(unittest.TestCase):
             if task == "overview":
                 self.assertEqual(data["order"], [1, 2])
                 self.assertEqual(data["restored_pages"], [2])
-                self.assertEqual([x.size for x in images], [(816, 570), (408, 570)])
+                self.assertEqual([x.size for x in images], [(512, 512)] * 3)
                 return dict(status="ok", reason="", summary="book", cast=[], continuity="")
             self.assertEqual(len(images), 2 if data["number"] == 1 else 3)
             self.assertEqual(data.get("restored_pages", []), [] if data["number"] == 1 else [2])

@@ -35,34 +35,47 @@ def anchors():
     return np.vstack(boxes).astype("f")[None] / 1023
 
 
+def _starts(length):
+    # Even spacing avoids a tiny final strip. Interior neighbours overlap >=128 px.
+    if length <= 1024:
+        return [0]
+    span = length - 1024
+    steps = (span + 895) // 896
+    return [round(i * span / steps) for i in range(steps + 1)]
+
+
 def predict(sess, g):
+    """Use only native pixels. Return each detection in the source coordinate system."""
+    for y in _starts(g.shape[0]):
+        for x in _starts(g.shape[1]):
+            tile = g[y : y + 1024, x : x + 1024]
+            for kind, left, top, mask in _detect_tile(sess, tile):
+                yield kind, x + left, y + top, mask
+
+
+def _detect_tile(sess, g):
     h, b = g.shape
-    scale = 1024 / max(b, h)
-    H, W = max(2, round(h * scale)), max(2, round(b * scale))
-    j, i = (1024 - H) // 2, (1024 - W) // 2
+    j, i = (1024 - h) // 2, (1024 - b) // 2
     raw = np.zeros((1, 1024, 1024, 3), np.float32)
-    raw[0, j : j + H, i : i + W, :] = cv.resize(g, (W, H), interpolation=cv.INTER_AREA)[:, :, None]
+    raw[0, j : j + h, i : i + b, :] = g[:, :, None]
     raw -= np.array([123.7, 116.8, 103.9], np.float32)
-    meta = np.array([[0, h, b, 3, 1024, 1024, 3, j, i, j + H, i + W, scale, 0, 0, 0]], "f")
+    meta = np.array([[0, h, b, 3, 1024, 1024, 3, j, i, j + h, i + b, 1, 0, 0, 0]], "f")
     det, masks = sess.run(None, dict(zip([x.name for x in sess.get_inputs()], [raw, meta, anchors()])))
     for k, (y, x, y2, x2, c, conf) in enumerate(det[0]):
         if c not in (1, 2) or conf < 0.88:
             continue
+        # The box is normalized to the padded tensor. Undo padding, then clip to the scan.
         top, left, bottom, right = (
-            np.rint(
-                ((np.array([y, x, y2, x2]) * 1023 - [j, i, j, i]) / [H - 1, W - 1, H - 1, W - 1])
-                * [h - 1, b - 1, h - 1, b - 1]
-                + [0, 0, 1, 1]
-            )
-            .astype(int)
-            .tolist()
+            np.rint(np.array([y, x, y2, x2]) * 1023 - [j, i, j - 1, i - 1]).astype(int).tolist()
         )
-        top, left = max(0, top), max(0, left)
-        bottom, right = min(h, bottom), min(b, right)
-        if top >= bottom or left >= right:
+        y0, x0, y1, x1 = max(0, top), max(0, left), min(h, bottom), min(b, right)
+        if y0 >= y1 or x0 >= x1:
             continue
+        # The detector outputs a coarse mask in box coordinates. Only its logits
+        # are projected, never the input pixels. Clip after mapping to avoid a stretch.
         mask = cv.resize(masks[0, k, :, :, int(c)], (right - left, bottom - top)) > 0.5
-        yield int(c), left, top, mask
+        mask = mask[y0 - top : y1 - top, x0 - left : x1 - left]
+        yield int(c), x0, y0, mask
 
 
 def bar(gray, mask):
@@ -123,6 +136,66 @@ def classify(g, detections):
                 labels[rect][pixels] = kind
         elif cls == 2 and has_grid(g[rect], mask):
             labels[rect][mask & (labels[rect] == 0)] = 3
+    return labels
+
+
+def _protect_ink(gray, labels):
+    # At native scale, high-confidence dark ink is sometimes mistaken for a bar.
+    # Require either a clean rectangle or a nearby parallel strip for ambiguous ink.
+    contours, _ = cv.findContours(np.uint8(labels == 2), cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    bars = []
+    for contour in contours:
+        (x, y), (a, b), angle = cv.minAreaRect(contour)
+        bars.append((x, y, max(a, b), angle + (90 if b > a else 0)))
+    for index, contour in enumerate(contours):
+        x, y, length, angle = bars[index]
+        if any(
+            i != index
+            and abs((angle - theta + 90) % 180 - 90) <= 25
+            and (x - cx) ** 2 + (y - cy) ** 2 <= (1.5 * max(length, span)) ** 2
+            for i, (cx, cy, span, theta) in enumerate(bars)
+        ):
+            continue
+        l, t, w, h = cv.boundingRect(contour)
+        area = labels[t : t + h, l : l + w]
+        inside = np.zeros_like(area)
+        cv.drawContours(inside, [contour], 0, 1, cv.FILLED, offset=(-l, -t))
+        dark = (area == 2) & (inside != 0)
+        core = dark & (gray[t : t + h, l : l + w] <= 53)
+        points = cv.findNonZero(np.uint8(core))
+        if points is not None:
+            a, b = cv.minAreaRect(points)[1]
+            if core.sum() >= 0.8 * (a + 1) * (b + 1):
+                continue
+        area[dark] = 0
+
+
+def _check_grid(session, gray, labels):
+    # A grid can be split by the window boundary. Check those regions again with
+    # a recentered, reflected view. Invert x exactly. The page itself never flips.
+    confirmed = labels == 3
+    if not confirmed.any():
+        return
+    for rect, _ in windows(confirmed, 1024):
+        patch = gray[rect]
+        for kind, x, y, mask in _detect_tile(session, patch[:, ::-1]):
+            if kind != 2 or mask.sum() < 130:
+                continue
+            h, w = mask.shape
+            left = patch.shape[1] - x - w
+            candidate = mask[:, ::-1]
+            area = np.s_[y : y + h, left : left + w]
+            overlap = confirmed[rect][area] & candidate
+            if overlap.sum() < 0.25 * candidate.sum() or not has_grid(patch[area], candidate):
+                continue
+            target = labels[rect][area]
+            target[candidate & (target == 0)] = 3
+
+
+def detect(session, gray):
+    labels = classify(gray, predict(session, gray))
+    _protect_ink(gray, labels)
+    _check_grid(session, gray, labels)
     return labels
 
 

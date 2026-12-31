@@ -133,17 +133,18 @@ def neighbours(pages,item):
 
 
 def strip(base,peers):
-    thumbs = []
+    scans = []
     for p in peers:
         ensure(bp.read_page(base,p['name'])==p,'Не подтверждён соседний лист.')
         path = child(child(base,'Remake'),p['name']+'.png')
         with Image.open(path) as src:
             im = src.convert('RGB')
-            im.thumbnail((720,992),Image.Resampling.LANCZOS)
-        thumbs.append(im)
-    contact = Image.new('RGB',(sum(t.width for t in thumbs),max(t.height for t in thumbs)),'white')
+        scans.append(im)
+    if len(scans)==1:
+        return scans[0]
+    contact = Image.new('RGB',(sum(t.width for t in scans),max(t.height for t in scans)),'white')
     offset = 0
-    for im in thumbs:
+    for im in scans:
         contact.paste(im,(offset,0))
         offset += im.width
     return contact
@@ -225,10 +226,8 @@ def verify_patch(provider,cache,gray,current,proposed,item,note,proof,reference=
         x,y=reference['point']
         with Image.open(child(base/'Original',peer['name']+'.png')) as im:
             detail=im.convert('RGB').crop((max(0,x-100),max(0,y-100),min(im.width,x+100),min(im.height,y+100)))
-        page=imgs[3].copy()
-        page.thumbnail((1080,1520),Image.Resampling.LANCZOS)
-        detail.thumbnail((400,400))
-        canvas=Image.new('RGB',(page.width+detail.width+16,page.height),'#484848')
+        page=imgs[3]
+        canvas=Image.new('RGB',(page.width+detail.width+16,max(page.height,detail.height)),'#484848')
         canvas.paste(page)
         canvas.paste(detail,(page.width+16,0))
         imgs[3]=canvas

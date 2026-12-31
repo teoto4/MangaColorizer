@@ -306,7 +306,8 @@ def publish(scan, raw, *, guard=None, translation=None, translation_mask=None,
         if size != raw_size:
             ratio = raw_size[0] * size[1] / (raw_size[1] * size[0])
             ensure(legacy_size and abs(ratio - 1) < .015,
-                   'Нужна проверка размера архивного RAW.')
+                   f'Несовпадение размера RAW {raw_size[0]} × {raw_size[1]} '
+                   f'и скана {size[0]} × {size[1]}. Автомасштабирование отключено.')
             donor = cv2.resize(donor, tuple(size), interpolation=cv2.INTER_CUBIC)
         printed, extra, registration = ink_color.transfer(gray, donor, protected)
         extended = int(extra.sum())

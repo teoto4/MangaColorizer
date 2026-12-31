@@ -11,7 +11,7 @@ from mip.runtime import digest,local
 # Same detector as Config/translation.json. No translation or language model
 # is needed, and absence of the optional detector keeps the old input format.
 DETECTOR='97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172'
-LABEL=('Увеличенные фрагменты реплик с первого скана. Порядок ячеек слева направо '
+LABEL=('Фрагменты реплик 1:1 с первого скана. Порядок ячеек слева направо '
        'по строкам. Найди их на первом скане по xy_1000. Это только подписи, не отдельные панели.')
 
 
@@ -66,18 +66,21 @@ def sheet(src,boxes):
         return None
     w,h=src.size
     cols=3 if len(boxes)<13 else 4
-    cell=390
-    result=Image.new('RGB',(cols*cell,cell*((len(boxes)+cols-1)//cols)),'#999999')
     coords=[]
     pad=round(8*max(w,h)/1800)
+    rects=[(max(0,l-pad),max(0,t-pad),min(w,r+pad),min(h,b+pad)) for l,t,r,b in boxes]
+    widths=[390]*cols
+    heights=[390]*((len(boxes)+cols-1)//cols)
+    for i,(l,t,r,b) in enumerate(rects):
+        widths[i%cols]=max(widths[i%cols],r-l+16)
+        heights[i//cols]=max(heights[i//cols],b-t+24)
+    result=Image.new('RGB',(sum(widths),sum(heights)),'#999999')
     for i,(l,t,r,b) in enumerate(boxes):
-        im=src.crop((max(0,l-pad),max(0,t-pad),min(w,r+pad),min(h,b+pad)))
-        zoom=min((cell-16)/im.width,(cell-24)/im.height)
-        size=(max(1,round(im.width*zoom)),max(1,round(im.height*zoom)))
-        im=im.resize(size,Image.Resampling.LANCZOS)
-        x=i%cols*cell
-        y=i//cols*cell
-        result.paste(im,(x+(cell-im.width)//2,y+(cell-im.height)//2))
+        im=src.crop(rects[i])
+        row,col=divmod(i,cols)
+        x=sum(widths[:col])+(widths[col]-im.width)//2
+        y=sum(heights[:row])+(heights[row]-im.height)//2
+        result.paste(im,(x,y))
         coords.append([round(500*(l+r)/w),round(500*(t+b)/h)])
     return result,coords
 
