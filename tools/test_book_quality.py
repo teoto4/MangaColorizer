@@ -19,6 +19,51 @@ from mip import ink_guard,quality_patch
 
 
 class Print(unittest.TestCase):
+    def test_balloon_clipped_by_the_page_edge(self):
+        scan=np.full((640,490),131,'uint8')
+        cv2.ellipse(scan,(66,179),(91,96),0,0,360,0,-1)
+        cv2.ellipse(scan,(66,179),(89,94),0,0,360,255,-1)
+        for y in range(125,231,31):
+            for x in range(28,114,24):
+                scan[y:y+13,x:x+6]=0
+        guard=np.zeros_like(scan,bool)
+        guard[92:266,6:167]=True
+        locked=np.zeros_like(guard)
+        clipped=np.zeros_like(guard)
+        inside,exterior=ink_guard.speech_regions(scan,guard,locked,clipped=clipped)
+        self.assertTrue(inside[180,101] and exterior[253,159])
+        self.assertTrue(clipped[253,159])
+        self.assertFalse((inside&exterior).any())
+        donor=np.full((*scan.shape,3),(196,129,91),'uint8')
+        view=donor.copy()
+        view[guard]=scan[guard,None]
+        result,diff,_=ink_guard.restore(scan,view,donor,guard,locked)
+        self.assertTrue(diff[253,159])
+        self.assertFalse((diff & (inside|~guard|(scan<83))).any())
+        self.assertTrue(np.array_equal(result[inside],view[inside]))
+        locked[225,8]=True
+        self.assertFalse(ink_guard.speech_regions(scan,guard,locked)[1].any())
+        locked.fill(False)
+        scan[:150,:90]=255  # Page gutter merged with the bubble on two sides.
+        self.assertFalse(ink_guard.speech_regions(scan,guard,locked)[1].any())
+
+    def test_clipped_illustration_needs_matching_surface(self):
+        scan=np.full((480,360),165,'uint8')
+        donor=np.full((*scan.shape,3),(205,150,119),'uint8')
+        allowed=np.zeros_like(scan,bool)
+        allowed[120:136,40:51]=True
+        allowed[120:136,54:65]=True
+        allowed[120:136,27:37]=True
+        allowed[100:115,40:51]=True
+        donor[120:136,27:37]=(46,71,144)
+        scan[100:115,40:51]=255
+        fixed=np.zeros_like(allowed)
+        fixed[120:136,40:51]=True
+        ink_guard._close_folds(scan,donor,allowed,fixed)
+        self.assertTrue(fixed[130,58])
+        self.assertFalse(fixed[130,32] or fixed[105,45])
+        self.assertFalse((fixed&~allowed).any())
+
     def test_sky_between_two_speech_balloon_lobes(self):
         scan=np.full((640,490),109,'uint8')
         # A single detector box over two balloons and a printed diagonal.

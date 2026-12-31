@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-VERSION = 'ink-guard/5'
+VERSION = 'ink-guard/6'
 
 
 def _spread(m, radius):
@@ -108,7 +108,7 @@ def restore(scan, current, donor, guard, locked):
                               protected=int((fixed & ~fill_outside).sum()), exterior=int((extra&actual).sum()))
 
 
-def speech_regions(scan,guard,locked):
+def speech_regions(scan,guard,locked,*,clipped=None):
     """Distinguish a closed white speech balloon from the rectangular text detector."""
     h,w=scan.shape
     if scan.dtype!=np.uint8 or scan.ndim!=2 or any(m.shape!=scan.shape or m.dtype!=np.bool_ for m in (guard,locked)):
@@ -131,11 +131,18 @@ def speech_regions(scan,guard,locked):
         sizes=np.bincount(labels[box][region],minlength=total)
         cover=np.zeros_like(region)
         letters=0
+        clipped_bubble=False
         for j in np.flatnonzero(sizes>=max(400,area*.06)):
             if not j:
                 continue
             u,v,a,b,n=map(int,paper[j])
-            if not (u>0 and v>0 and u+a<w and v+b<h and sizes[j]>=.25*n and n<.21*scan.size):
+            edges = (u==0)+(v==0)+(u+a==w)+(v+b==h)
+            # A single clipped side is plausible for a balloon. Reject open
+            # page borders and paper that continues beyond the local box.
+            if sizes[j]<.25*n or n>=.21*scan.size:
+                continue
+            if edges and not (edges==1 and sizes[j]>=.72*n and sizes[j]>=.56*area
+                              and a<=1.4*bw and b<=1.4*bh and n>=.44*a*b):
                 continue
             if j not in seen:
                 mask=(labels[v:v+b,u:u+a]==j).astype('uint8')
@@ -153,17 +160,20 @@ def speech_regions(scan,guard,locked):
                             holes+=1
                 seen[j]=(solid,holes)
             solid,holes=seen[j]
-            if holes<5 or sizes[j]<.14*area:
+            if holes<(10 if edges else 5) or sizes[j]<.14*area:
                 continue
             left,top,right,bottom=max(x,u),max(y,v),min(x+bw,u+a),min(y+bh,v+b)
             cover[top-y:bottom-y,left-x:right-x] |= solid[top-v:bottom-v,left-u:right-u]>0
             letters+=holes
+            clipped_bubble |= bool(edges)
         if letters<8 or (cover & region).sum()<area*.49:
             continue
         protected=_spread(cover,2)
         inside[box] |= region & protected
         if not locked[box][region].any():
             outside[box] |= region & ~protected
+            if clipped_bubble and clipped is not None:
+                clipped[box] |= region & ~protected
     # Never release the ink of another letter, the edge of its stroke or a
     # translated/censored pixel. Only continuous halftone may be dark blue.
     minimum=cv2.erode(scan,np.ones((5,5),'uint8'))
@@ -174,7 +184,8 @@ def speech_regions(scan,guard,locked):
 
 def outside_colour(scan,current,donor,guard,locked):
     """Follow a coloured edge from outside an OCR box around its real white balloon."""
-    inside,exterior=speech_regions(scan,guard,locked)
+    clipped=np.zeros_like(guard)
+    inside,exterior=speech_regions(scan,guard,locked,clipped=clipped)
     if not exterior.any():
         return inside,exterior
     raw=np.ptp(donor,axis=2)
@@ -207,7 +218,49 @@ def outside_colour(scan,current,donor,guard,locked):
         if ((scan[box]>225)&ring).sum()>.57*ring.sum():
             continue
         fill[box]|=piece
+    if clipped.any():
+        eligible=possible & clipped & (raw>=12)
+        for _ in range(2):
+            _close_folds(scan,donor,eligible,fill)
     return inside,fill
+
+
+def _close_folds(scan,donor,possible,fill):
+    # A border-clipped balloon may hide several fingers behind one OCR
+    # rectangle. Cross a thin pen stroke only when colour and angle agree
+    # with a nearby, already supported fragment. Never use a new claim as
+    # support in the same pass.
+    h,w=scan.shape
+    support=fill & possible
+    nearby=_spread(support,12)
+    total,ids,stats,_=cv2.connectedComponentsWithStats((possible&~fill).astype('uint8'),connectivity=4)
+    joint=np.bincount(ids[nearby],minlength=total)
+    for k in np.flatnonzero((stats[:,4]>=20)&(stats[:,4]<=scan.size*.002)&(joint>=10)):
+        if not k:
+            continue
+        x,y,a,b,size=map(int,stats[k])
+        if size<.12*a*b or max(a,b)>max(128,max(h,w)//15):
+            continue
+        area=np.s_[max(0,y-12):y+b+12,max(0,x-12):x+a+12]
+        piece=ids[area]==k
+        other=_spread(piece,12)&support[area]
+        if other.sum()<12 or (scan[area][piece]>242).mean()>.55:
+            continue
+        def unit(pixels):
+            u=pixels.astype('f')
+            u-=u.mean(axis=1,keepdims=True)
+            return u/np.maximum(np.linalg.norm(u,axis=1,keepdims=True),1)
+        pixels=donor[area][piece]
+        if (np.ptp(pixels,axis=1)>=18).mean()<.8:
+            continue
+        vectors=unit(pixels)
+        median=np.median(vectors,axis=0)
+        if (vectors@median>.9).mean()<.90:
+            continue
+        witness=donor[area][other]
+        matches=(unit(witness)@median>.95)&(np.ptp(witness,axis=1)>=18)
+        if matches.sum()>=12 and matches.mean()>=.45:
+            fill[area]|=piece
 
 
 def respects_print(scan,guard,locked,diff):
