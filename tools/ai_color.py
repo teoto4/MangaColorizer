@@ -9,6 +9,7 @@ import book_context
 import ai_plan
 import plan_check
 import dialogue_detail
+import scan_advice
 import book_pairs as bp
 import manga_ai as ai
 import story_release as release
@@ -53,8 +54,13 @@ def wardrobe_window(record, number, cast, review='', limit=28):
     return [history[i] for i in sorted(chosen)]
 
 
-def describe(rows, index, selected, overview, record, provider, ask=None):
+def describe(rows, index, selected, overview, record, provider, ask=None, *, prepared=None):
     transport=ask or ai.ask
+    pair=prepared.comparison() if prepared and prepared.record['changed'] else None
+    def compare_views(name,task,data,images):
+        if pair:
+            data,images=scan_advice.attach(data,images,index+1,*pair)
+        return transport(name,task,data,images)
     hints=[]
     checks=[]
     captions=[]
@@ -67,13 +73,17 @@ def describe(rows, index, selected, overview, record, provider, ask=None):
         if location and location[0] and location[0]['reading']['evidence']:
             data=dict(data,setting_check=location[0]['reading'],
                       zone_guide=data['zone_guide']+plan_check.SETTING_NOTE)
+        # A packed neighbour/cover sheet leaves a fourth slot for the original
+        # dialogue crops. An independent detail check may already occupy it.
+        has_room=bool(pair and len(images)==4 and
+                      all(s.startswith(('context ','color original ')) for s in data['images'][1:]))
         if not captions:
-            captions.append(dialogue_detail.prepare(bp.ROOT,name,images))
-        if captions[0] and len(images)<4:
+            captions.append(dialogue_detail.prepare(bp.ROOT,name,images[:1] if has_room else images))
+        if captions[0] and (len(images)<4 or has_room):
             sheet,coords=captions[0]
             data=dict(data,images=[*data['images'],dialogue_detail.LABEL],xy_1000=coords)
             images=[*images,sheet]
-        return transport(name,task,data,images)
+        return compare_views(name,task,data,images)
     def guided(name,task,data,images):
         if task=='shorten':
             return transport(name,task,data,images)
@@ -95,7 +105,7 @@ def describe(rows, index, selected, overview, record, provider, ask=None):
         # unclassified garment. Check that new plan too, at most once.
         if query and (not checks or (len(checks)==1 and review and query['garments'])):
             response,detail=plan_check.compare(query,images,
-                lambda payload,views:transport(name,'check_plan',payload,views))
+                lambda payload,views:compare_views(name,'check_plan',payload,views))
             checks.append(dict(task=fingerprint(ai.contract('check_plan')),reply=response,
                                original=answer))
             try:
@@ -122,6 +132,9 @@ def describe(rows, index, selected, overview, record, provider, ask=None):
             return resolved
         return answer
     ctx=ai_plan.analyze(rows,index,selected,overview,record,provider,ask=guided)
+    if pair:
+        ctx['scan_comparison']=dict(source=prepared.scan['sha256'],restored=prepared.record['restored'],
+                                    boxes_1000=pair[1],policy=fingerprint([ai.RESTORED_READING,ai.ONE_PAGE]))
     if checks:
         ctx['plan_checks']=checks
     if captions and captions[0]:
@@ -210,6 +223,8 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
     stays private in Logs and is reused only when the real history matches.
     """
     ai.check_provider(provider)
+    ensure(restore in ('off','auto') and not (restore=='auto' and plan_only),
+           'Восстановление доступно только при сборке пары.')
     cfg=ai.settings()
     label=ai.LABELS[provider]
     for i in selected:
@@ -217,7 +232,16 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
         ensure(supported(row),'Слишком большой скан. Разрешение не менялось.')
         ensure(digest(local(bp.ROOT/'input',Path(row['scan']['file'])))==row['scan']['sha256'],
                'Изменился исходник. Обновите список.')
-    key=fingerprint(dict(book=base.name,provider=provider,rows=[rows[j] for j in selected],
+    prepared={}
+    if restore=='auto':
+        ensure(not set(selected).intersection(bp.attention(base,rows)),'Проверьте пропущенные страницы.')
+        prepared=scan_advice.prepare(base,rows,selected,pending,notify,stop)
+        if stop():
+            return True
+    reading=fingerprint([ai.RESTORED_READING,ai.ONE_PAGE,digest(Path(scan_advice.__file__))])
+    views={str(i+1):fingerprint([page.key(),reading])
+           for i,page in prepared.items() if page.record['changed']}
+    key=fingerprint(dict(book=base.name,provider=provider,rows=[rows[j] for j in selected],views=views,
                          total=len(rows),policy=ai.contract('page'),overview=ai.contract('overview'),zones=ZONE_NOTE,
                          shorten=ai.contract('shorten'),
                          check=ai.contract('check_plan'),profile=ai.grok_transport.profile() if provider=='grok' else {},
@@ -230,7 +254,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
     job.mkdir(exist_ok=True,parents=True)
     size=cfg['overview_group']
     with release.lock(job):
-        outline=book_context.best(base,rows=rows,selected=selected)
+        outline=book_context.best(base,rows=rows,selected=selected,views=views)
         if outline:
             overviews=outline['sections']
             notify('message','Продолжаю с сохранённым обзором этой книги.')
@@ -239,7 +263,8 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
             known=ai_memory.snapshot(base)
             known['pages']=[p for p in known['pages'] if 1<=p['number']<=len(rows)
                             and rows[p['number']-1]['scan']['sha256']==p['scan']]
-            if known.get('outline',{}).get('sources')!=book_context.sources(rows):
+            if (known.get('outline',{}).get('sources')!=book_context.sources(rows) or
+                known.get('outline',{}).get('restored_views',{})!=views):
                 known.pop('outline',None)
             for start in range(0,len(selected),size):
                 if stop():
@@ -248,18 +273,25 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 notify('message',f'{label} · обзор {start+1}–{start+len(group)} из {len(selected)}')
                 def overview():
                     data=ai_plan.group_data(rows,selected,group,overviews,known)
-                    return ai.ask(provider,'overview',data,[ai_plan.contact(rows,group)])
+                    images=[ai_plan.contact(rows,group)]
+                    changed=[i for i in group if str(i+1) in views]
+                    if changed:
+                        images.append(ai_plan.contact(rows,changed,view=lambda i:prepared[i].comparison()[0]))
+                        data.update(images=['original pages','same pages, restored hypotheses'],
+                                    restored_pages=[i+1 for i in changed])
+                    return ai.ask(provider,'overview',data,images)
                 result=cached(job/f'overview-{start}.json',overview)
                 ai.validate(result,ai.SCHEMAS['overview'])
                 overviews.append(dict(numbers=[i+1 for i in group],**result))
-            outline=book_context.save(base,rows,selected,overviews,provider)
+            outline=book_context.save(base,rows,selected,overviews,provider,views=views)
         ai_memory.rebuild(base)
         eligible=list(selected)
         staged=bp.catalog(base) if plan_only else None
         for i in pending:
             if stop():
                 return True
-            notify('message',f'{label} · панели, персонажи и палитра · лист {i+1}')
+            subject='скан и восстановление' if str(i+1) in views else 'панели, персонажи и палитра'
+            notify('message',f'{label} · {subject} · лист {i+1}')
             # Include text from previous pairs of this book only if their originals still match.
             rec=ai_memory.snapshot(base,pages=staged)
             rec['pages']=[p for p in rec['pages'] if 1<=p['number']<=len(rows)
@@ -272,7 +304,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
             rec.pop('name_index',None)
             plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
             try:
-                ctx=cached(plan,lambda:describe(rows,i,eligible,overviews,rec,provider))
+                ctx=cached(plan,lambda:describe(rows,i,eligible,overviews,rec,provider,prepared=prepared.get(i)))
             except ai.AnalysisRefused:
                 item=bp.note_refusal(base,rows,i)
                 eligible.remove(i)
@@ -296,9 +328,12 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 staged.sort(key=lambda p:p['scan']['position'])
                 continue
             if mode!='preserve':
-                if restore!='off':
-                    import scan_restore
-                    ctx['restoration']=scan_restore.prepare(rows[i]['scan'],restore,notify)
+                if restore=='auto':
+                    record=prepared[i].record
+                    if record['changed']:
+                        ensure(ctx.get('scan_comparison',{}).get('restored')==record['restored'],
+                               'План не соответствует восстановленному скану.')
+                    ctx['restoration']=record
                 method='по частям без уменьшения' if mode=='oversize' else 'в исходном размере'
                 notify('message',f'MOSS · цвет {method} · лист {i+1}')
             raw=render_planned(job,rows[i],ctx)

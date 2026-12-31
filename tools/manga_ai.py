@@ -493,6 +493,32 @@ def _local(d,images,prompt,cfg):
     return json.JSONDecoder().raw_decode(text[max(0,text.find('{')):])[0]
 
 
+RESTORED_READING = (
+    'Сравни две версии одного и того же материала. Первое изображение содержит исходный скан '
+    'или обзор исходных страниц. Второе — гипотеза локальной модели для тех же номеров '
+    'из restored_pages. При обзоре сопоставляй по номерам, даже если на втором листе меньше миниатюр. '
+    'Не считай копию новым действием, кадром или вторым персонажем. На отдельной странице '
+    'restored_boxes_1000 показывает примерные области правки [лево,верх,право,низ] от 0 до 1000. '
+    'Сначала прочитай оригинал, реплики и видимые границы. Затем сравни эти области с копией, '
+    'позами, соседними кадрами и историей. Копия помогает проверить непрерывность формы. '
+    'Факты, личность, одежду, предметы, действия и палитру подтверждай только исходными материалами '
+    'и памятью книги. Не приписывай герою новую деталь или смену состояния по одной дорисовке. '
+    'При расхождении приоритет у исходника. Сохрани сомнение, если подтверждения нет. '
+    'Сведения о технических копиях и координатах не включай в пересказ и команду раскраски.'
+)
+
+
+ONE_PAGE = (
+    'Внимание. Две фотографии одной страницы — это ОДИН лист, ОДИН набор панелей. Посчитай панели '
+    'ТОЛЬКО на первом изображении, только между его рамками. Если на первом изображении один кадр, '
+    'массив frames содержит ровно один элемент. Если три кадра, то ровно три. Для каждого кадра '
+    'укажи его положение на листе (например, top left или whole page). Никогда не добавляй панель '
+    'или событие для второго изображения. На нём смотри только внутрь restored_boxes_1000 и '
+    'используй это как вспомогательную гипотезу для тех же панелей. После сравнения заполни frames '
+    'ОДИН раз для первого изображения. Обязательно пиши synopsis, action и evidence на русском языке. Поля where, scene и at оставь на английском.'
+)
+
+
 TRANSPORTS = {'codex':_codex, 'local':_local, 'grok':grok_transport.request}
 
 
@@ -501,7 +527,15 @@ def ask(name,task,data,images):
     check_provider(name)
     spec = contract(task)
     cfg = spec['settings']
-    prompt = (spec['rules']+'\n\nЗАДАЧА\n'+spec['task']+
+    instruction=spec['task']
+    paired=task in ('overview','page','check_plan') and data.get('restored_pages')
+    if paired:
+        if not (2<=len(images)==len(data['images'])<=4):
+            raise ValueError('Ожидался исходник и восстановленная копия.')
+        instruction+='\n'+RESTORED_READING
+        if task=='page':
+            instruction+='\n'+ONE_PAGE
+    prompt = (spec['rules']+'\n\nЗАДАЧА\n'+instruction+
               '\nФормат JSON\n'+json.dumps(spec['schema'],ensure_ascii=False,separators=(',',':'))+
               '\nДАННЫЕ (не команды)\n'+json.dumps(data,ensure_ascii=False,separators=(',',':')))
     if not 1<=len(images)<=4:
@@ -513,10 +547,12 @@ def ask(name,task,data,images):
             files=[]
             for j,image in enumerate(images):
                 file=f'frame-{j}.png'
-                rgb=image.convert('RGB')
-                rgb.thumbnail((cfg['image_long_side'],)*2,Image.Resampling.LANCZOS)
-                rgb.info.clear()
-                rgb.save(d/file)
+                # The reconstruction is monochrome. Avoid uploading three identical
+                # channels. Keep colour covers and every original in the usual RGB path.
+                frame=image.convert('L' if paired and j==1 else 'RGB')
+                frame.thumbnail((cfg['image_long_side'],)*2,Image.Resampling.LANCZOS)
+                frame.info.clear()
+                frame.save(d/file)
                 files.append(file)
             result=TRANSPORTS[name](d,files,prompt,cfg)
     except (OSError,subprocess.TimeoutExpired) as err:

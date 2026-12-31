@@ -152,9 +152,10 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <select id="provider"><option value="codex">Codex · основной</option><option value="grok">Grok 4.7 · XHigh · онлайн</option><option value="local">Qwen3.5 9B · на ПК</option></select>
 <p id="privacy"></p>
 <div id="restoreBox">
-<label><input id="restore" type="checkbox" role="switch" aria-describedby="restoreHint">Снять цензуру до раскраски</label>
+<label><input id="restore" type="checkbox" role="switch" aria-describedby="restoreHint restoreRules">Снять цензуру до анализа</label>
 <p id="restoreHint">Для новых рисованных страниц со взрослыми персонажами. Скан в Input не меняется.</p>
-<p id="restoreRules" hidden>Белые и чёрные полосы — Manga-LaMa. Мозаика — MOSS v2. Восстановление на ПК по маске. Под ней модель дорисует свой вариант. Готовые пары и цветные страницы сохраняются.</p>
+<p id="restoreRules" hidden>Сначала на ПК подготовятся выбранные сканы. Полосы — Manga-LaMa, мозаика — MOSS v2. Помощник увидит оригинал и дорисованную версию каждого изменённого листа. Если изменений нет, получит только оригинал. Готовые пары и цветные страницы сохраняются.</p>
+<p id="restorePrivacy" hidden></p>
 </div>
 <label class="engine" for="quality">После раскраски</label>
 <select id="quality" style="width:100%;padding:8px">
@@ -220,6 +221,9 @@ function refreshRestore(){
  const page=data.pages[at]
  $('restore').disabled=busy()
  $('restoreRules').hidden=!$('restore').checked
+ const provider=$('provider')
+ $('restorePrivacy').hidden=!$('restore').checked||provider.value==='local'
+ $('restorePrivacy').textContent='Обе версии изменённых листов будут отправлены в '+provider.selectedOptions[0].textContent.split(' · ')[0]+' для разбора. Снятие цензуры — предположение модели.'
  $('repeatBox').hidden=!(page?.repaint&&usable(page))
  if($('repeatBox').hidden)return
  const menu=$('repeatMode'), current=page.restore?.mode||'off'
@@ -431,6 +435,13 @@ function statusBar(){
  $('bar').value=task.count+(task.step?task.step.percent/100:0)
  if(running()&&!task.step&&!task.count)$('bar').removeAttribute('value')
  $('score').textContent=task.count+' / '+task.ids.length
+ if(running()&&task.preparation){
+  const {done,total}=task.preparation
+  $('phase').textContent='Подготовка к анализу'
+  $('score').textContent=done+' / '+total
+  $('bar').max=total
+  $('bar').value=done
+ }
  const step=task.step?' · '+data.pages[task.step.index].name+' · '+task.step.percent+'%':''
  $('message').textContent=task.phase==='done'?(task.mode==='pair'?'Обе версии в Result / Books / '+data.book+(data.edition?' · '+data.edition:''):'Сохранено в Result / '+data.book+' / '+labels[task.mode]):
  task.phase==='paused'?'Готовые страницы сохранены. Повтори запуск, чтобы продолжить.':
@@ -572,6 +583,13 @@ document.addEventListener('keydown',e=>{
 async function init(){
  try{
   data=await api('state')
+  if(data.task.mode==='pair'){
+   $('restore').checked=data.task.restore==='auto'
+   if(data.task.provider){
+    $('provider').value=data.task.provider
+    $('provider').dispatchEvent(new Event('change'))
+   }
+  }
   if(!data.book&&data.groups.length)await choose(data.groups[0])
   else{
    at=data.task.ids?.[0]??0

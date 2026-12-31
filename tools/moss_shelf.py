@@ -296,6 +296,10 @@ class Session:
 
     def notify(self,event,value):
         with self.lock:
+            if event=='scan_progress':
+                self.task.update(preparation=value,message=value['message'],step=None)
+                return
+            self.task.pop('preparation',None)
             if event=='withheld':
                 self.withheld[value['position']]=value
                 self.task.update(message=value['name']+' · '+value['reason'],step=None)

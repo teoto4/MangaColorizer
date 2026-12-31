@@ -26,10 +26,12 @@ def policy():
     return fingerprint([ai.rules(),ai.TASKS['overview'],ai.SCHEMAS['overview']])
 
 
-def save(base,rows,selected,sections,provider):
+def save(base,rows,selected,sections,provider,*,views=None):
     """Keep enough evidence for another adviser to resume without the original Logs."""
     doc=dict(version=VERSION,book=base.name,policy=policy(),provider=provider,
              sources=sources(rows),selected=[i+1 for i in selected],sections=sections)
+    if views:
+        doc['restored_views']=views
     validate(doc,base)
     path=child(child(base,'.context'),fingerprint(doc)+'.json')
     bp.exclusive(path,bp.serialize(doc))
@@ -49,7 +51,7 @@ def validate(doc,base):
            'Обзор не покрывает выбранные страницы.')
 
 
-def best(base,*,rows=None,selected=(),records=()):
+def best(base,*,rows=None,selected=(),records=(),views=None):
     """Never infer compatibility from title, provider or matching page numbers alone."""
     required=set(i+1 for i in selected)
     expected=sources(rows) if rows is not None else None
@@ -67,6 +69,9 @@ def best(base,*,rows=None,selected=(),records=()):
         if expected is not None and (expected!=doc['sources'] or doc['policy']!=active_policy):
             continue
         if not required.issubset(doc['selected']):
+            continue
+        if expected is not None and any(doc.get('restored_views',{}).get(str(i)) !=
+                                        (views or {}).get(str(i)) for i in required):
             continue
         by_number=dict(doc['sources'])
         if any(by_number.get(r['number'])!=r['scan'] for r in records):

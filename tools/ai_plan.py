@@ -23,12 +23,12 @@ def source(row):
     return Image.fromarray(bp.pixels(data,'RGB',scan['size']))
 
 
-def contact(rows,group):
+def contact(rows,group,*,view=None):
     cols=min(len(group),4)
     w,h=408,570
     sheet=Image.new('RGB',(cols*w,math.ceil(len(group)/cols)*h),'#333333')
     for j,i in enumerate(group):
-        a=source(rows[i])
+        a=source(rows[i]) if view is None else view(i)
         a.thumbnail((w-8,h-30),Image.Resampling.LANCZOS)
         x,y=(j%cols)*w,(j//cols)*h
         sheet.paste(a,(x+(w-a.width)//2,y+25))

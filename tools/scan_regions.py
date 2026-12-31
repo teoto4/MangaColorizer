@@ -1,6 +1,8 @@
 """Detect local monochrome scan damage. 1 = white, 2 = black, 3 = grid."""
 
 from functools import lru_cache
+import os
+from pathlib import Path
 
 import cv2 as cv
 import numpy as np
@@ -10,7 +12,10 @@ import onnxruntime as ort
 @lru_cache(maxsize=2)
 def model(path):
     so = ort.SessionOptions()
-    so.intra_op_num_threads = 2
+    # Detection now runs on the whole selection before reading starts.
+    # Keep LaMa at its original setting and reserve half the logical CPUs.
+    budget = max(1, (os.cpu_count() or 4) // 2)
+    so.intra_op_num_threads = min(8, budget) if Path(path).name == "detector.onnx" else 2
     so.inter_op_num_threads = 1
     so.log_severity_level = 3
     so.add_session_config_entry("session.intra_op.allow_spinning", "0")
