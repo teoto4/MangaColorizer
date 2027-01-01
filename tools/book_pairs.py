@@ -220,6 +220,8 @@ def repaint(base,row,mode,notify):
     source=read_page(base,stem,scan)
     ensure(can_repaint(source) and ai_color.supported(row),'Нужен проверенный план раскраски этого скана.')
     ensure(digest(local(ROOT/'input',Path(scan['file'])))==scan['sha256'],'Изменился исходник.')
+    from sync_shelf import Profile
+    Profile(base,inventory(ROOT/'input',scan['book']),catalog(base)).save()
     ctx=dict(source['context'])
     old_mode=(ctx.get('restoration') or {}).get('plan',{}).get('mode','off')
     ensure(old_mode!=mode,'Основная пара уже собрана в этом режиме. Выберите другой вариант.')
@@ -440,6 +442,7 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
             if warning:
                 notify('message',warning)
 
+    profile=None
     for i in indices:
         if stop():
             return dict(paused=True,skipped=skipped,files=outputs)
@@ -447,10 +450,19 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
         if child(child(base,'.pages'),scan['name']+'.json').exists():
             ensure(digest(local(ROOT/'input',Path(scan['file'])))==scan['sha256'],'Изменился исходник.')
             done(i,read_page(base,scan['name'],scan),True)
-        elif rows[i]['mode']=='preserve' and not read_colour:
-            export(i,None)
         else:
-            pending.append(i)
+            if not read_colour and not cached_only:
+                from sync_shelf import Profile
+                if profile is None:
+                    profile=Profile(base,rows,catalog(base))
+                profile.pages[i]['context']=context_for(scan)
+                profile.planned.add(i)
+            if rows[i]['mode']=='preserve' and not read_colour:
+                export(i,None)
+            else:
+                pending.append(i)
+    if profile is not None:
+        profile.save()
     if pending and advisor is not None:
         if cached_only:
             return dict(paused=False,skipped=sorted(skipped+pending),files=outputs)

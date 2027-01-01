@@ -307,6 +307,10 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 outline=None
         ai_memory.rebuild(base)
         staged=bp.catalog(base) if plan_only else None
+        if not plan_only:
+            from sync_shelf import Profile
+            profile=Profile(base,rows,bp.catalog(base),overviews)
+            profile.save()
         for i in pending:
             if i not in eligible:
                 continue
@@ -347,6 +351,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 staged.append(dict(name=scan['name'],scan=scan,context=ctx,cover=mode=='preserve'))
                 staged.sort(key=lambda p:p['scan']['position'])
                 continue
+            profile.before_render(i,ctx)
             if mode!='preserve':
                 if restore!='off':
                     record=prepared[i].record

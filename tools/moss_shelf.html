@@ -67,6 +67,13 @@ button.primary:hover:enabled{background:#ffc0a3;border-color:transparent}
 .option .pair{margin-bottom:3px}
 .option small{font-size:11px;color:var(--green)}.option:last-of-type small{color:#ecc09f}
 #actionHint{margin-top:13px;font-size:13px!important}
+#syncBox{margin:14px 0 0;padding:13px 14px;border:1px solid #335953;border-radius:12px;background:#172423}
+#syncBox small{color:var(--green);font-size:12px}
+#syncBox p{margin:6px 0 11px;font-size:13px;overflow-wrap:anywhere}
+#syncBox button{font-weight:620;background:#223935;color:#99e3d2;border-color:#427369}
+#syncBox button:enabled:hover{background:#2b4d45;border-color:var(--green)}
+#syncBox [data-state=error]{color:#ffb096}
+#syncBox [data-state=done]{color:var(--green)}
 #receipt{margin-top:9px}
 #receipt button{background:transparent;color:var(--ink);font-size:13px;min-height:32px}
 #receiptText{white-space:pre-line;font-size:13px!important;overflow-wrap:anywhere;margin:7px 0 0!important}
@@ -154,6 +161,11 @@ progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress
 <div class="pair"><h2>Раскраска</h2><span class="muted" id="count"></span></div>
 <div id="progress" role="status" hidden><div class="pair"><strong id="phase"></strong><small id="score"></small></div><progress id="bar"></progress><p id="message"></p><button id="pause">Остановить после страницы</button><button id="results" hidden>Показать результат</button></div>
 <details id="held" hidden><summary id="heldCount"></summary><div id="heldList"></div></details>
+<section id="syncBox" hidden>
+<div class="pair"><h3>MangaSync</h3><small id="syncCount"></small></div>
+<p id="syncInfo" role="status" aria-live="polite"></p>
+<button id="sendSync" type="button" aria-describedby="syncInfo" disabled>Отправить в MangaSync</button>
+</section>
 <section id="repeatBox" hidden>
 <span class="smallcap">Отдельная копия · один лист</span>
 <label for="repeatMode" id="repeatTitle">Повторная раскраска</label>
@@ -288,7 +300,22 @@ function refreshRestore(){
  if(info?.check_strips?.length)$('restoreReport').textContent+=' · '+stripNote(info)
  if(view==='mask'||view==='alt-mask')$('restoreReport').textContent+=' · На маске тёмно-серый означает белую полосу, светло-серый — чёрную, белый — мозаику. Чёрный фон остаётся без правок.'
 }
+let syncBusy=false
+function syncButton(){
+ const count=data.pages.filter(p=>p.views.includes('pair')&&p.views.includes('remake')&&!p.attention).length
+ const total=data.pages.length
+ $('syncBox').hidden=!total
+ $('syncCount').textContent=count+' / '+total+' листов'
+ $('sendSync').disabled=busy()||!total||count!==total
+ $('sendSync').textContent=syncBusy?'Копирую обе версии…':'Отправить в MangaSync'
+ const info=$('syncInfo')
+ if(!info.dataset.state){
+  info.textContent=count===total&&total?'Вся книга с правками и профилями Solace Pro. Папка на рабочем столе «Манга для Manga Sync».':
+   'Профиль Solace Pro готовится перед раскраской. Отправка станет доступна, когда собраны обе версии всех листов.'
+ }
+}
 function updateButtons(){
+ syncButton()
  refreshRestore()
  for(const i of picked)if(!data.pages[i]||!usable(data.pages[i]))picked.delete(i)
  const folder=data.book+(data.edition?' · '+data.edition:'')
@@ -586,6 +613,7 @@ function offerFix(){
 }
 async function choose(book){
  if(busy())return
+ $('syncInfo').dataset.state=''
  loading=true
  updateButtons()
  notice()
@@ -620,6 +648,7 @@ function askOnce(mode,ids,restore){
 }
 async function run(mode){
  if(busy()||$(mode).disabled)return
+ $('syncInfo').dataset.state=''
  notice()
  resetReceipt('')
  const repeat=mode==='alt-pair'
@@ -637,6 +666,27 @@ async function run(mode){
   data=await api('start',request)
  }catch(err){failed(err)}
  finally{loading=false;draw();statusBar();updateButtons();schedule()}
+}
+$('sendSync').onclick=async()=>{
+ if(busy()||$('sendSync').disabled)return
+ const info=$('syncInfo')
+ info.dataset.state='working'
+ info.textContent='Проверяю все страницы, сохранённые правки и профили…'
+ loading=syncBusy=true
+ updateButtons()
+ try{
+  const result=await api('sync',{})
+  info.dataset.state='done'
+  info.textContent=(result.unchanged?'В библиотеке уже последние версии. ':'Обе версии в библиотеке. ')+
+   'По '+result.pages+' стр. с профилями Solace Pro. Изменённых листов — '+result.adjusted+'.'+
+   (result.preserved?' Настройки скорости на сайте сохранены.':'')
+ }catch(err){
+  info.dataset.state='error'
+  info.textContent=err.message
+ }finally{
+  loading=syncBusy=false
+  updateButtons()
+ }
 }
 $('quality').onchange=updateButtons
 $('restore').onchange=$('restoreMode').onchange=refreshRestore

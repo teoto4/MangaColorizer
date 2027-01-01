@@ -12,6 +12,7 @@ from PIL import Image, PngImagePlugin
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync_export as sync
+import sync_shelf
 import book_pairs as bp
 import book_quality as quality
 from mip.runtime import digest, fingerprint
@@ -100,6 +101,65 @@ class Export(unittest.TestCase):
         args = dict(base=self.base, run=self.run_id, library_dir=self.library,
                     zip_dir=self.archives, title='Книга', rows=self.rows, ratings={2:8})
         return sync.export_book(**{**args, **kwargs})
+
+    def send(self):
+        with patch.object(sync_shelf,'library_path',return_value=self.library):
+            return sync_shelf.send(self.base,self.rows)
+
+    def test_desktop_partial_checks_accumulate_without_recolouring(self):
+        (self.base/'Quality/latest.json').unlink()
+        quality.review(self.base,[0])
+        quality.review(self.base,[2])
+        self.assertEqual(self.send()['adjusted'],2)
+        self.assertFalse(self.archives.exists())
+        self.assertTrue(self.send()['unchanged'])
+        folder=self.library/(self.base.name+' · Original')
+        self.assertEqual(digest(folder/'0001.png'), digest(self.dest/'Original/test1.png'))
+        self.assertEqual(digest(folder/'0002.png'), digest(self.base/'Original/test2.png'))
+        self.assertEqual(digest(folder/'0003.png'), digest(self.dest/'Original/test10.png'))
+        path=folder/sync.PROFILE
+        profile=json.loads(path.read_bytes())
+        profile['pages'][folder.name+'/0002.png']['speed']=19
+        path.write_bytes(bp.serialize(profile))
+        quality.review(self.base,[1])
+        result=self.send()
+        self.assertFalse(result['unchanged'])
+        self.assertEqual(result['preserved'],1)
+        self.assertEqual(digest(folder/'0002.png'),digest(self.dest/'Original/test2.png'))
+        self.assertEqual(json.loads(path.read_bytes()),profile)
+
+    def test_desktop_conflicts_leave_user_files_and_other_edition_untouched(self):
+        self.send()
+        original=self.library/(self.base.name+' · Original')/'0001.png'
+        other=self.library/(self.base.name+' · Remake')/'0001.png'
+        before=digest(original)
+        other.write_bytes(b'changed manually')
+        with self.assertRaises(ValueError):
+            self.send()
+        self.assertEqual(other.read_bytes(),b'changed manually')
+        self.assertEqual(digest(original),before)
+
+    def test_desktop_prefers_saved_fix_and_undo_restores_checked_copy(self):
+        item=bp.catalog(self.base)[0]
+        view='Original'
+        name=item['name']
+        fix=self.base/'Fixed'/view/(name+'.png')
+        fix.parent.mkdir(parents=True)
+        history=self.base/'.history'/view/name
+        history.mkdir(parents=True)
+        Image.new('RGB',tuple(item['scan']['size']),'white').save(fix)
+        key=digest(fix)
+        with self.assertRaises(FileNotFoundError):
+            self.send()
+        (history/(key+'.png')).write_bytes(fix.read_bytes())
+        (history/(key+'.json')).write_bytes(bp.serialize(dict(
+            base=item[view],after=key,page=name,view=view)))
+        self.send()
+        output=self.library/(self.base.name+' · Original')/'0001.png'
+        self.assertEqual(digest(output),key)
+        fix.write_bytes((self.base/view/(name+'.png')).read_bytes())
+        self.send()
+        self.assertEqual(digest(output),digest(self.dest/view/(name+'.png')))
 
     def test_audited_pages_only_order_keys_metadata_and_replay(self):
         before = {p:digest(p) for p in self.root.rglob('*') if p.is_file()}

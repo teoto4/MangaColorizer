@@ -611,10 +611,15 @@ def review(base,indices,*,provider=None,notify=lambda *a:None,stop=lambda:False)
             publish_report(base,manifest,done,pages=pages)
         if len(done)==len(pages):
             pointer=child(child(base,'Quality'),'latest.json')
+            by_page={}
             if pointer.exists():
-                ensure(json.loads(pointer.read_bytes()).get('version')=='review-link/1',
+                previous=json.loads(pointer.read_bytes())
+                ensure(previous.get('version')=='review-link/1',
                        'Файл latest.json уже занят. Проверка сохранена в отчёте.')
-            bp.atomic(pointer,bp.serialize(dict(version='review-link/1',run=tag,
+                by_page.update(previous.get('by_page',{}))
+                by_page.update({str(i):previous['run'] for i in previous['pages']})
+            by_page.update({str(p['scan']['position']):tag for p in pages})
+            bp.atomic(pointer,bp.serialize(dict(version='review-link/1',run=tag,by_page=by_page,
                       pages=[p['scan']['position'] for p in pages])))
     return dict(run=tag,total=len(pages),checked=len(done),paused=len(done)<len(pages),
                 review_pages=[p['scan']['position']+1 for p,r in zip(pages,done) if needs_review(p,r)],

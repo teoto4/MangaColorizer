@@ -260,6 +260,22 @@ class Session:
             ensure(view in MODES or view in PAIRED or view in CHECKED or view in EXTRA,'Выберите готовую страницу.')
             os.startfile(path.parent)
 
+    def send_to_sync(self,key):
+        import sync_shelf
+        with self.lock:
+            self.check(key)
+            ensure(not self.changing and self.task['phase']!='running','Дождитесь завершения задания.')
+            ensure(self.rows and not self.withheld and all('pair' in p for p in self.paths),
+                   'Сначала соберите все страницы книги.')
+            self.changing=True
+        try:
+            rows=bk.inventory(ROOT/'input',self.book)
+            ensure(rows==self.rows,'Входная папка изменилась. Обновите список.')
+            return sync_shelf.send(pairs.edition_folder(self.book,self.edition),rows)
+        finally:
+            with self.lock:
+                self.changing=False
+
     def studio(self,key):
         with self.lock:
             if key not in self.editors:
@@ -505,6 +521,8 @@ def server(session,standalone=None):
                     return self.send(session.start(req['key'],req['mode'],req['ids'],confirmed=confirmed))
                 if route=='pause':
                     return self.send(session.pause(req['key']))
+                if route=='sync':
+                    return self.send(session.send_to_sync(req['key']))
                 if route=='folder':
                     session.reveal(req['key'],req['index'],req['view'])
                     return self.send({'ok':True})

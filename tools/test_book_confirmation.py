@@ -71,6 +71,10 @@ class ConfirmationTest(unittest.TestCase):
         s = self.book()
 
         def render(job, row, ctx):
+            profile = json.loads((self.base / "Solace.json").read_bytes())
+            self.assertEqual(len(profile["pages"]), 2)
+            self.assertEqual(profile["pending"], [2])
+            self.assertFalse((self.base / "Original" / "01.png").exists())
             self.assertEqual(ctx["restoration"]["plan"]["mode"], "moss-v2")
             s.pause(s.key)
             return self.case.raw
@@ -89,8 +93,35 @@ class ConfirmationTest(unittest.TestCase):
         self.assertEqual(bp.read_page(self.base, "01"), first)
         self.assertEqual(bp.read_page(self.base, "02")["context"]["provider"], "local")
         self.assertEqual(self.paint.call_count, 2)
+        self.assertEqual(json.loads((self.base / "Solace.json").read_bytes())["pending"], [])
         self.assertNotIn("confirmation", json.dumps(ai_memory.snapshot(self.base)))
         self.case.predict.assert_called_once()
+
+    def test_send_requires_finished_book_and_current_key_without_any_model_calls(self):
+        shelf_dir = self.root / "library"
+        self.enterContext(patch("sync_shelf.library_path", return_value=shelf_dir))
+        s = self.book()
+        self.execute(s, [0], provider="local", restore="off", confirmed=True)
+        with self.assertRaises(ValueError):
+            s.send_to_sync(s.key)
+        self.assertFalse(shelf_dir.exists())
+        self.execute(s, [1], provider="local")
+        with self.assertRaises(ValueError):
+            s.send_to_sync("stale")
+        requests = len(self.readings)
+        with patch("sync_export.page_profile", side_effect=AssertionError("unexpected recomputation")):
+            self.assertEqual(s.send_to_sync(s.key)["pages"], 2)
+        self.assertEqual(len(self.readings), requests)
+        self.assertEqual(self.paint.call_count, 2)
+        for view in bp.VIEWS:
+            path = shelf_dir / ("Sample · " + view)
+            self.assertEqual(len(list(path.glob("*.png"))), 2)
+            profile = json.loads((path / "manga-sync.profile.json").read_bytes())
+            self.assertEqual(profile["book"]["pageCount"], 2)
+        (self.case.src / "01.png").write_bytes(b"changed")
+        with self.assertRaises((ValueError, OSError)):
+            s.send_to_sync(s.key)
+        self.assertFalse(s.changing)
 
     def test_changed_inventory_and_other_book_require_fresh_confirmation(self):
         s = self.book()
