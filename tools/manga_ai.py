@@ -8,6 +8,7 @@ from functools import lru_cache
 
 from PIL import Image
 import grok_transport
+import solace
 from mip.runtime import local_gpu_job
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -438,8 +439,20 @@ TASKS['check_plan']=(
     'При отказе верни refused. При неоднозначности всего разбора верни uncertain.')
 
 
+# Stored colour analyses retain their original format. The wire response adds a
+# separate reading decision so it cannot change the image prompt or its budget.
+PAGE_RESPONSE = obj(**SCHEMAS['page']['properties'], solace=obj(
+    kind=enum('service','quiet','action','unknown'),
+    speed=dict(type='integer',minimum=0,maximum=20),
+    depth=dict(type='integer',minimum=0,maximum=100),reason=S))
+
+
 def contract(task):
-    return dict(version=VERSION,geometry=GEOMETRY,settings=settings(),rules=rules(),task=TASKS[task],schema=SCHEMAS[task])
+    schema, instruction = SCHEMAS[task], TASKS[task]
+    if task=='page':
+        schema=PAGE_RESPONSE
+        instruction+='\n'+solace.INSTRUCTION
+    return dict(version=VERSION,geometry=GEOMETRY,settings=settings(),rules=rules(),task=instruction,schema=schema)
 
 
 def validate(value,schema):
@@ -453,7 +466,7 @@ def validate(value,schema):
     elif t=='string' and type(value) is str and len(value)<=3000 and not any(
             x in value for x in ('\x00','<|','|>')) and ('enum' not in schema or value in schema['enum']):
         pass
-    elif t=='integer' and type(value) is int and 0<=value<=1000:
+    elif t=='integer' and type(value) is int and schema.get('minimum',0)<=value<=schema.get('maximum',1000):
         pass
     else:
         raise ValueError('Ответ не соответствует общей схеме. Файл результата не изменён.')
@@ -590,7 +603,15 @@ def ask(name,task,data,images):
     if isinstance(result,dict) and result.get('status')=='uncertain' and task!='source_scene':
         reason=result.get('reason')
         raise AnalysisUncertain('Требуется уточнение. '+(reason[:210] if isinstance(reason,str) else ''))
-    validate(result,spec['schema'])
+    if task=='page' and isinstance(result,dict):
+        # A bad playback decision cannot suppress or repair a colour-plan error.
+        result=dict(result)
+        choice=solace.decision(result.pop('solace',None))
+        validate(result,SCHEMAS['page'])
+        if choice:
+            result['solace']=choice
+    else:
+        validate(result,spec['schema'])
     if task=='source_scene' and result['status']=='uncertain':
         # A separate, optional read of the setting can be inconclusive. The
         # main page analysis still has to pass its own complete validation.

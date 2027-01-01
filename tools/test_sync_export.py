@@ -34,7 +34,7 @@ class Profile(unittest.TestCase):
         steady = sync.page_profile([fast, fast, fast])
         separate = sync.page_profile([fast, page('Стремительная погоня', timeline='past'), still])
         self.assertLess(separate[1]['speed'], steady[1]['speed'])
-        self.assertEqual(separate[2]['speed'], 0)
+        self.assertIn(separate[2]['speed'], (2,3))
         change = sync.page_profile([fast, page('Стремительная погоня', location='library')])
         self.assertIn('Смена', change[1]['note'])
         self.assertGreater(sync.page_profile([page('Бежит', overview='Погоня')])[0]['speed'],
@@ -166,7 +166,7 @@ class Export(unittest.TestCase):
         result = self.export()
         self.assertFalse(result['reused'])
         self.assertEqual(result['pages'], 3)
-        self.assertEqual(result['speeds'][1:], [8, 0])
+        self.assertEqual(result['speeds'][1:], [8, 3])
         self.assertEqual(result['sanitized_images'], 1)
         self.assertEqual(result['preserved_profiles'], [])
         self.assertEqual(len(list(self.library.iterdir())), 2)
@@ -187,6 +187,7 @@ class Export(unittest.TestCase):
                 self.assertEqual(profile['book'], dict(title=folder.name, pageCount=3))
                 self.assertNotIn('private', str(profile))
                 self.assertEqual(list(profile['pages']), [f'{folder.name}/{n:04}.png' for n in range(1, 4)])
+                self.assertEqual([x['depth'] for x in profile['pages'].values()][1:], [40,15])
                 for n, stem in enumerate(('test1', 'test2', 'test10'), 1):
                     image = folder/f'{n:04}.png'
                     self.assertEqual(image.read_bytes(), archive.read(f'{view}/{image.name}'))

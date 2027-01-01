@@ -7,6 +7,7 @@ import book_pairs as bp
 import ai_memory
 import book_context as context
 import manga_ai as ai
+import solace
 import moss_priority as priority
 import moss_hex
 import moss_story_direction as direction
@@ -375,6 +376,7 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
     story=overview if len(overview)<=12 else [
         overview[j] for j in sorted({0,len(overview)-1,*range(max(0,focus-5),min(len(overview),focus+5))})]
     data=dict(number=number,images=['current original'],memory=memory,
+              previous_solace=solace.previous(earlier),
               overview={k:group[k] for k in ('summary','continuity') if k in group},
               story=[dict(numbers=s['numbers'],summary=s['summary'][:380]) for s in story],cast=list(cast.values())[:20],
               wardrobe=[(list(k),v) for k,v in state.items()][-28:])
@@ -389,7 +391,8 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
     shorter=None
     for attempt in range(2):
         if shorter is None:
-            answer=ask(provider,'page',data,images)
+            answer=dict(ask(provider,'page',data,images))
+            choice=solace.decision(answer.pop('solace',None))
             addresses=None
         else:
             # Keep the first validated answer intact. Never reassign a person,
@@ -440,4 +443,6 @@ def analyze(rows,index,selected,overview,record,provider,ask=None):
                               if context.key(p['owner']) in visible-supplied]
         ctx.update(provider=provider,policy=fingerprint(ai.contract('page')),analysis=answer,
                    overview=group.get('summary',''))
+        if choice:
+            ctx['solace']=choice
         return ctx

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 import book_pairs as bp
 import sync_export as sync
+import solace
 from mip.cloth_book import child, ensure
 from mip.runtime import digest, fingerprint
 from story_release import lock
@@ -53,6 +54,8 @@ class Profile:
             [
                 (
                     p["cover"],
+                    solace.POLICY,
+                    p["context"].get("solace"),
                     [p["context"].get(k) for k in ("synopsis", "panels", "story", "overview")],
                     p["context"].get("analysis", {}).get("scene"),
                     p["context"].get("analysis", {}).get("frames", []),
@@ -76,7 +79,18 @@ class Profile:
                 return saved["pages"]
         beats = sync.page_profile(self.pages)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        doc = dict(version=PLAN, source=self.source, inputs=inputs, pages=beats, pending=pending)
+        decisions = []
+        for i,p in enumerate(self.pages):
+            choice = solace.decision(p["context"].get("solace"))
+            if i not in self.planned:
+                decisions.append(dict(source="pending"))
+            elif choice:
+                decisions.append(dict(source="ai", provider=p["context"].get("provider",""),
+                                      kind=choice["kind"], reason=choice["reason"]))
+            else:
+                decisions.append(dict(source="fallback"))
+        doc = dict(version=PLAN, source=self.source, inputs=inputs, pages=beats, pending=pending,
+                   policy=solace.POLICY, decisions=decisions)
         _save(self.path, dict(doc, checksum=fingerprint(doc)))
         return beats
 

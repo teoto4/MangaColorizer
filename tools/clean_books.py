@@ -248,6 +248,11 @@ def render_book(base, job, rows, *, notify=print, stop=lambda:False):
         for i,(row,plan) in enumerate(zip(rows,contexts)):
             if stop():
                 return None
+            if i==0:
+                from sync_shelf import Profile
+                planned=[dict(scan=r['scan'],context=ctx,cover=r['mode']=='preserve')
+                         for r,ctx in zip(rows,contexts)]
+                Profile(base,rows,planned).save()
             scan=row['scan']
             name=scan['name']
             ready=child(base/'.pages',name+'.json').is_file()

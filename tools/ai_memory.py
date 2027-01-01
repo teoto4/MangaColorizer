@@ -68,6 +68,8 @@ def snapshot(base, pages=None):
                             accepted_fixes=edits))
         if ctx.get('prompt_plan'):
             records[-1].update(prompt_plan=ctx['prompt_plan'],prompt=ctx['prompt'])
+        if ctx.get('solace'):
+            records[-1]['solace']=ctx['solace']
     outline=context.best(base,records=records)
     # Older books have only the summaries embedded in the individual receipts.
     result=dict(version=VERSION,book=base.name,rule_version=fingerprint(ai.rules()),pages=records)

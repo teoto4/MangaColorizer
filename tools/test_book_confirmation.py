@@ -97,6 +97,52 @@ class ConfirmationTest(unittest.TestCase):
         self.assertNotIn("confirmation", json.dumps(ai_memory.snapshot(self.base)))
         self.case.predict.assert_called_once()
 
+    def test_ai_profile_before_render_and_after_switch_with_private_fallback(self):
+        shelf_dir = self.root / "library"
+        self.enterContext(patch("sync_shelf.library_path", return_value=shelf_dir))
+        page_requests = []
+
+        def transport(folder, files, prompt, cfg):
+            doc = self.adviser(folder, files, prompt, cfg)
+            data = self.readings[-1]
+            if "number" in data:
+                page_requests.append(data)
+                self.assertNotIn("private reason", prompt)
+                doc["solace"] = dict(
+                    kind="action", speed=20, depth=29 if data["number"] == 1 else 120, reason="private reason"
+                )
+            return doc
+
+        self.enterContext(patch.dict(ai.TRANSPORTS, dict.fromkeys(ai.LABELS, transport), clear=True))
+        recorded = []
+
+        def render(job, row, ctx):
+            saved = json.loads((self.base / "Solace.json").read_bytes())
+            n = row["scan"]["position"]
+            recorded.append((saved["decisions"][n]["source"], saved["pages"][n]))
+            self.assertNotIn("solace", ctx["analysis"])
+            self.assertNotIn("private reason", ctx["prompt"])
+            return self.case.raw
+
+        self.paint.side_effect = render
+        self.execute(self.book(), [0], provider="codex", restore="off", confirmed=True)
+        s = self.book()
+        self.execute(s, [1], provider="local", restore="off")
+        self.assertEqual(len(page_requests), 2)
+        self.assertEqual(page_requests[0]["previous_solace"], [])
+        self.assertEqual(
+            page_requests[1]["previous_solace"], [dict(number=1, kind="action", speed=20, depth=29)]
+        )
+        self.assertEqual([x[0] for x in recorded], ["ai", "fallback"])
+        self.assertEqual((recorded[0][1]["speed"], recorded[0][1]["depth"]), (20, 29))
+        self.assertLessEqual(recorded[1][1]["speed"], 13)
+        s.send_to_sync(s.key)
+        for view in bp.VIEWS:
+            path = shelf_dir / ("Sample · " + view)
+            export = json.loads((path / "manga-sync.profile.json").read_bytes())
+            self.assertNotIn("private reason", str(export))
+            self.assertEqual(list(export["pages"].values()), [x[1] for x in recorded])
+
     def test_send_requires_finished_book_and_current_key_without_any_model_calls(self):
         shelf_dir = self.root / "library"
         self.enterContext(patch("sync_shelf.library_path", return_value=shelf_dir))

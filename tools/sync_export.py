@@ -14,6 +14,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import book_pairs as bp
 import book_quality as quality
+import solace
 from book_context import place
 from mip.cloth_book import child, ensure
 from mip.runtime import digest, fingerprint, local
@@ -57,7 +58,7 @@ def _beat(page, first):
         return 0, 'Нет описания страницы.'
     pause = r'\b(пауза\b|замира|останавлива[ею]т|затиха|неподвижн|тишина\b|pause[sd]?\b|standstill\b)'
     if re.search(pause, (actions[-1] if actions else '') or summary or text):
-        return 0, 'Действие приостанавливается.'
+        return 2, 'Затишье в сюжете.'
     if re.search(r'\b(затемнени|переход к|воспоминани|смена сцены|спустя\b|flashback\b|scene change)', text):
         return 2, 'Переход между эпизодами.'
     fast = r'\b(рыв[оек]|погон[яюеи]|стремительн|ускор|резк|кульминац|бурн|всплеск|chase|sprint|sudden|rapid)'
@@ -72,8 +73,8 @@ def _beat(page, first):
         return level + min(2, max(0, active-1)) + momentum, note
     if re.search(dialogue, text):
         return 2, 'Разговор.'
-    if re.search(r'\b(молчит|спокойн|тихо\b|отдых|сон\b|задумыва|quiet|resting)', text):
-        return 1, 'Спокойная сцена.'
+    if re.search(r'\b(молчит|спокойн|тихо\b|отдых|сон\b|задумыва|quiet|calm|silence|resting)', text):
+        return 2, 'Спокойная сцена.'
     return 4, 'Ровный темп повествования.'
 
 
@@ -90,12 +91,16 @@ def _cut(left, right):
 def page_profile(pages, ratings=None):
     """One deterministic record per page, in inventory order. Editor numbers start at 1."""
     manual = _ratings(ratings, len(pages))
-    beats = [_beat(page, i == 0) for i, page in enumerate(pages)]
+    decisions = [solace.decision(p['context'].get('solace')) for p in pages]
+    notes = {'service':'Служебная страница.', 'quiet':'Спокойная сцена.', 'action':'Действие в кадре.'}
+    beats = [(d['speed'], notes[d['kind']]) if d else _beat(p, i==0)
+             for i,(p,d) in enumerate(zip(pages,decisions))]
     levels = [manual.get(i+1, level) for i, (level, _) in enumerate(beats)]
     cuts = [False] + [_cut(a, b) for a, b in zip(pages, pages[1:])] + [False]
     result = []
     for i, (level, note) in enumerate(beats):
         speed = levels[i]
+        decision = decisions[i]
         if i+1 in manual:
             if cuts[i]:
                 note = 'Смена места или времени.'
@@ -103,6 +108,10 @@ def page_profile(pages, ratings=None):
                 note = ''
             choice = 'Темп выбран редактором.' if speed else 'Пауза по решению редактора.'
             note = (note+' '+choice).strip()
+        elif decision:
+            # The adviser has already accounted for neighbouring frames and cuts.
+            result.append(dict(speed=speed,depth=decision['depth'],note=note))
+            continue
         elif not speed:
             note += ' Пауза.'
         elif cuts[i]:
@@ -121,7 +130,11 @@ def page_profile(pages, ratings=None):
                 note += ' Темп нарастает.'
             elif speed + 2 <= left:
                 note += ' Темп снижается.'
-        result.append(dict(speed=speed, note=note))
+        if i+1 not in manual and level==2:
+            speed=max(2,min(3,speed))
+        # A speed-only override retains an independent depth where one is available.
+        depth = decision['depth'] if decision and speed else speed*5
+        result.append(dict(speed=speed, depth=depth, note=note))
     return result
 
 
@@ -215,6 +228,7 @@ def _existing(directory, expected, files):
                 and profile['book'].get('pageCount', len(files)) == len(files)
                 and pages.keys() == expected['pages'].keys()
                 and all(type(v['speed']) is int and 0 <= v['speed'] <= 20
+                        and ('depth' not in v or (type(v['depth']) is int and 0 <= v['depth'] <= 100))
                         and len(v['note'].encode('utf-16-le')) <= 480 for v in pages.values())):
             return pages
     except (ValueError, KeyError, TypeError, AttributeError):

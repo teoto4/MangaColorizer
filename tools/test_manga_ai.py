@@ -563,6 +563,19 @@ class Workflow(unittest.TestCase):
             main.assert_called_once()
             self.assertNotIn('setting_check',main.call_args.args[2])
 
+    def test_solace_never_consumes_the_moss_prompt_or_changes_the_palette(self):
+        response=answer(surface())
+        chosen=dict(kind='action',speed=20,depth=7,reason='Fast and shallow.')
+        for provider in ai.LABELS:
+            baseline=Mock(return_value=response)
+            actual=Mock(return_value=dict(response,solace=chosen))
+            args=(self.rows,0,[0,1],[],dict(pages=[]),provider)
+            before=ai_color.describe(*args,ask=baseline)
+            after=ai_color.describe(*args,ask=actual)
+            self.assertEqual(actual.call_count,baseline.call_count)
+            self.assertEqual(after.pop('solace'),chosen)
+            self.assertEqual(before,after)
+
     def test_caption_sheet_is_context_only_with_no_extra_request(self):
         self.assertEqual(dialogue_detail.available(self.root,'grok'),'')
         self.assertEqual(dialogue_detail.available(self.root,'codex'),'')
