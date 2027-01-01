@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT/'engine'),str(ROOT/'tools')]
 from PIL import Image
 import moss_editions as editions
 import book_pairs as pairs
+import book_confirmation as confirmation
 from mip import cloth_book as bk
 from mip.cloth_book import child,ensure
 from mip.runtime import digest,local,fingerprint
@@ -71,6 +72,7 @@ def page_views(base,item,paths,details,alternate=False):
         paths[prefix+'restored']=pairs.restored_path(base,stem)
         paths[prefix+'mask']=pairs.restored_path(base,stem,True)
     details[prefix+'restore']=dict(mode=record['plan']['mode'],pixels=record['pixels'],
+                                   check_strips=record.get('check_strips',[]),
                                    changed=record['changed']) if record else None
 
 
@@ -152,6 +154,7 @@ class Session:
         self.book = None
         self.edition = ''
         self.withheld = {}
+        self.saved_restore = None
         self.key = ''
         self.task = dict(phase='idle')
         self.worker = None
@@ -163,7 +166,8 @@ class Session:
         with self.lock:
             report=bool(self.book and has_quality_report(pairs.edition_folder(self.book,self.edition)))
             return dict(groups=self.groups,book=self.book,key=self.key,task=dict(self.task),edition=self.edition,
-                        has_audit=report,
+                        has_audit=report,confirmed=self.saved_restore is not None,
+                        restore_mode=self.saved_restore or confirmation.DEFAULT_RESTORE,
                         pages=[dict(name=Path(item['scan']['file']).name,size=item['scan']['size'],
                                     attention=self.withheld.get(i,{}).get('reason',''),
                                     kind=item['mode'],supported=ai_color.supported(item),
@@ -178,6 +182,7 @@ class Session:
             if book is None:
                 if not self.groups:
                     self.book,self.key,self.rows,self.ready,self.paths = None,'',[],set(),[]
+                    self.saved_restore = None
                     self.task = dict(phase='idle')
                     return self.snapshot()
                 book = self.book if self.book in self.groups else self.groups[0]
@@ -188,6 +193,7 @@ class Session:
             # Keep previews, Fix and any running job on the edition this tab opened.
             edition = pairs.current_edition(book)
             withheld = pairs.attention(pairs.edition_folder(book,edition),rows)
+            saved_restore = confirmation.load(ROOT,book,rows)
             details=[{} for _ in rows]
             ready,paths = existing(book,rows,edition=edition,details=details)
             with self.lock:
@@ -195,6 +201,7 @@ class Session:
                 self.details=details
                 self.edition = edition
                 self.withheld = withheld
+                self.saved_restore = saved_restore
                 self.key = secrets.token_hex(10)
                 self.task = dict(phase='idle')
         finally:
@@ -263,7 +270,7 @@ class Session:
                 self.editors[key] = Studio(pairs.edition_folder(self.book,self.edition))
             return self.editors[key]
 
-    def start(self,key,mode,ids,provider=None,quality='off',restore='off'):
+    def start(self,key,mode,ids,provider=None,quality='off',restore=None,*,confirmed=False):
         import ai_color
         with self.lock:
             self.check(key)
@@ -273,20 +280,37 @@ class Session:
                 import manga_ai
                 manga_ai.check_provider(provider)
             ensure(not self.changing and self.task['phase']!='running','Задание уже выполняется.')
-            ensure(restore=='off' or (mode=='pair' and restore=='auto' and provider) or
-                   (mode=='alt-pair' and restore in ('auto','moss-black')),'Неверный режим восстановления.')
+            if restore is None:
+                restore=(self.saved_restore or confirmation.DEFAULT_RESTORE) if mode=='pair' and provider else 'off'
+            ensure(restore=='off' or (mode=='pair' and restore in confirmation.BATCH_MODES and provider) or
+                   (mode=='alt-pair' and restore in ('auto','moss-black','moss-v2')),'Неверный режим восстановления.')
             ensure((mode in MODES or mode in ('pair','alt-pair')) and type(ids) is list and ids and len(ids)<=len(self.rows) and
                    all(type(i) is int and 0<=i<len(self.rows) and
                        (self.rows[i]['mode']!='oversize' or
                         ((mode=='alt-pair' or (mode=='pair' and provider)) and ai_color.supported(self.rows[i])))
                        for i in ids) and len(ids)==len(set(ids)),'Неверный выбор страниц.')
-            ensure(not set(ids).intersection(self.withheld),'Лист оставлен без обработки. Проверьте отметку в книге.')
+            # A resumed selection may still include a now-withheld page. The
+            # pair runner excludes it and reports it with the original numbering.
+            active=[i for i in ids if i not in self.withheld]
+            ensure(active and (mode=='pair' or len(active)==len(ids)),
+                   'Лист оставлен без обработки. Проверьте отметку в книге.')
             if mode=='alt-pair':
                 ensure(len(ids)==1 and 'pair' in self.paths[ids[0]] and self.details[ids[0]].get('repaint'),
                        'Выберите один готовый лист с сохранённым планом.')
             if mode not in ('original','pair','alt-pair'):
                 ensure(all(i in self.ready or self.rows[i]['mode']=='preserve' for i in ids),
                        'Нужен кэш MOSS + Fan для выбранных страниц.')
+            # A read-only audit and a colour cover do not create new artwork. The
+            # confirmation is local UI state. Never add it to prompts or clear a refusal.
+            if mode!='consistent' and any(self.rows[i]['mode']!='preserve' and
+                                           (mode!='pair' or 'pair' not in self.paths[i]) for i in active):
+                saved=confirmation.load(ROOT,self.book,self.rows)
+                ensure(saved is not None or confirmed is True,
+                       'Подтвердите условия для этой книги перед раскраской.')
+                preference=restore if mode=='pair' else (saved or confirmation.DEFAULT_RESTORE)
+                if saved!=preference:
+                    confirmation.accept(ROOT,self.book,self.rows,preference)
+                self.saved_restore=preference
             self.stop.clear()
             self.task = dict(phase='running',mode=mode,ids=sorted(ids),count=0,provider=provider,quality=quality,
                              restore=restore,message='Сверяю исходники',step=None,stopping=False)
@@ -336,14 +360,17 @@ class Session:
             current = bk.inventory(ROOT/'input',self.book)
             ensure(self.rows==current,'Входная папка изменилась. Обновите список.')
             if mode=='pair' and self.task.get('provider') and any(
-                    current[i]['mode']!='preserve' and 'pair' not in self.paths[i] for i in ids):
+                    current[i]['mode']!='preserve' and 'pair' not in self.paths[i] for i in ids if i not in self.withheld):
                 import ai_color
                 missing=ai_color.missing_runtime(ROOT)
                 ensure(not missing,'Для новой раскраски проверьте FIRST_START.md. Нет нужных файлов или неверный размер. '
                        +', '.join(missing)+'. Скан помощнику не отправлен.')
                 if self.task.get('restore','off')!='off':
                     import scan_restore
-                    for model in (scan_restore.DETECTOR,scan_restore.LAMA,scan_restore.MOSS):
+                    models=[scan_restore.DETECTOR,scan_restore.MOSS]
+                    if self.task['restore']=='auto':
+                        models.append(scan_restore.LAMA)
+                    for model in models:
                         scan_restore.model_file(model)
             restore=self.task.get('restore','off')
             if mode=='alt-pair':
@@ -466,14 +493,16 @@ def server(session,standalone=None):
                 if route=='refresh':
                     return self.send(session.choose())
                 if route=='start':
+                    confirmed=req.get('confirmed') is True
                     if req['mode']=='pair':
                         import manga_ai
                         provider=manga_ai.check_provider(req.get('provider'))
                         return self.send(session.start(req['key'],'pair',req['ids'],provider,req.get('quality','off'),
-                                                       req.get('restore','off')))
+                                                       req.get('restore'),confirmed=confirmed))
                     if req['mode']=='alt-pair':
-                        return self.send(session.start(req['key'],'alt-pair',req['ids'],restore=req['restore']))
-                    return self.send(session.start(req['key'],req['mode'],req['ids']))
+                        return self.send(session.start(req['key'],'alt-pair',req['ids'],restore=req['restore'],
+                                                       confirmed=confirmed))
+                    return self.send(session.start(req['key'],req['mode'],req['ids'],confirmed=confirmed))
                 if route=='pause':
                     return self.send(session.pause(req['key']))
                 if route=='folder':

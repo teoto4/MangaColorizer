@@ -421,7 +421,7 @@ class ShelfTest(unittest.TestCase):
             patch.object(ai_color, "produce", side_effect=AssertionError("unexpected adviser")),
         ):
             for mode in ("auto", "moss-black"):
-                s.start(key, "alt-pair", [0], restore=mode)
+                s.start(key, "alt-pair", [0], restore=mode, confirmed=(mode=="auto"))
                 s.worker.join(8)
                 self.assertEqual(s.task["phase"], "done", s.task)
                 key = s.choose("Sample")["key"]

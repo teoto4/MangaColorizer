@@ -199,6 +199,31 @@ def detect(session, gray):
     return labels
 
 
+def remaining_strips(gray, restored, labels):
+    """Flag nearly unchanged solid cores, one connected strip at a time."""
+    suspect = []
+    for kind, name in ((1, "white"), (2, "black")):
+        selected = np.uint8(labels == kind)
+        contours, _ = cv.findContours(selected, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            x, y, w, h = cv.boundingRect(contour)
+            if w * h < 64:
+                continue
+            rect = np.s_[y : y + h, x : x + w]
+            region = np.zeros((h, w), np.uint8)
+            cv.drawContours(region, [contour], 0, 1, cv.FILLED, offset=(-x, -y))
+            before, after = gray[rect], restored[rect]
+            core = (selected[rect] & region) != 0
+            core &= (before >= 235) if kind == 1 else (before <= 20)
+            if core.sum() < 64:
+                continue
+            solid = (after[core] >= 235) if kind == 1 else (after[core] <= 20)
+            if solid.mean() >= 0.85:
+                suspect.append(name)
+                break
+    return suspect
+
+
 def windows(mask, side):
     """Cover sparse marks together. Never scale the source to match a model."""
     h, w = mask.shape

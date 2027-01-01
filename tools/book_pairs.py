@@ -78,7 +78,7 @@ def attention(base,rows=None):
     out={}
     for item in data['items']:
         i=item['position']
-        ensure(type(i) is int and i>=0 and i not in out and item['status']=='refused'
+        ensure(type(i) is int and i>=0 and i not in out and item['status'] in ('refused','uncertain')
                and isinstance(item['reason'],str) and isinstance(item['name'],str)
                and len(item['sha256'])==64,'Повреждена отметка о пропуске.')
         if rows is not None:
@@ -88,18 +88,23 @@ def attention(base,rows=None):
     return out
 
 
-def note_refusal(base,rows,i):
+def note_attention(base,rows,indices,status,reason):
+    """One durable update even if an entire multi-image request was declined."""
+    ensure(status in ('refused','uncertain') and reason,'Не указана причина пропуска.')
     entries=attention(base,rows)
-    if i in entries:
-        return entries[i]
-    scan=rows[i]['scan']
-    item={k:scan[k] for k in ('position','name','sha256')}
-    item.update(status='refused',reason='Помощник отказался обрабатывать лист. Перенаправления нет.')
-    entries[i]=item
+    for i in indices:
+        if i not in entries:
+            scan=rows[i]['scan']
+            item={k:scan[k] for k in ('position','name','sha256')}
+            entries[i]=dict(item,status=status,reason=reason)
     base.mkdir(parents=True,exist_ok=True)
     atomic(child(base,'Attention.json'),serialize(dict(version='reading-attention/1',
            book=base.name,items=[entries[j] for j in sorted(entries)])))
-    return item
+    return [entries[i] for i in indices]
+
+
+def note_refusal(base,rows,i):
+    return note_attention(base,rows,[i],'refused','Помощник отказался обрабатывать лист. Перенаправления нет.')[0]
 
 
 def activate(book,edition,*,acknowledge_skips=False):
@@ -395,7 +400,7 @@ def run_paired(book, rows, selected, cached_only, resume, interactive, notify, s
                *, edition=None, restore='off'):
     """Do not initialize any producer for existing pairs, including historical imports."""
     import moss_editions as editions
-    ensure(restore=='off' or (advisor and restore=='auto'),'Для нового восстановления нужен разбор страницы.')
+    ensure(restore=='off' or (advisor and restore in ('auto','moss-v2')),'Для нового восстановления нужен разбор страницы.')
     indices = sorted(set(selected))
     ensure(indices and all(type(i) is int and 0<=i<len(rows) for i in indices),'Проверьте номера страниц.')
     if edition is None:

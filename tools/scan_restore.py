@@ -17,7 +17,7 @@ from story_ink import _png
 import story_release as release
 import scan_regions as regions
 
-MODES = ("off", "auto", "moss-black")
+MODES = ("off", "auto", "moss-black", "moss-v2")
 DETECTOR = "detector.onnx"
 LAMA = "lama-manga.onnx"
 MOSS = "moss_i2i_decensor_v2.safetensors"
@@ -126,8 +126,9 @@ def moss_tiles(home, gray, selected, target, notify):
 def restore(home, gray, labels, mode, notify):
     out = gray.copy()
     black = labels == 2
-    lama = (labels == 1) | (black & (mode == "auto"))
-    moss = (labels == 3) | (black & (mode == "moss-black"))
+    ensure(mode in MODES[1:], "Неизвестный режим восстановления.")
+    lama = ((labels == 1) & (mode != "moss-v2")) | (black & (mode == "auto"))
+    moss = (labels != 0) & ~lama
     counts = dict(lama=0, moss=0)
     if lama.any():
         notify("message", "Manga-LaMa · восстановление полос")
@@ -181,6 +182,7 @@ def prepare(scan, mode, notify):
             pixels={k: int((labels == i).sum()) for i, k in enumerate(("white", "black", "mosaic"), 1)},
             tiles=tiles,
             changed=int((gray != out).sum()),
+            check_strips=regions.remaining_strips(gray, out, labels),
             hypothesis=True,
         )
         ensure(plan == recipe(scan, mode), "Во время обработки изменился рецепт восстановления.")

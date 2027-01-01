@@ -216,6 +216,20 @@ def render_planned(job,row,ctx):
     return render(job,row,ctx)
 
 
+def defer(base,rows,indices,error,notify,*,group=None):
+    if not indices:
+        return
+    refused=isinstance(error,ai.AnalysisRefused)
+    reason='Помощник отказался от обработки.' if refused else str(error)[:240]
+    if group:
+        reason='Обзор листов '+', '.join(str(i+1) for i in group)+'. '+reason
+        if len(group)>1:
+            reason+=' Ответ относится ко всей группе.'
+    for item in bp.note_attention(base,rows,indices,'refused' if refused else 'uncertain',reason):
+        notify('withheld',item)
+    ai_memory.rebuild(base)
+
+
 def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=False,restore='off'):
     """Optionally preflight the identical page plans without acquiring the GPU.
 
@@ -223,7 +237,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
     stays private in Logs and is reused only when the real history matches.
     """
     ai.check_provider(provider)
-    ensure(restore in ('off','auto') and not (restore=='auto' and plan_only),
+    ensure(restore in ('off','auto','moss-v2') and not (restore!='off' and plan_only),
            'Восстановление доступно только при сборке пары.')
     cfg=ai.settings()
     label=ai.LABELS[provider]
@@ -233,9 +247,9 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
         ensure(digest(local(bp.ROOT/'input',Path(row['scan']['file'])))==row['scan']['sha256'],
                'Изменился исходник. Обновите список.')
     prepared={}
-    if restore=='auto':
+    if restore!='off':
         ensure(not set(selected).intersection(bp.attention(base,rows)),'Проверьте пропущенные страницы.')
-        prepared=scan_advice.prepare(base,rows,selected,pending,notify,stop)
+        prepared=scan_advice.prepare(base,rows,selected,pending,notify,stop,mode=restore)
         if stop():
             return True
     reading=fingerprint([ai.RESTORED_READING,ai.ONE_PAGE,digest(Path(scan_advice.__file__))])
@@ -254,6 +268,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
     job.mkdir(exist_ok=True,parents=True)
     size=cfg['overview_group']
     with release.lock(job):
+        eligible=list(selected)
         outline=book_context.best(base,rows=rows,selected=selected,views=views)
         if outline:
             overviews=outline['sections']
@@ -274,14 +289,27 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                     data=ai_plan.group_data(rows,selected,group,overviews,known)
                     images=ai_plan.overview_images(rows,group,data,prepared)
                     return ai.ask(provider,'overview',data,images)
-                result=cached(job/f'overview-{start}.json',overview)
+                try:
+                    result=cached(job/f'overview-{start}.json',overview)
+                except (ai.AnalysisRefused,ai.AnalysisUncertain) as error:
+                    # The group answer does not identify a single page. Never
+                    # retry it as smaller requests or overwrite published pairs.
+                    defer(base,rows,[i for i in group if i in pending],error,notify,group=group)
+                    eligible=[i for i in eligible if i not in group]
+                    continue
                 ai.validate(result,ai.SCHEMAS['overview'])
                 overviews.append(dict(numbers=[i+1 for i in group],**result))
-            outline=book_context.save(base,rows,selected,overviews,provider,views=views)
+            if len(eligible)==len(selected):
+                outline=book_context.save(base,rows,selected,overviews,provider,views=views)
+            else:
+                # Do not publish a partial outline as a reading of the whole book.
+                overviews=[]
+                outline=None
         ai_memory.rebuild(base)
-        eligible=list(selected)
         staged=bp.catalog(base) if plan_only else None
         for i in pending:
+            if i not in eligible:
+                continue
             if stop():
                 return True
             subject='скан и восстановление' if str(i+1) in views else 'панели, персонажи и палитра'
@@ -299,15 +327,13 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
             plan=job/f'plan-{i+1}-{fingerprint(rec)}.json'
             try:
                 ctx=cached(plan,lambda:describe(rows,i,eligible,overviews,rec,provider,prepared=prepared.get(i)))
-            except ai.AnalysisRefused:
-                item=bp.note_refusal(base,rows,i)
+            except (ai.AnalysisRefused,ai.AnalysisUncertain) as error:
+                defer(base,rows,[i],error,notify)
                 eligible.remove(i)
                 # The joint overview may have incorporated the withheld scan, even
                 # in later sections. Continue from verified per-page facts only.
                 overviews=[]
                 outline=None
-                ai_memory.rebuild(base)
-                notify('withheld',item)
                 continue
             ai.validate(ctx['analysis'],ai.SCHEMAS['page'])
             ai_plan.priority.verify(ctx)
@@ -322,7 +348,7 @@ def produce(base,rows,selected,pending,provider,export,notify,stop,*,plan_only=F
                 staged.sort(key=lambda p:p['scan']['position'])
                 continue
             if mode!='preserve':
-                if restore=='auto':
+                if restore!='off':
                     record=prepared[i].record
                     if record['changed']:
                         ensure(ctx.get('scan_comparison',{}).get('restored')==record['restored'],

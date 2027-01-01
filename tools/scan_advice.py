@@ -73,7 +73,7 @@ def regions(mark):
     ]
 
 
-def prepare(base, rows, selected, pending, notify, stop):
+def prepare(base, rows, selected, pending, notify, stop, *, mode="auto"):
     """Re-check ready receipts locally. Only pending monochrome pages can run a model."""
     import scan_restore
 
@@ -99,7 +99,7 @@ def prepare(base, rows, selected, pending, notify, stop):
             notify("scan_progress", dict(done=done, total=total, message=message))
 
         status("message", "Проверяю скан " + scan["name"])
-        record = scan_restore.prepare(scan, "auto", status)
+        record = scan_restore.prepare(scan, mode, status)
         prepared[i] = Prepared(scan, record)
         done += 1
         status("message", "Скан подготовлен · " + scan["name"])

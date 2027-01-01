@@ -34,6 +34,10 @@ class AnalysisRefused(ValueError):
     """An explicit refusal is final for this request, not a transport failure."""
 
 
+class AnalysisUncertain(ValueError):
+    """The provider cannot complete a reading without user input."""
+
+
 def settings():
     cfg = json.loads((ROOT/'Config/manga-ai.json').read_bytes())
     cfg.pop('image_long_side',None)  # Legacy local profiles cannot re-enable resizing.
@@ -580,9 +584,13 @@ def ask(name,task,data,images):
         raise Unavailable(LABELS[name]+' не ответил. Ничего не отправлялось другой модели.') from err
     except (json.JSONDecodeError,UnicodeError) as err:
         raise ValueError(LABELS[name]+' вернул неполный JSON. Правка не записана.') from err
-    validate(result,spec['schema'])
-    if result['status']=='refused':
+    # A refusal may omit the detailed scene fields. It is never a usable plan.
+    if isinstance(result,dict) and result.get('status')=='refused':
         raise AnalysisRefused('Модель отказалась выполнить запрос. Он не передан другой модели.')
+    if isinstance(result,dict) and result.get('status')=='uncertain' and task!='source_scene':
+        reason=result.get('reason')
+        raise AnalysisUncertain('Требуется уточнение. '+(reason[:210] if isinstance(reason,str) else ''))
+    validate(result,spec['schema'])
     if task=='source_scene' and result['status']=='uncertain':
         # A separate, optional read of the setting can be inconclusive. The
         # main page analysis still has to pass its own complete validation.
