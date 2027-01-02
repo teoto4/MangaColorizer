@@ -187,7 +187,7 @@ class Export(unittest.TestCase):
                 self.assertEqual(profile['book'], dict(title=folder.name, pageCount=3))
                 self.assertNotIn('private', str(profile))
                 self.assertEqual(list(profile['pages']), [f'{folder.name}/{n:04}.png' for n in range(1, 4)])
-                self.assertEqual([x['depth'] for x in profile['pages'].values()][1:], [40,15])
+                self.assertEqual([x['depth'] for x in profile['pages'].values()][1:], [40,16])
                 for n, stem in enumerate(('test1', 'test2', 'test10'), 1):
                     image = folder/f'{n:04}.png'
                     self.assertEqual(image.read_bytes(), archive.read(f'{view}/{image.name}'))

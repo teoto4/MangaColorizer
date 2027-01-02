@@ -110,7 +110,9 @@ def page_profile(pages, ratings=None):
             note = (note+' '+choice).strip()
         elif decision:
             # The adviser has already accounted for neighbouring frames and cuts.
-            result.append(dict(speed=speed,depth=decision['depth'],note=note))
+            # The next page sees the original estimate. Only playback gets
+            # the adjustment, once, so a sequence cannot amplify itself.
+            result.append(dict(speed=speed,depth=solace.new_depth(decision['depth']),note=note))
             continue
         elif not speed:
             note += ' Пауза.'
@@ -134,6 +136,8 @@ def page_profile(pages, ratings=None):
             speed=max(2,min(3,speed))
         # A speed-only override retains an independent depth where one is available.
         depth = decision['depth'] if decision and speed else speed*5
+        if not decision and i+1 not in manual:
+            depth = solace.new_depth(depth)
         result.append(dict(speed=speed, depth=depth, note=note))
     return result
 

@@ -48,13 +48,13 @@ class Profile:
                 self.pages[i] = p
                 self.planned.add(i)
 
-    def _inputs(self):
+    def _inputs(self, policy=solace.POLICY):
         # Render settings, image hashes and adviser names do not affect playback.
         return fingerprint(
             [
                 (
                     p["cover"],
-                    solace.POLICY,
+                    policy,
                     p["context"].get("solace"),
                     [p["context"].get(k) for k in ("synopsis", "panels", "story", "overview")],
                     p["context"].get("analysis", {}).get("scene"),
@@ -70,10 +70,14 @@ class Profile:
         if not pending and self.path.is_file():
             saved = json.loads(self.path.read_bytes())
             checksum = saved.pop("checksum", None)
+            # Re-exporting a completed book must not silently regenerate its
+            # earlier editorial profile just because the default policy changed.
+            old_policy = saved.get("policy") == solace.PREVIOUS_POLICY
+            expected = self._inputs(solace.PREVIOUS_POLICY) if old_policy else inputs
             if (
                 saved.get("version") == PLAN
                 and saved.get("source") == self.source
-                and saved.get("inputs") == inputs
+                and saved.get("inputs") == expected
                 and checksum == fingerprint(saved)
             ):
                 return saved["pages"]
@@ -86,7 +90,7 @@ class Profile:
                 decisions.append(dict(source="pending"))
             elif choice:
                 decisions.append(dict(source="ai", provider=p["context"].get("provider",""),
-                                      kind=choice["kind"], reason=choice["reason"]))
+                                      kind=choice["kind"], reason=choice["reason"], base_depth=choice["depth"]))
             else:
                 decisions.append(dict(source="fallback"))
         doc = dict(version=PLAN, source=self.source, inputs=inputs, pages=beats, pending=pending,

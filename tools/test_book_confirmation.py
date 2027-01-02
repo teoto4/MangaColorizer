@@ -134,7 +134,10 @@ class ConfirmationTest(unittest.TestCase):
             page_requests[1]["previous_solace"], [dict(number=1, kind="action", speed=20, depth=29)]
         )
         self.assertEqual([x[0] for x in recorded], ["ai", "fallback"])
-        self.assertEqual((recorded[0][1]["speed"], recorded[0][1]["depth"]), (20, 29))
+        self.assertEqual((recorded[0][1]["speed"], recorded[0][1]["depth"]), (20, 31))
+        saved = json.loads((self.base / "Solace.json").read_bytes())
+        self.assertEqual(saved["decisions"][0]["base_depth"], 29)
+        self.assertEqual(saved["policy"], "story-tempo/3")
         self.assertLessEqual(recorded[1][1]["speed"], 13)
         s.send_to_sync(s.key)
         for view in bp.VIEWS:
